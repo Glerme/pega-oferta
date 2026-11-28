@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { gerarId, type Marca } from "@/lib/db";
-import { getDbV4 } from "@/lib/db-v4";
+import { getConfigAutomacao, getDbV4 } from "@/lib/db-v4";
 import { parsearTextoOferta } from "@/lib/parser";
 import { jaExisteRecente } from "@/lib/coletor";
 import { dispararOferta } from "@/lib/disparador";
@@ -28,6 +28,7 @@ export async function POST(req: Request) {
     texto?: string;
     marca_id?: string;
     disparar?: boolean;
+    espelho_ao_vivo?: boolean;
     origem_label?: string;
     imagem_url?: string;
     criado_em?: string;
@@ -56,7 +57,9 @@ export async function POST(req: Request) {
   const origemLabel = (body.origem_label || "").trim() || "API / Extensao";
   const imagem = (body.imagem_url || "").trim() || parseada.imagem_url;
   const podeDisparar = Boolean(body.disparar && parseada.convertido);
-  const statusInicial = podeDisparar ? "aprovada" : "nova";
+  const statusInicial = body.disparar || (body.espelho_ao_vivo === true && getConfigAutomacao().aprovar_espelho)
+    ? "aprovada"
+    : "nova";
   const textoOriginal = parseada.convertido
     ? body.texto.trim()
     : `⚠️ LINK NÃO CONVERTIDO — requer revisão manual\n${body.texto.trim()}`;
