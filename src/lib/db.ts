@@ -60,7 +60,7 @@ export interface Oferta {
 
 export interface Conexao {
   id: string;
-  tipo: "telegram" | "whatsapp_evolution" | "whatsapp_zapi" | "whatsapp_baileys" | "webhook";
+  tipo: "telegram" | "whatsapp_evolution" | "whatsapp_wuzapi" | "whatsapp_zapi" | "whatsapp_baileys" | "webhook";
   nome: string;
   marca_id: string;
   destino: string; // chat_id, group_jid, ou URL
