@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import type { Marca } from "./db";
 
+export const USER_AGENT_MERCADOLIVRE = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+
 export type LojaDetectada =
   | "amazon"
   | "mercadolivre"
@@ -73,11 +75,16 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
       redirect: "follow",
       signal: controller.signal,
       headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+        "User-Agent": detectarLoja(limpa) === "mercadolivre"
+          ? USER_AGENT_MERCADOLIVRE
+          : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
       },
     });
     clearTimeout(timer);
+    if (res.url.includes("/gz/account-verification") && detectarLoja(res.url) === "mercadolivre") {
+      const go = new URL(res.url).searchParams.get("go");
+      if (go && detectarLoja(go) === "mercadolivre" && /^https:\/\//i.test(go)) return go;
+    }
     return res.url || limpa;
   } catch {
     return limpa;

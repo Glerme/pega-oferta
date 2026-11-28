@@ -13,6 +13,7 @@ import { finalizarLinkAfiliado } from "./shopee-api";
 
 export interface OfertaParseada {
   titulo: string;
+  nome_produto: string;
   loja: LojaDetectada;
   preco: number;
   preco_antigo: number | null;
@@ -43,7 +44,7 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
       res = await fetch(atual, {
         redirect: "manual", signal: controller.signal,
         headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+          "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
           Accept: "text/html,application/xhtml+xml",
         },
       });
@@ -69,20 +70,27 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
       || html.match(/<meta\b(?=[^>]*\bcontent=["']([^"']+)["'])(?=[^>]*\bproperty=["']og:title["'])[^>]*>/i)?.[1] || "";
     const titulo = og.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").toLowerCase()
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const melidata = html.match(/"trigger"\s*:\s*\{[^}]*\}/i)?.[0] || "";
+    const ids = [...melidata.matchAll(/"(?:product_id|item_id)"\s*:\s*"(MLB-?\d+)"/gi)].map((m) => m[1].replace(/-/g, "").toLowerCase());
     const links = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi)];
     const produtos = links.map((m) => {
       const href = m[1].replace(/&amp;/g, "&");
       let alvo: URL;
       try { alvo = new URL(href, atual); } catch { return null; }
-      if (!/(^|\.)mercadolivre\.com\.br$/i.test(alvo.hostname) || !/\/(?:p\/MLB\d+|up\/MLBU\d+)/i.test(alvo.pathname)) return null;
+      if (!/(^|\.)mercadolivre\.com\.br$/i.test(alvo.hostname) || !/(?:^|\/)p\/MLB\d+|(?:^|\/)up\/MLBU\d+|(?:^|\/)MLB-?\d+-.+-_JM$/i.test(alvo.pathname)) return null;
       const contexto = html.slice(Math.max(0, (m.index || 0) - 1800), (m.index || 0) + m[0].length + 300);
       const destaque = /c_id=["']?\/home\/card-featured\/element|reco_item_pos=["']?0/i.test(contexto);
-      return { alvo, destaque };
-    }).filter((x): x is { alvo: URL; destaque: boolean } => Boolean(x));
-    const escolhido = produtos.find((p) => p.destaque) || produtos[0];
+      const id = (alvo.pathname.match(/(?:^|\/)(?:p\/)?(MLB-?\d+)|(?:^|\/)up\/(MLBU\d+)/i)?.slice(1).find(Boolean) || "").replace(/-/g, "").toLowerCase();
+      const idMatch = ids.indexOf(id);
+      return { alvo, destaque, idMatch };
+    }).filter((x): x is { alvo: URL; destaque: boolean; idMatch: number } => Boolean(x));
+    if (ids.length && !produtos.some((p) => p.idMatch >= 0)) throw new Error("produto do destaque nao encontrado");
+    const escolhido = produtos.find((p) => p.idMatch >= 0) || produtos.find((p) => p.destaque) || produtos[0];
     if (!escolhido || !titulo) throw new Error("produto nao identificado");
     const caminho = escolhido.alvo.pathname;
-    const slug = caminho.match(/^\/(.+?)\/(?:p\/MLB|up\/MLBU)/i)?.[1] || "";
+    const slug = caminho.match(/^\/(.+?)\/(?:p\/MLB|up\/MLBU)/i)?.[1]
+      || caminho.match(/^\/MLB-?\d+-(.+)-_JM$/i)?.[1]
+      || "";
     const tokens = slug.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((t) => t.length > 2);
     const correspondentes = tokens.filter((t) => titulo.includes(t)).length;
     if (tokens.length < 3 || correspondentes / tokens.length < 0.6) throw new Error("titulo nao corresponde ao produto");
@@ -109,23 +117,31 @@ export function extrairPrecos(texto: string): {
   descontoPct: number | null;
 } {
   const regex = /R\$\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)/gi;
-  const encontrados: number[] = [];
+  const encontrados = new Set<number>();
   let match: RegExpExecArray | null;
   while ((match = regex.exec(texto)) !== null) {
     const val = parseNumeroBR(match[1]);
-    if (val > 0) encontrados.push(val);
+    if (val > 0) encontrados.add(val);
   }
 
-  if (encontrados.length === 0) {
+  const textoSemUrls = texto.replace(/https?:\/\/[^\s<>()]+/gi, " ");
+  const regexSemSimbolo = /\b(?:por\s+(?:apenas\s+)?|de\s+(?=[\d.]+,\d{2}\s+por\b))((?:\d{1,3}(?:\.\d{3})*|\d+),\d{2})(?!\d|[.,]\d|%)/gi;
+  while ((match = regexSemSimbolo.exec(textoSemUrls)) !== null) {
+    const val = parseNumeroBR(match[1]);
+    if (val > 0) encontrados.add(val);
+  }
+
+  const valores = [...encontrados];
+  if (valores.length === 0) {
     return { preco: 0, precoAntigo: null, descontoPct: null };
   }
 
-  if (encontrados.length === 1) {
-    return { preco: encontrados[0], precoAntigo: null, descontoPct: null };
+  if (valores.length === 1) {
+    return { preco: valores[0], precoAntigo: null, descontoPct: null };
   }
 
   // Se houver "de R$ X por R$ Y", o maior normalmente e o antigo e o menor o atual
-  const sorted = [...encontrados].sort((a, b) => a - b);
+  const sorted = valores.sort((a, b) => a - b);
   const preco = sorted[0];
   const precoAntigo = sorted[sorted.length - 1];
   const descontoPct =
@@ -226,6 +242,7 @@ export function extrairTitulo(texto: string): string {
 export function formatarMensagemOferta(
   oferta: {
     titulo: string;
+    nome_produto?: string;
     loja: string;
     preco: number;
     preco_antigo: number | null;
@@ -260,10 +277,12 @@ export function formatarMensagemOferta(
 
   const blocoCupom = oferta.cupom ? `🏷️ Cupom: \`${oferta.cupom}\`` : "";
   const tituloLimpo = limparTituloOferta(oferta.titulo) || oferta.titulo;
+  const nomeProdutoLimpo = limparTituloOferta(oferta.nome_produto || "") || tituloLimpo;
   const linkLimpo = limparUrlPlaceholder(oferta.url_afiliado);
 
   const mapa: Record<string, string> = {
     "{{titulo}}": tituloLimpo,
+    "{{nome_produto}}": nomeProdutoLimpo,
     "{{preco}}": oferta.preco > 0 ? formatarMoeda(oferta.preco) : "",
     "{{preco_antigo}}": temAntigo && oferta.preco_antigo ? formatarMoeda(oferta.preco_antigo) : "",
     "{{desconto}}": oferta.desconto_pct ? `${oferta.desconto_pct}%` : "",
@@ -310,6 +329,7 @@ export async function parsearTextoOferta(
   const cupom = extrairCupom(textoBruto);
   const tituloExtraido = extrairTitulo(textoBruto);
   const titulo = tituloExtraido === "Oferta sem titulo" && meta.tituloPagina ? meta.tituloPagina.slice(0, 140) : tituloExtraido;
+  const nome_produto = limparTituloOferta(meta.tituloPagina).slice(0, 140);
 
   const conv = urlExpandida && social.valido
     ? await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida)
@@ -321,6 +341,7 @@ export async function parsearTextoOferta(
   const preview = formatarMensagemOferta(
     {
       titulo,
+      nome_produto,
       loja: conv.loja,
       preco,
       preco_antigo: precoAntigo,
@@ -334,6 +355,7 @@ export async function parsearTextoOferta(
 
   return {
     titulo,
+    nome_produto,
     loja: conv.loja,
     preco,
     preco_antigo: precoAntigo,

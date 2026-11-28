@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { expirarOfertasAntigas, getDb, gerarId, type Marca, type Oferta } from "@/lib/db";
+import { getDbV4 } from "@/lib/db-v4";
 import { parsearTextoOferta } from "@/lib/parser";
 import { jaExisteRecente } from "@/lib/coletor";
 import { registrarCupomAutomatico } from "@/lib/scraper-og";
@@ -54,7 +55,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const db = getDb();
+  const db = getDbV4();
   const body = (await req.json()) as {
     texto?: string;
     marca_id?: string;
@@ -97,8 +98,8 @@ export async function POST(req: Request) {
     INSERT INTO ofertas (
       id, marca_id, fonte_id, titulo, loja, preco, preco_antigo, desconto_pct,
       cupom, url_original, url_afiliado, imagem_url, hash_dedup, status,
-      cliques, exemplo, texto_original, criado_em, enviada_em
-    ) VALUES (?, ?, 'fnt_manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL)
+      cliques, exemplo, texto_original, nome_produto, criado_em, enviada_em
+    ) VALUES (?, ?, 'fnt_manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL)
   `).run(
     id,
     marca.id,
@@ -114,6 +115,7 @@ export async function POST(req: Request) {
     parseada.hash_dedup,
     statusInicial,
     body.texto.trim(),
+    parseada.nome_produto,
     agora
   );
 
