@@ -35,6 +35,7 @@ interface Oferta {
   exemplo: number;
   origem_label?: string;
   criado_em?: string;
+  texto_original?: string | null;
 }
 
 interface PreviewParse {
@@ -474,6 +475,11 @@ export default function OfertasPage() {
                   <h3 className="line-clamp-2 min-h-[44px] text-[15px] font-semibold leading-snug text-tinta">
                     {o.titulo}
                   </h3>
+                  {o.texto_original?.startsWith("⚠️ LINK NÃO CONVERTIDO") && (
+                    <span className="mt-1 inline-block rounded bg-fogo-suave px-1.5 py-0.5 text-[10px] font-bold text-fogo">
+                      ⚠️ Link nao convertido
+                    </span>
+                  )}
 
                   <div className="mt-3 flex items-baseline justify-between gap-2">
                     <div>

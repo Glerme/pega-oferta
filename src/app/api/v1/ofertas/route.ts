@@ -55,7 +55,11 @@ export async function POST(req: Request) {
   const id = gerarId("ofr");
   const origemLabel = (body.origem_label || "").trim() || "API / Extensao";
   const imagem = (body.imagem_url || "").trim() || parseada.imagem_url;
-  const statusInicial = body.disparar ? "aprovada" : "nova";
+  const podeDisparar = Boolean(body.disparar && parseada.convertido);
+  const statusInicial = podeDisparar ? "aprovada" : "nova";
+  const textoOriginal = parseada.convertido
+    ? body.texto.trim()
+    : `⚠️ LINK NÃO CONVERTIDO — requer revisão manual\n${body.texto.trim()}`;
 
   const criadoEm =
     body.criado_em && !Number.isNaN(Date.parse(body.criado_em))
@@ -82,14 +86,14 @@ export async function POST(req: Request) {
     imagem,
     parseada.hash_dedup,
     statusInicial,
-    body.texto.trim(),
+    textoOriginal,
     origemLabel,
     criadoEm
   );
 
   if (parseada.cupom) registrarCupomAutomatico(parseada.cupom, parseada.loja, parseada.titulo);
   registrarPrecoHistorico(parseada.hash_dedup, parseada.preco);
-  const disparo = body.disparar ? await dispararOferta(id) : null;
+  const disparo = podeDisparar ? await dispararOferta(id) : null;
   const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(id);
-  return NextResponse.json({ oferta, disparo }, { status: 201 });
+  return NextResponse.json({ oferta, disparo, convertido: parseada.convertido, ...(body.disparar && !parseada.convertido ? { motivo: "Link não convertido; oferta salva para aprovação manual." } : {}) }, { status: 201 });
 }
