@@ -80,7 +80,20 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
           : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
       },
     });
-    clearTimeout(timer);
+    if (res.status === 200 && /(^|\.)meli\.la$/i.test(new URL(res.url).hostname)) {
+      const html = await res.text();
+      clearTimeout(timer);
+      const decodificar = (valor: string) => valor.replace(/&amp;/gi, "&");
+      const destinoHtml = html.match(/<meta\b(?=[^>]*\bproperty=["']og:url["'])(?=[^>]*\bcontent=["']([^"']+)["'])[^>]*>/i)?.[1]
+        || html.match(/<meta\b(?=[^>]*\bcontent=["']([^"']+)["'])(?=[^>]*\bproperty=["']og:url["'])[^>]*>/i)?.[1]
+        || html.match(/<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>/i)?.[1];
+      if (destinoHtml) {
+        try {
+          const destino = new URL(decodificar(destinoHtml), res.url);
+          if (destino.protocol === "https:" && /(^|\.)mercadolivre\.com\.br$/i.test(destino.hostname)) return destino.toString();
+        } catch { /* Mantem a URL final do redirect. */ }
+      }
+    } else clearTimeout(timer);
     if (res.url.includes("/gz/account-verification") && detectarLoja(res.url) === "mercadolivre") {
       const go = new URL(res.url).searchParams.get("go");
       if (go && detectarLoja(go) === "mercadolivre" && /^https:\/\//i.test(go)) return go;
@@ -229,6 +242,10 @@ export function converterLinkAfiliado(
 
   try {
     const u = new URL(urlExpandida);
+
+    if (loja === "mercadolivre" && /(^|\.)meli\.la$/i.test(u.hostname)) {
+      return { urlAfiliado: urlExpandida, loja, convertido: false };
+    }
 
     // Limpa parametros de rastreio de terceiros
     const remover = [
