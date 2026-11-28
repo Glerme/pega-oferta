@@ -27,12 +27,13 @@ export interface OfertaParseada {
   preview_mensagem: string;
 }
 
-async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; valido: boolean }> {
+async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; valido: boolean; imagemUrl: string; tituloPagina: string }> {
+  const vazio = (url: string, valido: boolean) => ({ url, valido, imagemUrl: "", tituloPagina: "" });
   let url: URL;
-  try { url = new URL(urlStr); } catch { return { url: urlStr, valido: false }; }
+  try { url = new URL(urlStr); } catch { return vazio(urlStr, false); }
   const hostPermitido = (u: URL) => /(^|\.)mercadolivre\.com\.br$/i.test(u.hostname);
-  if (!/^\/social\//i.test(url.pathname)) return { url: urlStr, valido: true };
-  if (!hostPermitido(url)) return { url: urlStr, valido: false };
+  if (!/^\/social\//i.test(url.pathname)) return vazio(urlStr, true);
+  if (!hostPermitido(url)) return vazio(urlStr, false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const controller = new AbortController();
@@ -68,7 +69,21 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
     const html = new TextDecoder().decode(Buffer.concat(chunks));
     const og = html.match(/<meta\b(?=[^>]*\bproperty=["']og:title["'])(?=[^>]*\bcontent=["']([^"']+)["'])[^>]*>/i)?.[1]
       || html.match(/<meta\b(?=[^>]*\bcontent=["']([^"']+)["'])(?=[^>]*\bproperty=["']og:title["'])[^>]*>/i)?.[1] || "";
-    const titulo = og.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").toLowerCase()
+    const decodificar = (valor: string) => valor.replace(/&(?:amp|quot|apos|lt|gt);|&#(?:x[\da-f]+|\d+);/gi, (entidade) => {
+      const nome = entidade.toLowerCase();
+      if (nome === "&amp;") return "&";
+      if (nome === "&quot;") return '"';
+      if (nome === "&apos;") return "'";
+      if (nome === "&lt;") return "<";
+      if (nome === "&gt;") return ">";
+      const codigo = nome.startsWith("&#x") ? Number.parseInt(nome.slice(3, -1), 16) : Number.parseInt(nome.slice(2, -1), 10);
+      return Number.isInteger(codigo) && codigo >= 0 && codigo <= 0x10ffff ? String.fromCodePoint(codigo) : entidade;
+    });
+    const tituloOriginal = decodificar(og).replace(/\s*[-|]\s*R\$\s*[\d.,]+\s*$/, "").trim();
+    const imagemRaw = html.match(/<meta\b(?=[^>]*\bproperty=["']og:image["'])(?=[^>]*\bcontent=["']([^"']+)["'])[^>]*>/i)?.[1]
+      || html.match(/<meta\b(?=[^>]*\bcontent=["']([^"']+)["'])(?=[^>]*\bproperty=["']og:image["'])[^>]*>/i)?.[1] || "";
+    const imagemUrl = decodificar(imagemRaw);
+    const titulo = tituloOriginal.toLowerCase()
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     const melidata = html.match(/"trigger"\s*:\s*\{[^}]*\}/i)?.[0] || "";
     const ids = [...melidata.matchAll(/"(?:product_id|item_id)"\s*:\s*"(MLB-?\d+)"/gi)].map((m) => m[1].replace(/-/g, "").toLowerCase());
@@ -96,10 +111,10 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
     if (tokens.length < 3 || correspondentes / tokens.length < 0.6) throw new Error("titulo nao corresponde ao produto");
     escolhido.alvo.search = "";
     escolhido.alvo.hash = "";
-    return { url: escolhido.alvo.toString(), valido: true };
+    return { url: escolhido.alvo.toString(), valido: true, imagemUrl: /^https?:\/\//i.test(imagemUrl) ? imagemUrl : "", tituloPagina: tituloOriginal };
   } catch {
     for (const p of [...url.searchParams.keys()]) if (p.startsWith("matt_")) url.searchParams.delete(p);
-    return { url: url.toString(), valido: false };
+    return vazio(url.toString(), false);
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -322,9 +337,15 @@ export async function parsearTextoOferta(
 ): Promise<OfertaParseada> {
   const urlEncontrada = extrairUrl(textoBruto);
   const urlDesencurtada = urlEncontrada ? await desencurtarUrl(urlEncontrada) : "";
-  const social = urlDesencurtada ? await resolverProdutoSocial(urlDesencurtada) : { url: "", valido: true };
+  const social = urlDesencurtada ? await resolverProdutoSocial(urlDesencurtada) : { url: "", valido: true, imagemUrl: "", tituloPagina: "" };
   const urlExpandida = social.url;
-  const meta = urlExpandida && social.valido ? await extrairMetadadosUrl(urlExpandida) : { imagemUrl: "", tituloPagina: "" };
+  const metadadosProduto = urlExpandida && social.valido ? await extrairMetadadosUrl(urlExpandida) : { imagemUrl: "", tituloPagina: "" };
+  let origemSocial = false;
+  try { origemSocial = /^\/social\//i.test(new URL(urlDesencurtada).pathname); } catch { /* URL ja sera tratada como invalida pelo resolver */ }
+  const meta = {
+    imagemUrl: metadadosProduto.imagemUrl || (origemSocial && social.valido ? social.imagemUrl : ""),
+    tituloPagina: metadadosProduto.tituloPagina || (origemSocial && social.valido ? social.tituloPagina : ""),
+  };
   const { preco, precoAntigo, descontoPct } = extrairPrecos(textoBruto);
   const cupom = extrairCupom(textoBruto);
   const tituloExtraido = extrairTitulo(textoBruto);
