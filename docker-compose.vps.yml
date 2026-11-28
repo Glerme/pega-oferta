@@ -1,0 +1,18 @@
+# Para VPS que ja tem proxy (Easypanel/Traefik, nginx): sem Caddy, so o painel.
+# Uso: docker compose -f docker-compose.vps.yml up -d --build
+# O proxy do servidor aponta o dominio para 127.0.0.1:3100.
+services:
+  pega-oferta:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3100}
+    ports:
+      - "127.0.0.1:3100:3000"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./dados:/app/dados
+      - ./whatsapp-dados:/app/whatsapp-dados
+    restart: unless-stopped
