@@ -44,7 +44,7 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
       res = await fetch(atual, {
         redirect: "manual", signal: controller.signal,
         headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+          "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
           Accept: "text/html,application/xhtml+xml",
         },
       });
@@ -70,20 +70,26 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
       || html.match(/<meta\b(?=[^>]*\bcontent=["']([^"']+)["'])(?=[^>]*\bproperty=["']og:title["'])[^>]*>/i)?.[1] || "";
     const titulo = og.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").toLowerCase()
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const melidata = html.match(/"trigger"\s*:\s*\{[^}]*\}/i)?.[0] || "";
+    const ids = [...melidata.matchAll(/"(?:product_id|item_id)"\s*:\s*"(MLB-?\d+)"/gi)].map((m) => m[1].replace(/-/g, "").toLowerCase());
     const links = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi)];
     const produtos = links.map((m) => {
       const href = m[1].replace(/&amp;/g, "&");
       let alvo: URL;
       try { alvo = new URL(href, atual); } catch { return null; }
-      if (!/(^|\.)mercadolivre\.com\.br$/i.test(alvo.hostname) || !/\/(?:p\/MLB\d+|up\/MLBU\d+)/i.test(alvo.pathname)) return null;
+      if (!/(^|\.)mercadolivre\.com\.br$/i.test(alvo.hostname) || !/(?:^|\/)p\/MLB\d+|(?:^|\/)up\/MLBU\d+|(?:^|\/)MLB-?\d+-.+-_JM$/i.test(alvo.pathname)) return null;
       const contexto = html.slice(Math.max(0, (m.index || 0) - 1800), (m.index || 0) + m[0].length + 300);
       const destaque = /c_id=["']?\/home\/card-featured\/element|reco_item_pos=["']?0/i.test(contexto);
-      return { alvo, destaque };
-    }).filter((x): x is { alvo: URL; destaque: boolean } => Boolean(x));
-    const escolhido = produtos.find((p) => p.destaque) || produtos[0];
+      const id = (alvo.pathname.match(/(?:p\/MLB|up\/MLBU|\/MLB-?)(\d+)/i)?.[1] || "").toLowerCase();
+      const idMatch = ids.indexOf(`mlb${id}`);
+      return { alvo, destaque, idMatch };
+    }).filter((x): x is { alvo: URL; destaque: boolean; idMatch: number } => Boolean(x));
+    const escolhido = produtos.find((p) => p.idMatch >= 0) || produtos.find((p) => p.destaque) || produtos[0];
     if (!escolhido || !titulo) throw new Error("produto nao identificado");
     const caminho = escolhido.alvo.pathname;
-    const slug = caminho.match(/^\/(.+?)\/(?:p\/MLB|up\/MLBU)/i)?.[1] || "";
+    const slug = caminho.match(/^\/(.+?)\/(?:p\/MLB|up\/MLBU)/i)?.[1]
+      || caminho.match(/^\/MLB-?\d+-(.+)-_JM$/i)?.[1]
+      || "";
     const tokens = slug.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((t) => t.length > 2);
     const correspondentes = tokens.filter((t) => titulo.includes(t)).length;
     if (tokens.length < 3 || correspondentes / tokens.length < 0.6) throw new Error("titulo nao corresponde ao produto");
