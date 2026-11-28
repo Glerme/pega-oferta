@@ -31,8 +31,14 @@ const HOST = process.env.WHATSAPP_HOST || "127.0.0.1";
 const PORT = Number(process.env.WHATSAPP_PORT) || 4320;
 const TOKEN = process.env.WHATSAPP_TOKEN || "";
 const APP_URL = (process.env.APP_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
-const ESPELHO_FILE = path.resolve(process.cwd(), ".espelho.json");
-const INSTANCIAS_FILE = path.resolve(process.cwd(), ".instancias.json");
+
+const headersPainel = (): Record<string, string> => ({
+  "Content-Type": "application/json",
+  ...(process.env.PEGA_OFERTA_INTERNO ? { "x-pega-interno": process.env.PEGA_OFERTA_INTERNO } : {}),
+});
+const DATA_DIR = path.resolve(process.env.WHATSAPP_DATA_DIR || process.cwd());
+const ESPELHO_FILE = path.join(DATA_DIR, ".espelho.json");
+const INSTANCIAS_FILE = path.join(DATA_DIR, ".instancias.json");
 const CACHE_GRUPOS_TTL_MS = 5 * 60_000;
 
 type Estado = "desconectado" | "aguardando_qr" | "reconectando" | "conectado";
@@ -78,8 +84,8 @@ const historicoGrupos = new Map<string, MsgCache[]>();
 
 function dirDaInstancia(id: string): string {
   return id === "principal"
-    ? path.resolve(process.cwd(), ".sessao")
-    : path.resolve(process.cwd(), `.sessao-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`);
+    ? path.join(DATA_DIR, ".sessao")
+    : path.join(DATA_DIR, `.sessao-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`);
 }
 
 function criarRegistroInstancia(id: string, nome?: string): InstanciaWa {
@@ -194,7 +200,7 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
   if (pareceExpirado || pareceAcabando) {
     fetch(`${APP_URL}/api/cupons/status-auto`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: headersPainel(),
       body: JSON.stringify({
         texto,
         status: pareceExpirado ? "expirado" : "acabando",
@@ -211,10 +217,7 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
   if (temLink) {
     await fetch(`${APP_URL}/api/v1/ofertas`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-pega-interno": "1",
-      },
+      headers: headersPainel(),
       body: JSON.stringify({
         texto,
         disparar: false,
@@ -227,7 +230,7 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
   if (temPistaCupom) {
     await fetch(`${APP_URL}/api/cupons/capturar`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: headersPainel(),
       body: JSON.stringify({
         texto,
         origem_label: origemLabel,
@@ -453,7 +456,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
             if (telefone) {
               fetch(`${APP_URL}/api/crm/auto`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: headersPainel(),
                 body: JSON.stringify({
                   telefone,
                   nome: msg.pushName || "",
