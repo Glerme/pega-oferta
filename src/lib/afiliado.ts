@@ -113,6 +113,25 @@ export function extrairHashDedup(urlStr: string, tituloFallback = ""): string {
     if (m) return `aliexpress:${m[1]}`;
   }
 
+  // Posts sociais do Mercado Livre ainda sem produto: ref identifica o post.
+  try {
+    const u = new URL(urlStr);
+    if (loja === "mercadolivre" && /^\/social\//i.test(u.pathname)) {
+      const ref = u.searchParams.get("ref");
+      if (ref) {
+        const base = `${u.hostname.toLowerCase()}${u.pathname.toLowerCase()}?ref=${encodeURIComponent(ref)}`;
+        return `mercadolivre:${crypto.createHash("sha1").update(base).digest("hex").slice(0, 12)}`;
+      }
+      for (const key of [...u.searchParams.keys()]) {
+        if (/^matt_/i.test(key)) u.searchParams.delete(key);
+      }
+      const digest = crypto.createHash("sha1").update(u.toString()).digest("hex").slice(0, 12);
+      return `mercadolivre:${digest}`;
+    }
+  } catch {
+    // Mantem o fallback de titulo para URLs invalidas.
+  }
+
   // Fallback por URL limpa (sem query) ou titulo normalizado
   try {
     const u = new URL(urlStr);
