@@ -125,7 +125,7 @@ export function extrairPrecos(texto: string): {
   }
 
   const textoSemUrls = texto.replace(/https?:\/\/[^\s<>()]+/gi, " ");
-  const regexSemSimbolo = /\b(?:por\s+(?:apenas\s+)?|de\s+)((?:\d{1,3}(?:\.\d{3})*|\d+),\d{2})(?![\w.,%])/gi;
+  const regexSemSimbolo = /\b(?:por\s+(?:apenas\s+)?|(?<!\dx\s)(?<!cupom\s)(?<!desconto\s)de\s+)((?:\d{1,3}(?:\.\d{3})*|\d+),\d{2})(?!\d|[.,]\d|%)/gi;
   while ((match = regexSemSimbolo.exec(textoSemUrls)) !== null) {
     const val = parseNumeroBR(match[1]);
     if (val > 0) encontrados.add(val);
