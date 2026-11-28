@@ -14,6 +14,7 @@ const COOKIE_NOME = "po_sessao";
 let authInit = false;
 
 function getSecret(): string {
+  if (process.env.AUTH_SECRET) return process.env.AUTH_SECRET;
   const db = getDb();
   const row = db
     .prepare("SELECT valor FROM configuracoes WHERE chave = 'auth_secret'")
@@ -66,7 +67,7 @@ function assinarSessao(userId: string): string {
   return `${payload}.${sig}`;
 }
 
-function lerTokenSessao(valor: string): string | null {
+export function lerTokenSessao(valor: string): string | null {
   const [payload, sig] = valor.split(".");
   if (!payload || !sig) return null;
   const esperado = crypto.createHmac("sha256", getSecret()).update(payload).digest("base64url");
@@ -74,8 +75,10 @@ function lerTokenSessao(valor: string): string | null {
   const b = Buffer.from(esperado);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { uid?: string };
-    return parsed.uid || null;
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { uid?: string; iat?: number };
+    const agora = Date.now();
+    if (!parsed.uid || !Number.isFinite(parsed.iat) || parsed.iat! > agora || agora - parsed.iat! >= 30 * 24 * 60 * 60 * 1000) return null;
+    return parsed.uid;
   } catch {
     return null;
   }
