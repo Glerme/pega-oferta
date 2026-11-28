@@ -12,6 +12,7 @@ interface Props {
 
 const VARIAVEIS: Array<{ chave: string; label: string; exemplo: string }> = [
   { chave: "{{titulo}}", label: "Título", exemplo: "Fone JBL Tune 520BT Bluetooth" },
+  { chave: "{{nome_produto}}", label: "Nome do produto", exemplo: "Whey Protein Concentrado 1kg Chocolate Dark Lab" },
   { chave: "{{loja}}", label: "Loja", exemplo: "Amazon" },
   { chave: "{{bloco_preco}}", label: "Bloco Preço", exemplo: "De ~R$ 299,00~ por *R$ 179,90* (-40%)" },
   { chave: "{{preco}}", label: "Preço atual", exemplo: "R$ 179,90" },
@@ -48,6 +49,7 @@ const PRESETS: Array<{ nome: string; texto: string }> = [
 function renderPreview(template: string, comCupom: boolean, marcaNome: string): string {
   const mapa: Record<string, string> = {
     "{{titulo}}": "Fone JBL Tune 520BT Bluetooth 57h",
+    "{{nome_produto}}": "Whey Protein Concentrado 1kg Chocolate Dark Lab",
     "{{loja}}": "Amazon",
     "{{bloco_preco}}": "De ~R$ 299,00~ por *R$ 179,90* (-40%)",
     "{{preco}}": "R$ 179,90",

@@ -40,6 +40,7 @@ export interface Oferta {
   marca_id: string;
   fonte_id: string | null;
   titulo: string;
+  nome_produto: string;
   loja: string;
   preco: number;
   preco_antigo: number | null;

@@ -97,8 +97,8 @@ export async function POST(req: Request) {
     INSERT INTO ofertas (
       id, marca_id, fonte_id, titulo, loja, preco, preco_antigo, desconto_pct,
       cupom, url_original, url_afiliado, imagem_url, hash_dedup, status,
-      cliques, exemplo, texto_original, criado_em, enviada_em
-    ) VALUES (?, ?, 'fnt_manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL)
+      cliques, exemplo, texto_original, nome_produto, criado_em, enviada_em
+    ) VALUES (?, ?, 'fnt_manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL)
   `).run(
     id,
     marca.id,
@@ -114,6 +114,7 @@ export async function POST(req: Request) {
     parseada.hash_dedup,
     statusInicial,
     body.texto.trim(),
+    parseada.nome_produto,
     agora
   );
 

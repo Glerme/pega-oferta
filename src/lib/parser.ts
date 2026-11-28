@@ -13,6 +13,7 @@ import { finalizarLinkAfiliado } from "./shopee-api";
 
 export interface OfertaParseada {
   titulo: string;
+  nome_produto: string;
   loja: LojaDetectada;
   preco: number;
   preco_antigo: number | null;
@@ -226,6 +227,7 @@ export function extrairTitulo(texto: string): string {
 export function formatarMensagemOferta(
   oferta: {
     titulo: string;
+    nome_produto?: string;
     loja: string;
     preco: number;
     preco_antigo: number | null;
@@ -260,10 +262,12 @@ export function formatarMensagemOferta(
 
   const blocoCupom = oferta.cupom ? `🏷️ Cupom: \`${oferta.cupom}\`` : "";
   const tituloLimpo = limparTituloOferta(oferta.titulo) || oferta.titulo;
+  const nomeProdutoLimpo = limparTituloOferta(oferta.nome_produto || "") || tituloLimpo;
   const linkLimpo = limparUrlPlaceholder(oferta.url_afiliado);
 
   const mapa: Record<string, string> = {
     "{{titulo}}": tituloLimpo,
+    "{{nome_produto}}": nomeProdutoLimpo,
     "{{preco}}": oferta.preco > 0 ? formatarMoeda(oferta.preco) : "",
     "{{preco_antigo}}": temAntigo && oferta.preco_antigo ? formatarMoeda(oferta.preco_antigo) : "",
     "{{desconto}}": oferta.desconto_pct ? `${oferta.desconto_pct}%` : "",
@@ -310,6 +314,7 @@ export async function parsearTextoOferta(
   const cupom = extrairCupom(textoBruto);
   const tituloExtraido = extrairTitulo(textoBruto);
   const titulo = tituloExtraido === "Oferta sem titulo" && meta.tituloPagina ? meta.tituloPagina.slice(0, 140) : tituloExtraido;
+  const nome_produto = (limparTituloOferta(meta.tituloPagina) || titulo).slice(0, 140);
 
   const conv = urlExpandida && social.valido
     ? await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida)
@@ -321,6 +326,7 @@ export async function parsearTextoOferta(
   const preview = formatarMensagemOferta(
     {
       titulo,
+      nome_produto,
       loja: conv.loja,
       preco,
       preco_antigo: precoAntigo,
@@ -334,6 +340,7 @@ export async function parsearTextoOferta(
 
   return {
     titulo,
+    nome_produto,
     loja: conv.loja,
     preco,
     preco_antigo: precoAntigo,
