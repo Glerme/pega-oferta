@@ -1,0 +1,4 @@
+# TLS automatico (Let's Encrypt) para o dominio definido em DOMINIO
+{$DOMINIO} {
+	reverse_proxy pega-oferta:3000
+}

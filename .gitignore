@@ -16,3 +16,6 @@ servicos/whatsapp/.espelho.json
 
 servicos/whatsapp/.instancias.json
 servicos/whatsapp/.sessao-*/
+
+whatsapp-dados/
+dados/.auth_secret
