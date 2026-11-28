@@ -68,16 +68,21 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
+    const uaMl = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
     const res = await fetch(limpa, {
       method: "GET",
       redirect: "follow",
       signal: controller.signal,
       headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+        "User-Agent": detectarLoja(limpa) === "mercadolivre"
+          ? uaMl
+          : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
       },
     });
     clearTimeout(timer);
+    if (res.url.includes("/gz/account-verification")) {
+      return new URL(res.url).searchParams.get("go") || limpa;
+    }
     return res.url || limpa;
   } catch {
     return limpa;

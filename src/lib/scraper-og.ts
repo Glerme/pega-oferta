@@ -1,5 +1,6 @@
 import { gerarId } from "./db";
 import { getDbV3 } from "./db-v3";
+import { detectarLoja } from "./afiliado";
 
 export interface MetadadosProduto {
   imagemUrl: string;
@@ -26,19 +27,27 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
   }
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(urlStr, {
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml",
-        "Accept-Language": "pt-BR,pt;q=0.9",
-      },
-    });
-    clearTimeout(timer);
+    const fetchHtml = (url: string, userAgent: string) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      return fetch(url, {
+        redirect: "follow" as const,
+        signal: controller.signal,
+        headers: {
+          "User-Agent": userAgent,
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "pt-BR,pt;q=0.9",
+        },
+      }).finally(() => clearTimeout(timer));
+    };
+    const uaMl = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+    const uaNavegador = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
+    let res = await fetchHtml(urlStr, detectarLoja(urlStr) === "mercadolivre" ? uaMl : uaNavegador);
+    if (res.url.includes("/gz/account-verification")) {
+      let urlRetry = urlStr;
+      try { urlRetry = new URL(res.url).searchParams.get("go") || urlStr; } catch { /* usa a URL original */ }
+      res = await fetchHtml(urlRetry, uaMl);
+    }
 
     if (!res.ok) return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
     const html = (await res.text()).slice(0, 180_000);
@@ -79,6 +88,7 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
           .replace(/\s*\|\s*Amazon.*$/i, "")
           .replace(/\s*\|\s*Mercado Livre.*$/i, "")
           .replace(/\s*\|\s*Shopee.*$/i, "")
+          .replace(/\s*[-|]\s*R\$\s*[\d.,]+\s*$/i, "")
           .trim();
         break;
       }
