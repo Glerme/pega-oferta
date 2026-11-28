@@ -1,0 +1,208 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import { PreviewWhatsApp } from "@/components/preview-whatsapp";
+import { formatarMensagemOferta, NOMES_LOJAS } from "@/lib/mensagem-oferta";
+
+export interface OfertaEditavel {
+  id: string;
+  titulo: string;
+  loja: string;
+  preco: number;
+  preco_antigo: number | null;
+  desconto_pct: number | null;
+  cupom: string;
+  url_afiliado: string;
+  imagem_url: string;
+  marca_id?: string;
+  criado_em?: string;
+}
+
+// Mesmo fallback de src/app/api/ofertas/[id]/disparar/route.ts
+const TEMPLATE_PADRAO = "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}";
+
+const num = (v: string) => Number(v.replace(",", "."));
+const numOuNull = (v: string) => (v.trim() === "" ? null : num(v));
+
+export function EditarOfertaModal({
+  oferta,
+  onClose,
+  onSalvo,
+}: {
+  oferta: OfertaEditavel;
+  onClose: () => void;
+  /** Chamado após PATCH ok; o pai recarrega a lista e, se pedido, dispara. */
+  onSalvo: (id: string, disparar: boolean) => void;
+}) {
+  const [f, setF] = useState({
+    titulo: oferta.titulo,
+    loja: oferta.loja,
+    preco: String(oferta.preco),
+    preco_antigo: oferta.preco_antigo == null ? "" : String(oferta.preco_antigo),
+    desconto_pct: oferta.desconto_pct == null ? "" : String(oferta.desconto_pct),
+    cupom: oferta.cupom,
+    url_afiliado: oferta.url_afiliado,
+    imagem_url: oferta.imagem_url,
+  });
+  const [marca, setMarca] = useState<{ nome: string; template_mensagem: string } | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    fetch("/api/marcas")
+      .then((r) => r.json())
+      .then((d: { marcas?: Array<{ id: string; nome: string; template_mensagem: string }> }) =>
+        setMarca(d.marcas?.find((m) => m.id === oferta.marca_id) ?? null)
+      )
+      .catch(() => {});
+  }, [oferta.marca_id]);
+
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) =>
+    setF((p) => ({ ...p, [k]: e.target.value }));
+
+  const texto = formatarMensagemOferta(
+    {
+      ...f,
+      preco: num(f.preco) || 0,
+      preco_antigo: numOuNull(f.preco_antigo),
+      desconto_pct: numOuNull(f.desconto_pct),
+    },
+    marca?.template_mensagem || TEMPLATE_PADRAO,
+    { marca: marca?.nome }
+  );
+
+  async function salvar(disparar: boolean) {
+    setSalvando(true);
+    setErro(null);
+    try {
+      const res = await fetch(`/api/ofertas/${oferta.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...f,
+          preco: num(f.preco),
+          preco_antigo: numOuNull(f.preco_antigo),
+          desconto_pct: numOuNull(f.desconto_pct),
+        }),
+      });
+      const data = (await res.json()) as { erro?: string };
+      if (!res.ok) {
+        setErro(data.erro || "Não foi possível salvar.");
+        return;
+      }
+      onSalvo(oferta.id, disparar);
+    } catch {
+      setErro("Falha de rede ao salvar.");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  const criadoEm = oferta.criado_em ? new Date(oferta.criado_em) : null;
+  const criadoTxt =
+    criadoEm && !isNaN(criadoEm.getTime())
+      ? `${criadoEm.toLocaleDateString("pt-BR")} às ${criadoEm.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
+      : null;
+
+  const campo = (id: keyof typeof f, label: string, extra?: { inputMode?: "decimal" | "numeric" }) => (
+    <div>
+      <label htmlFor={`eo-${id}`} className="mb-1 block text-xs font-semibold text-tinta-2">
+        {label}
+      </label>
+      <input id={`eo-${id}`} className="campo" value={f[id]} onChange={set(id)} {...extra} />
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="eo-titulo"
+        className="caixa flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-linha p-5">
+          <div>
+            <h2 id="eo-titulo" className="font-display text-xl font-bold text-tinta">
+              Editar oferta
+            </h2>
+            {criadoTxt && <p className="mt-0.5 text-xs text-tinta-3">Criada em {criadoTxt}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-linha text-tinta-3 hover:text-tinta"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid flex-1 grid-cols-1 gap-6 overflow-y-auto p-5 md:grid-cols-2">
+          <div className="space-y-3">
+            {campo("titulo", "Título")}
+            <div>
+              <label htmlFor="eo-loja" className="mb-1 block text-xs font-semibold text-tinta-2">
+                Loja
+              </label>
+              <select id="eo-loja" className="campo" value={f.loja} onChange={set("loja")}>
+                {Object.entries(NOMES_LOJAS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              {campo("preco", "Preço", { inputMode: "decimal" })}
+              {campo("preco_antigo", "Preço antigo", { inputMode: "decimal" })}
+              {campo("desconto_pct", "Desconto %", { inputMode: "numeric" })}
+            </div>
+            {campo("cupom", "Cupom")}
+            {campo("url_afiliado", "Link de afiliado")}
+            {campo("imagem_url", "URL da imagem")}
+          </div>
+
+          <div className="flex flex-col">
+            <span className="mb-2 text-[11px] font-bold uppercase tracking-wider text-tinta-3">
+              Preview ao vivo no WhatsApp
+            </span>
+            <PreviewWhatsApp texto={texto} imagemUrl={f.imagem_url} />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-linha p-4">
+          {erro && (
+            <p role="alert" className="mr-auto text-sm font-medium text-erro">
+              {erro}
+            </p>
+          )}
+          <button
+            type="button"
+            disabled={salvando}
+            onClick={() => salvar(false)}
+            className="inline-flex h-9 items-center rounded-[9px] border border-linha-forte px-4 text-xs font-semibold text-tinta hover:border-fogo disabled:opacity-60"
+          >
+            {salvando ? "Salvando..." : "Salvar"}
+          </button>
+          <button
+            type="button"
+            disabled={salvando}
+            onClick={() => salvar(true)}
+            className="inline-flex h-9 items-center rounded-[9px] bg-acao px-4 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
+          >
+            {salvando ? "Salvando..." : "Salvar e disparar"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
