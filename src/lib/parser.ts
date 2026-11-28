@@ -116,23 +116,31 @@ export function extrairPrecos(texto: string): {
   descontoPct: number | null;
 } {
   const regex = /R\$\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)/gi;
-  const encontrados: number[] = [];
+  const encontrados = new Set<number>();
   let match: RegExpExecArray | null;
   while ((match = regex.exec(texto)) !== null) {
     const val = parseNumeroBR(match[1]);
-    if (val > 0) encontrados.push(val);
+    if (val > 0) encontrados.add(val);
   }
 
-  if (encontrados.length === 0) {
+  const textoSemUrls = texto.replace(/https?:\/\/[^\s<>()]+/gi, " ");
+  const regexSemSimbolo = /\b(?:por\s+(?:apenas\s+)?|de\s+)((?:\d{1,3}(?:\.\d{3})*|\d+),\d{2})(?![\w.,%])/gi;
+  while ((match = regexSemSimbolo.exec(textoSemUrls)) !== null) {
+    const val = parseNumeroBR(match[1]);
+    if (val > 0) encontrados.add(val);
+  }
+
+  const valores = [...encontrados];
+  if (valores.length === 0) {
     return { preco: 0, precoAntigo: null, descontoPct: null };
   }
 
-  if (encontrados.length === 1) {
-    return { preco: encontrados[0], precoAntigo: null, descontoPct: null };
+  if (valores.length === 1) {
+    return { preco: valores[0], precoAntigo: null, descontoPct: null };
   }
 
   // Se houver "de R$ X por R$ Y", o maior normalmente e o antigo e o menor o atual
-  const sorted = [...encontrados].sort((a, b) => a - b);
+  const sorted = valores.sort((a, b) => a - b);
   const preco = sorted[0];
   const precoAntigo = sorted[sorted.length - 1];
   const descontoPct =
