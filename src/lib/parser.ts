@@ -320,7 +320,7 @@ export async function parsearTextoOferta(
   const cupom = extrairCupom(textoBruto);
   const tituloExtraido = extrairTitulo(textoBruto);
   const titulo = tituloExtraido === "Oferta sem titulo" && meta.tituloPagina ? meta.tituloPagina.slice(0, 140) : tituloExtraido;
-  const nome_produto = (limparTituloOferta(meta.tituloPagina) || titulo).slice(0, 140);
+  const nome_produto = limparTituloOferta(meta.tituloPagina).slice(0, 140);
 
   const conv = urlExpandida && social.valido
     ? await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida)

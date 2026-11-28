@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { expirarOfertasAntigas, getDb, gerarId, type Marca, type Oferta } from "@/lib/db";
+import { getDbV4 } from "@/lib/db-v4";
 import { parsearTextoOferta } from "@/lib/parser";
 import { jaExisteRecente } from "@/lib/coletor";
 import { registrarCupomAutomatico } from "@/lib/scraper-og";
@@ -54,7 +55,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const db = getDb();
+  const db = getDbV4();
   const body = (await req.json()) as {
     texto?: string;
     marca_id?: string;
