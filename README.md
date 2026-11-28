@@ -107,21 +107,29 @@ Cole em **Contas de Afiliado**. Não sabe qual é a sua? Gere um link no portal 
 
 ## Subir em produção
 
-### VPS (Ubuntu/Debian)
+Em produção o painel fica atrás de login: só `/api/auth`, `/api/v1/*` (Bearer próprio) e `/ir/*` são públicos. O `npm run tudo` gera o segredo interno entre painel, WhatsApp, coletor e piloto, e com `NODE_ENV=production` sobe o `next start`.
+
+### Docker (recomendado)
+
+1. Aponte o DNS (registro A) do seu domínio para o IP da VPS.
+2. Libere só 22, 80 e 443 no firewall: `ufw allow 22 && ufw allow 80 && ufw allow 443 && ufw enable`. A 3000 e a 4320 (WhatsApp) não são publicadas.
+3. `cp .env.example .env` e preencha `DOMINIO=ofertas.seudominio.com` e `NEXT_PUBLIC_APP_URL=https://ofertas.seudominio.com`.
+4. `docker compose up -d --build`
+
+O Caddy emite e renova o HTTPS sozinho. O painel, o WhatsApp, o coletor e o piloto rodam no mesmo container. Os dados ficam em `./dados` (banco) e `./whatsapp-dados` (sessões do WhatsApp): faça backup dessas duas pastas. `NEXT_PUBLIC_APP_URL` é embutida no build; se mudar, rode `docker compose up -d --build` de novo.
+
+Sem `DOMINIO`, o Caddy usa um certificado interno autoassinado (o navegador avisa): serve só para teste local, não para produção.
+
+### VPS sem Docker (Ubuntu/Debian)
 
 ```bash
 ./instalar.sh                    # instala e sobe uma vez para criar a conta
 npm run build
-npm i -g pm2 && pm2 start "npm run tudo" --name pega-oferta && pm2 save
+npm i -g pm2
+NODE_ENV=production pm2 start "npm run tudo" --name pega-oferta && pm2 save
 ```
 
-Coloque o domínio em `NEXT_PUBLIC_APP_URL` (copie `.env.example` para `.env`) para os links curtos e a vitrine saírem com o endereço certo.
-
-### Docker
-
-```bash
-docker compose up -d --build
-```
+Sem `NODE_ENV=production` o `tudo` sobe o `next dev`. Coloque um proxy HTTPS (Caddy/nginx) na frente, deixe a 3000 fechada no firewall e defina `NEXT_PUBLIC_APP_URL` no `.env` **antes** do `npm run build`.
 
 O WhatsApp por QR precisa de uma máquina ligada o tempo todo: seu computador ou uma VPS.
 

@@ -1,12 +1,29 @@
 import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 const filhos = [];
+const segredoInterno = process.env.PEGA_OFERTA_INTERNO || randomUUID();
+const arquivoAuthSecret = path.join(process.cwd(), "dados", ".auth_secret");
+let authSecret = process.env.AUTH_SECRET;
+if (!authSecret) {
+  fs.mkdirSync(path.dirname(arquivoAuthSecret), { recursive: true });
+  if (fs.existsSync(arquivoAuthSecret)) {
+    authSecret = fs.readFileSync(arquivoAuthSecret, "utf8").trim();
+  }
+  if (!authSecret) {
+    authSecret = randomBytes(32).toString("hex");
+    fs.writeFileSync(arquivoAuthSecret, authSecret, { mode: 0o600 });
+  }
+  fs.chmodSync(arquivoAuthSecret, 0o600);
+}
+const envFilhos = { ...process.env, PEGA_OFERTA_INTERNO: segredoInterno, AUTH_SECRET: authSecret };
 
 function subir(nome, comando, args, cwd) {
   const proc = spawn(comando, args, {
     cwd,
+    env: envFilhos,
     stdio: "inherit",
     shell: process.platform === "win32",
   });
@@ -19,9 +36,10 @@ function subir(nome, comando, args, cwd) {
 const raiz = process.cwd();
 const waDir = path.join(raiz, "servicos", "whatsapp");
 const appUrl = (process.env.APP_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
+const comandoWeb = process.env.NODE_ENV === "production" ? ["start"] : ["run", "dev"];
 
 console.log("[tudo] Subindo pega-oferta (Web + WhatsApp QR + Coletor 20s + Piloto Automatico)...");
-subir("web", "npm", ["run", "dev"], raiz);
+subir("web", "npm", comandoWeb, raiz);
 
 if (fs.existsSync(path.join(waDir, "node_modules"))) {
   subir("whatsapp", "npm", ["start"], waDir);
@@ -37,7 +55,7 @@ async function rodarColetorContinuo() {
   try {
     const res = await fetch(`${appUrl}/api/fontes/coletar`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-pega-interno": segredoInterno },
       body: JSON.stringify({ automatico: true }),
     });
     if (!res.ok) return;
@@ -66,7 +84,9 @@ let rodando = false;
 const timerPiloto = setInterval(async () => {
   if (rodando) return;
   try {
-    const res = await fetch(`${appUrl}/api/automacao`);
+    const res = await fetch(`${appUrl}/api/automacao`, {
+      headers: { "x-pega-interno": segredoInterno },
+    });
     if (!res.ok) return;
     const data = await res.json();
     if (!data?.config?.ativo) return;
@@ -76,7 +96,7 @@ const timerPiloto = setInterval(async () => {
     ultimoDisparo = Date.now();
     const run = await fetch(`${appUrl}/api/automacao`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-pega-interno": segredoInterno },
       body: JSON.stringify({ forcar: false }),
     });
     const out = await run.json().catch(() => ({}));

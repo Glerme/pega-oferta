@@ -1,10 +1,35 @@
 services:
   pega-oferta:
-    build: .
-    ports:
-      - "3000:3000"
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+    # sem "ports": so o Caddy acessa o painel (rede interna)
+    expose:
+      - "3000"
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - ./dados:/app/dados
-    environment:
-      - NEXT_PUBLIC_APP_URL=http://localhost:3000
+      - ./whatsapp-dados:/app/whatsapp-dados
     restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      - pega-oferta
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMINIO=${DOMINIO:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

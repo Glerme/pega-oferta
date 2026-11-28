@@ -75,7 +75,14 @@ export function revogarTokenApi(id: string): boolean {
 
 export function autenticarApiV1(req: Request): { ok: boolean; origem?: string } {
   // Chamadas internas do servico WhatsApp local (espelhamento)
-  if (req.headers.get("x-pega-interno") === "1") {
+  const segredoInterno = process.env.PEGA_OFERTA_INTERNO;
+  const interno = req.headers.get("x-pega-interno");
+  if (
+    segredoInterno &&
+    interno &&
+    Buffer.byteLength(interno) === Buffer.byteLength(segredoInterno) &&
+    crypto.timingSafeEqual(Buffer.from(interno), Buffer.from(segredoInterno))
+  ) {
     return { ok: true, origem: "interno" };
   }
 
@@ -102,14 +109,6 @@ export function autenticarApiV1(req: Request): { ok: boolean; origem?: string } 
       return { ok: true, origem: row.nome };
     }
     return { ok: false };
-  }
-
-  // Se nao houver nenhum token criado ainda e nenhuma envKey, permite acesso local para nao quebrar extensao/dev
-  const totalTokens = (
-    db.prepare("SELECT COUNT(*) as total FROM api_tokens WHERE ativo = 1").get() as { total: number }
-  ).total;
-  if (!envKey && totalTokens === 0) {
-    return { ok: true, origem: "aberto_local" };
   }
 
   return { ok: false };
