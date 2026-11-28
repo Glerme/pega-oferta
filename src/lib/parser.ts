@@ -3,10 +3,11 @@ import {
   detectarLoja,
   desencurtarUrl,
   extrairHashDedup,
-  formatarMoeda,
-  NOMES_LOJAS,
   type LojaDetectada,
 } from "./afiliado";
+import { formatarMensagemOferta, limparTituloOferta } from "./mensagem-oferta";
+export { formatarMensagemOferta, formatarMoeda, limparTituloOferta, limparUrlPlaceholder, NOMES_LOJAS } from "./mensagem-oferta";
+export type { LojaDetectada } from "./mensagem-oferta";
 import type { Marca } from "./db";
 import { extrairMetadadosUrl } from "./scraper-og";
 import { finalizarLinkAfiliado } from "./shopee-api";
@@ -196,42 +197,8 @@ export function extrairUrl(texto: string): string {
   return m ? m[0].replace(/[.,;!?]+$/, "") : "";
 }
 
-export function limparTituloOferta(raw: string): string {
-  return (raw || "")
-    .replace(/[\uFE0F\u200D]/g, "")
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
-    .replace(/[*_~`]/g, "")
-    .replace(/^[\s•\-–—|\]>]+|[\s•\-–—|\[]+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function tituloCandidatoProduto(linha: string): boolean {
   return !/^(?:de\s+r\$|de\s+\d[\d.,]*\s+por\b|por\s+r\$|r\$|por\b|cupom|aplique\b|use\s+o\s+cupom|compre\b|link\b|loja\b|frete\b)/i.test(linha);
-}
-
-function limparUrlPlaceholder(urlStr: string): string {
-  if (!urlStr) return "";
-  try {
-    const u = new URL(urlStr);
-    const placeholders = new Set([
-      "suatag-20",
-      "sua_tag_ml",
-      "an_seu_id_shopee",
-      "seu_id_shopee",
-      "seu_id_aliexpress",
-      "seu_id_awin",
-      "pegaoferta-20",
-    ]);
-    for (const [k, v] of Array.from(u.searchParams.entries())) {
-      if (placeholders.has(v.toLowerCase())) {
-        u.searchParams.delete(k);
-      }
-    }
-    return u.toString();
-  } catch {
-    return urlStr;
-  }
 }
 
 export function extrairTitulo(texto: string): string {
@@ -257,83 +224,6 @@ export function extrairTitulo(texto: string): string {
     return finalStr.charAt(0).toUpperCase() + finalStr.slice(1).toLowerCase();
   }
   return finalStr.slice(0, 140);
-}
-
-export function formatarMensagemOferta(
-  oferta: {
-    titulo: string;
-    nome_produto?: string;
-    loja: string;
-    preco: number;
-    preco_antigo: number | null;
-    desconto_pct: number | null;
-    cupom: string;
-    url_afiliado: string;
-    imagem_url: string;
-  },
-  template: string,
-  extras?: { marca?: string; vitrine?: string }
-): string {
-  const nomeLoja =
-    NOMES_LOJAS[(oferta.loja as LojaDetectada) || "outra"] || oferta.loja;
-
-  const temAntigo = Boolean(
-    oferta.preco > 0 && oferta.preco_antigo && oferta.preco_antigo > oferta.preco
-  );
-  const economiaVal = temAntigo && oferta.preco_antigo ? oferta.preco_antigo - oferta.preco : 0;
-  const economiaFmt = economiaVal > 0 ? formatarMoeda(economiaVal) : "";
-  const parcelasFmt =
-    oferta.preco >= 100 ? `10x de ${formatarMoeda(oferta.preco / 10)} sem juros` : "";
-
-  let blocoPreco = "";
-  if (temAntigo && oferta.preco_antigo) {
-    const desc = oferta.desconto_pct ? ` (-${oferta.desconto_pct}%)` : "";
-    blocoPreco = `De ~${formatarMoeda(oferta.preco_antigo)}~ por *${formatarMoeda(
-      oferta.preco
-    )}*${desc}`;
-  } else if (oferta.preco > 0) {
-    blocoPreco = `Por *${formatarMoeda(oferta.preco)}*`;
-  }
-
-  const blocoCupom = oferta.cupom ? `🏷️ Cupom: \`${oferta.cupom}\`` : "";
-  const tituloLimpo = limparTituloOferta(oferta.titulo) || oferta.titulo;
-  const nomeProdutoLimpo = limparTituloOferta(oferta.nome_produto || "") || tituloLimpo;
-  const linkLimpo = limparUrlPlaceholder(oferta.url_afiliado);
-
-  const mapa: Record<string, string> = {
-    "{{titulo}}": tituloLimpo,
-    "{{nome_produto}}": nomeProdutoLimpo,
-    "{{preco}}": oferta.preco > 0 ? formatarMoeda(oferta.preco) : "",
-    "{{preco_antigo}}": temAntigo && oferta.preco_antigo ? formatarMoeda(oferta.preco_antigo) : "",
-    "{{desconto}}": oferta.desconto_pct ? `${oferta.desconto_pct}%` : "",
-    "{{economia}}": economiaFmt,
-    "{{parcelas}}": parcelasFmt,
-    "{{cupom}}": oferta.cupom || "",
-    "{{loja}}": nomeLoja,
-    "{{link}}": linkLimpo,
-    "{{bloco_preco}}": blocoPreco,
-    "{{bloco_cupom}}": blocoCupom,
-    "{{marca}}": extras?.marca || "",
-    "{{vitrine}}": extras?.vitrine || "",
-  };
-
-  // Processa linha por linha: se uma linha continha variaveis opcionais que ficaram vazias, remove a linha inteira para nao deixar lixo visual
-  const linhas = template.split(/\r?\n/);
-  const saida: string[] = [];
-  for (const linha of linhas) {
-    const varsNaLinha = linha.match(/\{\{[a-z_]+\}\}/g) || [];
-    let substituida = linha;
-    for (const [k, v] of Object.entries(mapa)) {
-      substituida = substituida.replaceAll(k, v);
-    }
-    if (varsNaLinha.length > 0) {
-      const algumaPreenchida = varsNaLinha.some((v) => Boolean(mapa[v]));
-      if (!algumaPreenchida) continue;
-    }
-    saida.push(substituida.replace(/[ \t]+$/g, ""));
-  }
-
-  return saida.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export async function parsearTextoOferta(
