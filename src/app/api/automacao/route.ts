@@ -29,6 +29,7 @@ export async function PATCH(req: Request) {
       body.intervalo_minutos !== undefined ? Number(body.intervalo_minutos) : undefined,
     disparar_aprovadas:
       typeof body.disparar_aprovadas === "boolean" ? body.disparar_aprovadas : undefined,
+    aprovar_espelho: typeof body.aprovar_espelho === "boolean" ? body.aprovar_espelho : undefined,
     coletar_rss: typeof body.coletar_rss === "boolean" ? body.coletar_rss : undefined,
     checar_monitores:
       typeof body.checar_monitores === "boolean" ? body.checar_monitores : undefined,

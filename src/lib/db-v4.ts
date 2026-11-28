@@ -41,6 +41,7 @@ export interface ConfigAutomacao {
   ativo: boolean;
   intervalo_minutos: number;
   disparar_aprovadas: boolean;
+  aprovar_espelho: boolean;
   coletar_rss: boolean;
   checar_monitores: boolean;
   ultimo_ciclo: string;
@@ -106,6 +107,7 @@ export function getConfigAutomacao(): ConfigAutomacao {
     ativo: lerCfg("auto_ativo", "false") === "true",
     intervalo_minutos: Math.max(1, Number(lerCfg("auto_intervalo_min", "5")) || 5),
     disparar_aprovadas: lerCfg("auto_disparar_aprovadas", "false") === "true",
+    aprovar_espelho: lerCfg("auto_aprovar_espelho", "false") === "true",
     coletar_rss: lerCfg("auto_coletar_rss", "true") !== "false",
     checar_monitores: lerCfg("auto_checar_monitores", "true") !== "false",
     ultimo_ciclo: lerCfg("auto_ultimo_ciclo", ""),
@@ -120,6 +122,9 @@ export function salvarConfigAutomacao(parcial: Partial<ConfigAutomacao>): Config
   }
   if (parcial.disparar_aprovadas !== undefined) {
     gravarCfg("auto_disparar_aprovadas", String(Boolean(parcial.disparar_aprovadas)));
+  }
+  if (parcial.aprovar_espelho !== undefined) {
+    gravarCfg("auto_aprovar_espelho", String(Boolean(parcial.aprovar_espelho)));
   }
   if (parcial.coletar_rss !== undefined) gravarCfg("auto_coletar_rss", String(Boolean(parcial.coletar_rss)));
   if (parcial.checar_monitores !== undefined) {

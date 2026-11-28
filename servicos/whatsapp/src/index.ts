@@ -187,7 +187,7 @@ function detectarLojaRapida(texto: string): string {
   return "";
 }
 
-async function processarMensagemGrupoEspelhado(item: MsgCache) {
+async function processarMensagemGrupoEspelhado(item: MsgCache, aoVivo = false) {
   if (processadosIds.has(item.id) || processandoIds.has(item.id)) return;
   processandoIds.add(item.id);
 
@@ -222,6 +222,7 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
       body: JSON.stringify({
         texto,
         disparar: false,
+        espelho_ao_vivo: aoVivo,
         origem_label: origemLabel,
         criado_em: criadoEm,
       }),
@@ -506,7 +507,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
-          processarMensagemGrupoEspelhado(item).catch((erro) => console.error("[espelho] Erro ao processar mensagem:", erro));
+          processarMensagemGrupoEspelhado(item, type === "notify").catch((erro) => console.error("[espelho] Erro ao processar mensagem:", erro));
         }
       }
     });

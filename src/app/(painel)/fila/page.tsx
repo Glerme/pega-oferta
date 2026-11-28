@@ -36,6 +36,7 @@ interface ConfigAutomacao {
   disparar_aprovadas: boolean;
   coletar_rss: boolean;
   checar_monitores: boolean;
+  aprovar_espelho?: boolean; // ausente em backend antigo, tratado como false
 }
 
 interface OfertaEsteira {
@@ -253,7 +254,7 @@ export default function FilaPage() {
         fetch("/api/automacao", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(autoCfg),
+          body: JSON.stringify({ ...autoCfg, aprovar_espelho: !!autoCfg.aprovar_espelho }),
         }),
       ]);
       setGavetaAberta(false);
@@ -762,6 +763,19 @@ export default function FilaPage() {
                 type="checkbox"
                 checked={autoCfg.coletar_rss}
                 onChange={(e) => setAutoCfg({ ...autoCfg, coletar_rss: e.target.checked })}
+                className="h-4 w-4 accent-fogo"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-[11px] border border-linha bg-fundo/50 p-3.5">
+              <div>
+                <p className="text-sm font-semibold text-tinta">Aprovar espelho automaticamente</p>
+                <p className="text-xs text-tinta-3">Ofertas novas dos grupos espelhados vão direto para Na Fila.</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={!!autoCfg.aprovar_espelho}
+                onChange={(e) => setAutoCfg({ ...autoCfg, aprovar_espelho: e.target.checked })}
                 className="h-4 w-4 accent-fogo"
               />
             </label>
