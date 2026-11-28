@@ -22,8 +22,14 @@ export interface OfertaEditavel {
 // Mesmo fallback de src/app/api/ofertas/[id]/disparar/route.ts
 const TEMPLATE_PADRAO = "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}";
 
-const num = (v: string) => Number(v.replace(",", "."));
-const numOuNull = (v: string) => (v.trim() === "" ? null : num(v));
+// pt-BR: "1.299,90" -> 1299.9; "1.299" -> 1299; vazio -> null; inválido -> NaN
+export function num(v: string): number | null {
+  const t = v.trim();
+  if (t === "") return null;
+  if (t.includes(",")) return Number(t.replace(/\./g, "").replace(",", "."));
+  if (/^\d{1,3}(\.\d{3})+$/.test(t)) return Number(t.replace(/\./g, ""));
+  return Number(t);
+}
 
 export function EditarOfertaModal({
   oferta,
@@ -71,14 +77,26 @@ export function EditarOfertaModal({
     {
       ...f,
       preco: num(f.preco) || 0,
-      preco_antigo: numOuNull(f.preco_antigo),
-      desconto_pct: numOuNull(f.desconto_pct),
+      preco_antigo: num(f.preco_antigo) || null,
+      desconto_pct: num(f.desconto_pct) || null,
     },
-    marca?.template_mensagem || TEMPLATE_PADRAO,
-    { marca: marca?.nome }
+    // sem extras: os envios reais também não passam, então {{marca}} sai igual
+    marca?.template_mensagem || TEMPLATE_PADRAO
   );
 
   async function salvar(disparar: boolean) {
+    const preco = num(f.preco);
+    const antigo = num(f.preco_antigo);
+    const desc = num(f.desconto_pct);
+    const invalido =
+      preco === null || Number.isNaN(preco)
+        ? "Preço inválido."
+        : antigo !== null && Number.isNaN(antigo)
+          ? "Preço antigo inválido."
+          : desc !== null && Number.isNaN(desc)
+            ? "Desconto inválido."
+            : null;
+    if (invalido) return setErro(invalido);
     setSalvando(true);
     setErro(null);
     try {
@@ -87,9 +105,9 @@ export function EditarOfertaModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...f,
-          preco: num(f.preco),
-          preco_antigo: numOuNull(f.preco_antigo),
-          desconto_pct: numOuNull(f.desconto_pct),
+          preco,
+          preco_antigo: antigo,
+          desconto_pct: desc,
         }),
       });
       const data = (await res.json()) as { erro?: string };
