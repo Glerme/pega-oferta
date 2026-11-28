@@ -1,5 +1,6 @@
 import {
   converterLinkAfiliado,
+  detectarLoja,
   desencurtarUrl,
   extrairHashDedup,
   formatarMoeda,
@@ -23,6 +24,77 @@ export interface OfertaParseada {
   convertido: boolean;
   hash_dedup: string;
   preview_mensagem: string;
+}
+
+async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; valido: boolean }> {
+  let url: URL;
+  try { url = new URL(urlStr); } catch { return { url: urlStr, valido: false }; }
+  const hostPermitido = (u: URL) => /(^|\.)mercadolivre\.com\.br$/i.test(u.hostname);
+  if (!/^\/social\//i.test(url.pathname)) return { url: urlStr, valido: true };
+  if (!hostPermitido(url)) return { url: urlStr, valido: false };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const controller = new AbortController();
+    timer = setTimeout(() => controller.abort(), 8000);
+    let atual = url;
+    let res: Response;
+    for (let hop = 0; ; hop++) {
+      if (!hostPermitido(atual)) throw new Error("redirect nao permitido");
+      res = await fetch(atual, {
+        redirect: "manual", signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml",
+        },
+      });
+      if (![301, 302, 303, 307, 308].includes(res.status)) break;
+      const location = res.headers.get("location");
+      if (!location || hop >= 5) throw new Error("redirect invalido");
+      atual = new URL(location, atual);
+    }
+    if (!res.ok) throw new Error("pagina indisponivel");
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("corpo indisponivel");
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 2_000_000) { await reader.cancel(); throw new Error("corpo excede limite"); }
+      chunks.push(value);
+    }
+    const html = new TextDecoder().decode(Buffer.concat(chunks));
+    const og = html.match(/<meta\b(?=[^>]*\bproperty=["']og:title["'])(?=[^>]*\bcontent=["']([^"']+)["'])[^>]*>/i)?.[1]
+      || html.match(/<meta\b(?=[^>]*\bcontent=["']([^"']+)["'])(?=[^>]*\bproperty=["']og:title["'])[^>]*>/i)?.[1] || "";
+    const titulo = og.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const links = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi)];
+    const produtos = links.map((m) => {
+      const href = m[1].replace(/&amp;/g, "&");
+      let alvo: URL;
+      try { alvo = new URL(href, atual); } catch { return null; }
+      if (!/(^|\.)mercadolivre\.com\.br$/i.test(alvo.hostname) || !/\/(?:p\/MLB\d+|up\/MLBU\d+)/i.test(alvo.pathname)) return null;
+      const contexto = html.slice(Math.max(0, (m.index || 0) - 1800), (m.index || 0) + m[0].length + 300);
+      const destaque = /c_id=["']?\/home\/card-featured\/element|reco_item_pos=["']?0/i.test(contexto);
+      return { alvo, destaque };
+    }).filter((x): x is { alvo: URL; destaque: boolean } => Boolean(x));
+    const escolhido = produtos.find((p) => p.destaque) || produtos[0];
+    if (!escolhido || !titulo) throw new Error("produto nao identificado");
+    const caminho = escolhido.alvo.pathname;
+    const slug = caminho.match(/^\/(.+?)\/(?:p\/MLB|up\/MLBU)/i)?.[1] || "";
+    const tokens = slug.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((t) => t.length > 2);
+    const correspondentes = tokens.filter((t) => titulo.includes(t)).length;
+    if (tokens.length < 3 || correspondentes / tokens.length < 0.6) throw new Error("titulo nao corresponde ao produto");
+    escolhido.alvo.search = "";
+    escolhido.alvo.hash = "";
+    return { url: escolhido.alvo.toString(), valido: true };
+  } catch {
+    for (const p of [...url.searchParams.keys()]) if (p.startsWith("matt_")) url.searchParams.delete(p);
+    return { url: url.toString(), valido: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function parseNumeroBR(str: string): number {
@@ -230,15 +302,18 @@ export async function parsearTextoOferta(
   marca: Marca
 ): Promise<OfertaParseada> {
   const urlEncontrada = extrairUrl(textoBruto);
-  const urlExpandida = urlEncontrada ? await desencurtarUrl(urlEncontrada) : "";
-  const meta = urlExpandida ? await extrairMetadadosUrl(urlExpandida) : { imagemUrl: "", tituloPagina: "" };
+  const urlDesencurtada = urlEncontrada ? await desencurtarUrl(urlEncontrada) : "";
+  const social = urlDesencurtada ? await resolverProdutoSocial(urlDesencurtada) : { url: "", valido: true };
+  const urlExpandida = social.url;
+  const meta = urlExpandida && social.valido ? await extrairMetadadosUrl(urlExpandida) : { imagemUrl: "", tituloPagina: "" };
   const { preco, precoAntigo, descontoPct } = extrairPrecos(textoBruto);
   const cupom = extrairCupom(textoBruto);
   const tituloExtraido = extrairTitulo(textoBruto);
   const titulo = tituloExtraido === "Oferta sem titulo" && meta.tituloPagina ? meta.tituloPagina.slice(0, 140) : tituloExtraido;
 
-  const conv = urlExpandida
+  const conv = urlExpandida && social.valido
     ? await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida)
+    : urlExpandida ? { urlAfiliado: urlExpandida, loja: detectarLoja(urlExpandida), convertido: false }
     : { urlAfiliado: "", loja: "outra" as LojaDetectada, convertido: false };
 
   const hashDedup = extrairHashDedup(urlExpandida || titulo, titulo);
