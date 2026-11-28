@@ -80,10 +80,11 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
       if (!/(^|\.)mercadolivre\.com\.br$/i.test(alvo.hostname) || !/(?:^|\/)p\/MLB\d+|(?:^|\/)up\/MLBU\d+|(?:^|\/)MLB-?\d+-.+-_JM$/i.test(alvo.pathname)) return null;
       const contexto = html.slice(Math.max(0, (m.index || 0) - 1800), (m.index || 0) + m[0].length + 300);
       const destaque = /c_id=["']?\/home\/card-featured\/element|reco_item_pos=["']?0/i.test(contexto);
-      const id = (alvo.pathname.match(/(?:p\/MLB|up\/MLBU|\/MLB-?)(\d+)/i)?.[1] || "").toLowerCase();
-      const idMatch = ids.indexOf(`mlb${id}`);
+      const id = (alvo.pathname.match(/(?:^|\/)(?:p\/)?(MLB-?\d+)|(?:^|\/)up\/(MLBU\d+)/i)?.slice(1).find(Boolean) || "").replace(/-/g, "").toLowerCase();
+      const idMatch = ids.indexOf(id);
       return { alvo, destaque, idMatch };
     }).filter((x): x is { alvo: URL; destaque: boolean; idMatch: number } => Boolean(x));
+    if (ids.length && !produtos.some((p) => p.idMatch >= 0)) throw new Error("produto do destaque nao encontrado");
     const escolhido = produtos.find((p) => p.idMatch >= 0) || produtos.find((p) => p.destaque) || produtos[0];
     if (!escolhido || !titulo) throw new Error("produto nao identificado");
     const caminho = escolhido.alvo.pathname;
