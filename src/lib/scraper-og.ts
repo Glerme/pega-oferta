@@ -21,6 +21,17 @@ function parseNumeroPreco(raw: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function normalizarTitulo(titulo: string): string {
+  return titulo.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/^Oferta:\s*/i, "")
+    .replace(/\s*\|\s*Amazon.*$/i, "").replace(/\s*\|\s*Mercado Livre.*$/i, "")
+    .replace(/\s*\|\s*Shopee.*$/i, "").replace(/\s*[-|]\s*R\$\s*[\d.,]+\s*$/i, "").trim();
+}
+
+function tituloGenerico(titulo: string): boolean {
+  return /^(?:amazon(?:\.com(?:\.br)?|\.com\.mx)?|mercado livre|mercado libre|shopee|aliexpress|robot check|captcha)$/i.test(titulo);
+}
+
 export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProduto> {
   if (!urlStr || !/^https?:\/\//i.test(urlStr)) {
     return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
@@ -41,7 +52,9 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
       }).finally(() => clearTimeout(timer));
     };
     const uaNavegador = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
-    let res = await fetchHtml(urlStr, detectarLoja(urlStr) === "mercadolivre" ? USER_AGENT_MERCADOLIVRE : uaNavegador);
+    const loja = detectarLoja(urlStr);
+    const uaInicial = loja === "amazon" ? "Twitterbot/1.0" : loja === "mercadolivre" ? USER_AGENT_MERCADOLIVRE : uaNavegador;
+    let res = await fetchHtml(urlStr, uaInicial);
     if (res.url.includes("/gz/account-verification") && detectarLoja(res.url) === "mercadolivre") {
       try {
         const go = new URL(res.url).searchParams.get("go");
@@ -55,7 +68,24 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
     }
 
     if (!res.ok) return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
-    const html = (await res.text()).slice(0, 180_000);
+    let html = (await res.text()).slice(0, 180_000);
+    const tituloBruto = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1]
+      ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i)?.[1]
+      ?? html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] ?? "";
+    const tituloNormalizado = normalizarTitulo(tituloBruto);
+    const temImagem = /(?:property=["']og:image|name=["']twitter:image|id=["']landingImage)/i.test(html);
+    const uaRetry = uaInicial === "Twitterbot/1.0" ? "WhatsApp/2.23.20.0 A" : "Twitterbot/1.0";
+    if ((tituloGenerico(tituloNormalizado) || (!tituloNormalizado && !temImagem)) && uaRetry !== uaInicial) {
+      try {
+        const urlFinal = res.url;
+        const retry = await fetch(urlFinal, {
+          redirect: "manual",
+          signal: AbortSignal.timeout(5000),
+          headers: { "User-Agent": uaRetry, Accept: "text/html,application/xhtml+xml", "Accept-Language": "pt-BR,pt;q=0.9" },
+        });
+        if (retry.ok && new URL(retry.url).host === new URL(urlFinal).host) html = (await retry.text()).slice(0, 180_000);
+      } catch { /* mantém o HTML da primeira resposta */ }
+    }
 
     // 1. Foto (og:image / twitter:image / landingImage / JSON-LD)
     const imgPatterns = [
@@ -86,19 +116,11 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
     for (const r of titlePatterns) {
       const m = html.match(r);
       if (m && m[1]) {
-        tituloPagina = m[1]
-          .replace(/&amp;/g, "&")
-          .replace(/&quot;/g, '"')
-          .replace(/&#39;/g, "'")
-          .replace(/\s*\|\s*Amazon.*$/i, "")
-          .replace(/\s*\|\s*Mercado Livre.*$/i, "")
-          .replace(/\s*\|\s*Shopee.*$/i, "")
-          .replace(/\s*[-|]\s*R\$\s*[\d.,]+\s*$/i, "")
-          .trim();
+        tituloPagina = normalizarTitulo(m[1]);
         break;
       }
     }
-    if (["mercado libre", "mercado livre"].includes(tituloPagina.toLowerCase())) {
+    if (tituloGenerico(tituloPagina)) {
       imagemUrl = "";
       tituloPagina = "";
     }
