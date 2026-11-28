@@ -20,6 +20,9 @@ export const NOMES_LOJAS: Record<LojaDetectada, string> = {
 
 const DOMINIOS_ENCURTADORES = [
   "amzn.to",
+  "link.amazon",
+  "amzlinks.in",
+  "amzn.divulgador.link",
   "a.co",
   "shope.ee",
   "s.shopee.com.br",
@@ -41,7 +44,7 @@ export function detectarLoja(urlStr: string): LojaDetectada {
     return "outra";
   }
   const eh = (...dominios: string[]) => dominios.some((d) => host === d || host.endsWith(`.${d}`));
-  if (eh("amazon.com.br", "amazon.com", "amzn.to", "amzn.com", "a.co")) return "amazon";
+  if (eh("amazon.com.br", "amazon.com", "amzn.to", "amzn.com", "a.co", "link.amazon", "amzlinks.in", "amzn.divulgador.link")) return "amazon";
   if (eh("mercadolivre.com.br", "mercadolivre.com", "mercadolibre.com", "meli.la")) return "mercadolivre";
   if (eh("shopee.com.br", "shopee.com", "shope.ee")) return "shopee";
   if (eh("aliexpress.com", "aliexpress.us")) return "aliexpress";
@@ -53,9 +56,13 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
   const limpa = urlInicial.trim();
   if (!/^https?:\/\//i.test(limpa)) return limpa;
 
-  const precisaExpandir = DOMINIOS_ENCURTADORES.some((d) =>
-    limpa.toLowerCase().includes(d)
-  );
+  let parsed: URL;
+  try { parsed = new URL(limpa); } catch { return limpa; }
+  const host = parsed.hostname.toLowerCase();
+  const precisaExpandir = DOMINIOS_ENCURTADORES.some((d) => {
+    const [dominio, caminho] = d.split("/");
+    return (host === dominio || host.endsWith(`.${dominio}`)) && (!caminho || parsed.pathname.startsWith(`/${caminho}`));
+  });
   if (!precisaExpandir) return limpa;
 
   try {
@@ -226,10 +233,14 @@ export function converterLinkAfiliado(
     const awin = tagValida(marca.awin_id);
 
     if (loja === "amazon" && amz) {
+      if (!/(^|\.)amazon\.(com|com\.br)$/i.test(u.hostname)) {
+        return { urlAfiliado: urlExpandida, loja, convertido: false };
+      }
       const m = urlExpandida.match(/(?:\/dp\/|\/gp\/product\/)([A-Z0-9]{10})/i);
       const urlLimpa = m
-        ? `https://www.amazon.com.br/dp/${m[1].toUpperCase()}?tag=${encodeURIComponent(amz)}`
+        ? `${u.protocol}//${u.host}/dp/${m[1].toUpperCase()}?tag=${encodeURIComponent(amz)}`
         : (() => {
+            for (const p of ["linkCode", "linkId", "ascsubtag", "m", ...Array.from(u.searchParams.keys()).filter((k) => k.startsWith("ref_"))]) u.searchParams.delete(p);
             u.searchParams.set("tag", amz);
             return u.toString();
           })();
