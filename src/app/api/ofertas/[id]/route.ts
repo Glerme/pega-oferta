@@ -3,9 +3,9 @@ import { getDb } from "@/lib/db";
 import { z } from "zod";
 import { NOMES_LOJAS, type LojaDetectada } from "@/lib/mensagem-oferta";
 
-const urlHttp = (campo: string) => z.string({
+const urlHttp = (campo: string, genero = "inválido") => z.string({
   invalid_type_error: `${campo} deve ser um texto.`,
-}).url(`${campo} inválido.`).refine((valor) => /^https?:\/\//i.test(valor), `${campo} deve usar http ou https.`);
+}).url(`${campo} ${genero}.`).refine((valor) => /^https?:\/\//i.test(valor), `${campo} deve usar http ou https.`);
 
 const atualizacaoOferta = z.object({
   status: z.string({ invalid_type_error: "Status deve ser um texto." }).min(1, "Status não pode ficar vazio.").optional(),
@@ -18,7 +18,7 @@ const atualizacaoOferta = z.object({
   preco_antigo: z.number({ invalid_type_error: "Preço antigo deve ser um número." }).finite("Preço antigo deve ser um número finito.").min(0, "Preço antigo deve ser maior ou igual a zero.").nullable().optional(),
   desconto_pct: z.number({ invalid_type_error: "Desconto deve ser um número inteiro de 0 a 100." }).int("Desconto deve ser um número inteiro de 0 a 100.").min(0, "Desconto deve ser um número inteiro de 0 a 100.").max(100, "Desconto deve ser um número inteiro de 0 a 100.").nullable().optional(),
   url_afiliado: urlHttp("Link de afiliado").optional(),
-  imagem_url: z.union([z.literal(""), urlHttp("Imagem")], {
+  imagem_url: z.union([z.literal(""), urlHttp("Imagem", "inválida")], {
     errorMap: () => ({ message: "Imagem deve ser uma URL http ou https válida." }),
   }).optional(),
 }, { invalid_type_error: "JSON inválido: envie um objeto." });
