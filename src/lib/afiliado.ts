@@ -1,24 +1,10 @@
 import crypto from "node:crypto";
 import type { Marca } from "./db";
+import type { LojaDetectada } from "./mensagem-oferta";
+export { formatarMoeda, NOMES_LOJAS } from "./mensagem-oferta";
+export type { LojaDetectada } from "./mensagem-oferta";
 
 export const USER_AGENT_MERCADOLIVRE = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
-
-export type LojaDetectada =
-  | "amazon"
-  | "mercadolivre"
-  | "shopee"
-  | "aliexpress"
-  | "awin"
-  | "outra";
-
-export const NOMES_LOJAS: Record<LojaDetectada, string> = {
-  amazon: "Amazon",
-  mercadolivre: "Mercado Livre",
-  shopee: "Shopee",
-  aliexpress: "AliExpress",
-  awin: "Awin",
-  outra: "Loja",
-};
 
 const DOMINIOS_ENCURTADORES = [
   "amzn.to",
@@ -339,11 +325,4 @@ export function converterLinkAfiliado(
   } catch {
     return { urlAfiliado: urlExpandida, loja, convertido: false };
   }
-}
-
-export function formatarMoeda(valor: number): string {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(valor);
 }

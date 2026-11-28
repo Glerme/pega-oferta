@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
 import { GeradorCardModal } from "@/components/gerador-card";
+import { EditarOfertaModal } from "@/components/editar-oferta-modal";
 import {
   AlertTriangle,
   Check,
@@ -11,6 +12,7 @@ import {
   ExternalLink,
   Flame,
   Image as ImageIcon,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -36,6 +38,7 @@ interface Oferta {
   origem_label?: string;
   criado_em?: string;
   texto_original?: string | null;
+  marca_id?: string;
 }
 
 interface PreviewParse {
@@ -84,6 +87,7 @@ export default function OfertasPage() {
   const [identidade, setIdentidade] = useState({ arroba: "@pegaoferta", logo: "" });
   const [contagem, setContagem] = useState<Record<string, number>>({});
   const [sincronizando, setSincronizando] = useState(false);
+  const [ofertaEditando, setOfertaEditando] = useState<Oferta | null>(null);
 
   const carregar = useCallback(async () => {
     const qs = new URLSearchParams();
@@ -528,6 +532,17 @@ export default function OfertasPage() {
                     <span>Story</span>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => setOfertaEditando(o)}
+                    aria-label={`Editar oferta ${o.titulo}`}
+                    className="inline-flex h-9 items-center gap-1 rounded-[9px] border border-linha-forte px-2.5 text-xs font-semibold text-tinta hover:border-fogo"
+                    title="Editar oferta"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-fogo" />
+                    <span>Editar</span>
+                  </button>
+
                   <a
                     href={`/ir/${o.id}`}
                     target="_blank"
@@ -658,6 +673,18 @@ export default function OfertasPage() {
           )}
         </div>
       </Gaveta>
+
+      {ofertaEditando && (
+        <EditarOfertaModal
+          oferta={ofertaEditando}
+          onClose={() => setOfertaEditando(null)}
+          onSalvo={async (id, dispararDepois) => {
+            setOfertaEditando(null);
+            await carregar();
+            if (dispararDepois) await disparar(id);
+          }}
+        />
+      )}
 
       {ofertaCard && (
         <GeradorCardModal
