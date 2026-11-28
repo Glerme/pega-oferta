@@ -86,6 +86,11 @@ async function enviar(disparar) {
       status.textContent = data.erro || `Erro HTTP ${res.status}`;
       return;
     }
+    if (data.convertido === false) {
+      status.className = "status err";
+      status.textContent = data.motivo || "Salvo, mas o link nao foi convertido (sem sua tag).";
+      return;
+    }
     status.className = "status ok";
     status.textContent = disparar ? "Salvo e disparado com sua tag!" : "Salvo no catalogo com sua tag!";
   } catch (e) {

@@ -48,6 +48,7 @@ interface OfertaEsteira {
   imagem_url: string;
   url_afiliado?: string;
   origem_label?: string;
+  texto_original?: string | null;
   status: "nova" | "aprovada" | "enviada" | "descartada";
   cliques: number;
 }
@@ -576,6 +577,11 @@ export default function FilaPage() {
                           <p className="mt-0.5 line-clamp-2 text-xs font-semibold leading-snug text-tinta">
                             {o.titulo}
                           </p>
+                          {o.texto_original?.startsWith("⚠️ LINK NÃO CONVERTIDO") && (
+                            <span className="mt-1 inline-block rounded bg-fogo-suave px-1.5 py-0.5 text-[10px] font-bold text-fogo">
+                              ⚠️ Link nao convertido
+                            </span>
+                          )}
                           <div className="mt-1.5 flex items-center justify-between">
                             <span className="num text-xs font-bold text-tinta">{fmt(o.preco)}</span>
                             {o.cupom && (

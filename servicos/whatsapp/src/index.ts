@@ -79,6 +79,7 @@ const logger = pino({ level: "silent" });
 const instancias = new Map<string, InstanciaWa>();
 const enviadosIds = new Set<string>();
 const processadosIds = new Set<string>();
+const processandoIds = new Set<string>();
 const nomesGrupos = new Map<string, string>();
 const historicoGrupos = new Map<string, MsgCache[]>();
 
@@ -187,8 +188,8 @@ function detectarLojaRapida(texto: string): string {
 }
 
 async function processarMensagemGrupoEspelhado(item: MsgCache) {
-  if (processadosIds.has(item.id)) return;
-  processadosIds.add(item.id);
+  if (processadosIds.has(item.id) || processandoIds.has(item.id)) return;
+  processandoIds.add(item.id);
 
   const nomeGrupo = nomesGrupos.get(item.jid) || item.jid;
   const origemLabel = `WhatsApp · ${nomeGrupo}`;
@@ -206,7 +207,7 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
         status: pareceExpirado ? "expirado" : "acabando",
         loja: detectarLojaRapida(texto),
       }),
-    }).catch(() => {});
+    }).catch((erro) => console.error("[espelho] Falha /api/cupons/status-auto:", erro));
   }
 
   const temLink = /https?:\/\//i.test(texto);
@@ -215,7 +216,7 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
     /\b[A-Z]{3,}[0-9]{1,}[A-Z0-9]*\b/.test(texto);
 
   if (temLink) {
-    await fetch(`${APP_URL}/api/v1/ofertas`, {
+    const ok = await enviarEspelho(`${APP_URL}/api/v1/ofertas`, {
       method: "POST",
       headers: headersPainel(),
       body: JSON.stringify({
@@ -224,19 +225,48 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
         origem_label: origemLabel,
         criado_em: criadoEm,
       }),
-    }).catch(() => {});
+    }, item.id, "ofertas");
+    if (!ok) {
+      processandoIds.delete(item.id);
+      return;
+    }
   }
 
   if (temPistaCupom) {
-    await fetch(`${APP_URL}/api/cupons/capturar`, {
+    const ok = await enviarEspelho(`${APP_URL}/api/cupons/capturar`, {
       method: "POST",
       headers: headersPainel(),
       body: JSON.stringify({
         texto,
         origem_label: origemLabel,
       }),
-    }).catch(() => {});
+    }, item.id, "cupons/capturar");
+    if (!ok) {
+      processandoIds.delete(item.id);
+      return;
+    }
   }
+  processadosIds.add(item.id);
+  processandoIds.delete(item.id);
+}
+
+async function enviarEspelho(url: string, init: RequestInit, id: string, destino: string): Promise<boolean> {
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    try {
+      const resposta = await fetch(url, init);
+      if (resposta.ok || resposta.status === 409) return true;
+      const detalhe = resposta.status === 401
+        ? "401: token interno do painel rejeitado; confira a configuração do segredo"
+        : `${resposta.status} ${resposta.statusText}`;
+      console.error(`[espelho] ${destino} id=${id}: ${detalhe}${tentativa ? " (após retry)" : ""}`);
+      if (resposta.status < 500 || tentativa === 1) return false;
+    } catch (erro) {
+      console.error(`[espelho] ${destino} id=${id}: falha de rede${tentativa ? " (após retry)" : ""}`, erro);
+      if (tentativa === 1) return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  return false;
 }
 
 async function importarHistoricoGrupo(jid: string): Promise<number> {
@@ -436,7 +466,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
-          processarMensagemGrupoEspelhado(item).catch(() => {});
+          processarMensagemGrupoEspelhado(item).catch((erro) => console.error("[espelho] Erro ao processar histórico:", erro));
         }
       }
     });
@@ -476,7 +506,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
-          processarMensagemGrupoEspelhado(item).catch(() => {});
+          processarMensagemGrupoEspelhado(item).catch((erro) => console.error("[espelho] Erro ao processar mensagem:", erro));
         }
       }
     });
