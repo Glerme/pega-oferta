@@ -6,7 +6,7 @@ import {
   type Marca,
   type Oferta,
 } from "./db";
-import { formatarMensagemOferta } from "./parser";
+import { extrasMensagemOferta, formatarMensagemOferta } from "./mensagem-oferta";
 
 export interface ResultadoDisparo {
   ok: boolean;
@@ -219,7 +219,11 @@ export async function dispararOferta(
   }
 
   const cfg = getConfigOperacao();
-  const mensagem = formatarMensagemOferta(oferta, marca.template_mensagem);
+  const mensagem = formatarMensagemOferta(
+    oferta,
+    marca.template_mensagem,
+    extrasMensagemOferta(marca)
+  );
 
   // Travas de seguranca (anti-ban)
   if (!ignorarTravas && !cfg.modo_teste) {
