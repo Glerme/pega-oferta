@@ -130,7 +130,7 @@ export default function MonitorPage() {
   }
 
   function copiarBookmarklet() {
-    const code = "javascript:(function(){const t=document.title;const u=location.href;fetch('http://localhost:3000/api/v1/ofertas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({texto:t+'\n'+u,disparar:false})}).then(r=>r.ok?alert('Enviado pro pega-oferta!'):alert('Erro ao enviar')).catch(()=>alert('Ligue o pega-oferta em localhost:3000'));})();";
+    const code = "javascript:(function(){const t=document.title;const u=location.href;const k=prompt('Token da API do pega-oferta (po_live_...):');if(!k||!k.trim())return;fetch('http://localhost:3000/api/v1/ofertas',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+k.trim()},body:JSON.stringify({texto:t+'\n'+u,disparar:false})}).then(r=>r.ok?alert('Enviado pro pega-oferta!'):alert(r.status==401?'Token invalido ou ausente (crie em Conexões > API do Sistema & Tokens no painel)':'Erro ao enviar')).catch(()=>alert('Ligue o pega-oferta em localhost:3000'));})();";
     navigator.clipboard.writeText(code).catch(() => {});
     setCopiadoBook(true);
     setTimeout(() => setCopiadoBook(false), 2500);

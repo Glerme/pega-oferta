@@ -2,8 +2,9 @@ let urlAtual = "";
 let imagemAtual = "";
 
 async function lerPagina() {
-  const saved = await chrome.storage.local.get(["servidor"]);
+  const saved = await chrome.storage.local.get(["servidor", "token"]);
   if (saved.servidor) document.getElementById("servidor").value = saved.servidor;
+  if (saved.token) document.getElementById("token").value = saved.token;
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
@@ -48,7 +49,13 @@ async function lerPagina() {
 async function enviar(disparar) {
   const status = document.getElementById("status");
   const servidor = document.getElementById("servidor").value.replace(/\/+$/, "");
-  await chrome.storage.local.set({ servidor });
+  const token = document.getElementById("token").value.trim();
+  await chrome.storage.local.set({ servidor, token });
+  if (!token) {
+    status.className = "status err";
+    status.textContent = "Cole o Token da API (crie em Conexões > API do Sistema & Tokens no painel do pega-oferta).";
+    return;
+  }
 
   const titulo = document.getElementById("titulo").value.trim();
   const preco = document.getElementById("preco").value.trim();
@@ -65,10 +72,15 @@ async function enviar(disparar) {
   try {
     const res = await fetch(`${servidor}/api/v1/ofertas`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ texto: partes.join("\n"), disparar, imagem_url: imagemAtual }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      status.className = "status err";
+      status.textContent = "Token invalido ou revogado. Crie outro em Conexões > API do Sistema & Tokens no painel e cole aqui.";
+      return;
+    }
     if (!res.ok) {
       status.className = "status err";
       status.textContent = data.erro || `Erro HTTP ${res.status}`;
