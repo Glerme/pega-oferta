@@ -57,9 +57,8 @@ export async function POST(req: Request) {
   const origemLabel = (body.origem_label || "").trim() || "API / Extensao";
   const imagem = (body.imagem_url || "").trim() || parseada.imagem_url;
   const podeDisparar = Boolean(body.disparar && parseada.convertido);
-  const statusInicial = body.disparar || (body.espelho_ao_vivo === true && getConfigAutomacao().aprovar_espelho)
-    ? "aprovada"
-    : "nova";
+  const autoAprovarEspelho = body.espelho_ao_vivo === true && getConfigAutomacao().aprovar_espelho;
+  const statusInicial = parseada.convertido && (body.disparar || autoAprovarEspelho) ? "aprovada" : "nova";
   const textoOriginal = parseada.convertido
     ? body.texto.trim()
     : `⚠️ LINK NÃO CONVERTIDO — requer revisão manual\n${body.texto.trim()}`;
