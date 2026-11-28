@@ -1,6 +1,6 @@
 import { gerarId } from "./db";
 import { getDbV3 } from "./db-v3";
-import { detectarLoja } from "./afiliado";
+import { detectarLoja, USER_AGENT_MERCADOLIVRE } from "./afiliado";
 
 export interface MetadadosProduto {
   imagemUrl: string;
@@ -40,13 +40,18 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
         },
       }).finally(() => clearTimeout(timer));
     };
-    const uaMl = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
     const uaNavegador = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
-    let res = await fetchHtml(urlStr, detectarLoja(urlStr) === "mercadolivre" ? uaMl : uaNavegador);
-    if (res.url.includes("/gz/account-verification")) {
-      let urlRetry = urlStr;
-      try { urlRetry = new URL(res.url).searchParams.get("go") || urlStr; } catch { /* usa a URL original */ }
-      res = await fetchHtml(urlRetry, uaMl);
+    let res = await fetchHtml(urlStr, detectarLoja(urlStr) === "mercadolivre" ? USER_AGENT_MERCADOLIVRE : uaNavegador);
+    if (res.url.includes("/gz/account-verification") && detectarLoja(res.url) === "mercadolivre") {
+      try {
+        const go = new URL(res.url).searchParams.get("go");
+        if (go && detectarLoja(go) === "mercadolivre" && /^https:\/\//i.test(go)) {
+          res = await fetchHtml(go, USER_AGENT_MERCADOLIVRE);
+        }
+      } catch { /* mantém a resposta original */ }
+    }
+    if (res.url.includes("/gz/account-verification") && detectarLoja(res.url) === "mercadolivre") {
+      return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
     }
 
     if (!res.ok) return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
@@ -92,6 +97,10 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
           .trim();
         break;
       }
+    }
+    if (["mercado libre", "mercado livre"].includes(tituloPagina.toLowerCase())) {
+      imagemUrl = "";
+      tituloPagina = "";
     }
 
     // 3. Preco atual (meta product:price:amount / JSON-LD / itemprop)
