@@ -19,7 +19,7 @@ import {
 
 interface Conexao {
   id: string;
-  tipo: "telegram" | "whatsapp_baileys" | "whatsapp_evolution" | "whatsapp_zapi" | "webhook";
+  tipo: "telegram" | "whatsapp_baileys" | "whatsapp_evolution" | "whatsapp_zapi" | "whatsapp_wuzapi" | "webhook";
   nome: string;
   destino: string;
   endpoint: string;
@@ -60,6 +60,7 @@ const LABELS_TIPO: Record<Conexao["tipo"], string> = {
   whatsapp_baileys: "WhatsApp QR (Baileys)",
   whatsapp_evolution: "WhatsApp (Evolution API)",
   whatsapp_zapi: "WhatsApp (Z-API)",
+  whatsapp_wuzapi: "WhatsApp (Wuzapi)",
   webhook: "Webhook (n8n / Make)",
 };
 
@@ -663,6 +664,7 @@ export default function ConexoesPage() {
               <option value="telegram">Telegram (Bot API oficial)</option>
               <option value="whatsapp_evolution">WhatsApp (Evolution API)</option>
               <option value="whatsapp_zapi">WhatsApp (Z-API)</option>
+              <option value="whatsapp_wuzapi">WhatsApp (Wuzapi)</option>
               <option value="webhook">Webhook genérico (n8n / Make)</option>
             </select>
           </div>
@@ -695,14 +697,14 @@ export default function ConexoesPage() {
           {tipo !== "telegram" && (
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-                URL do servidor / Webhook
+                {tipo === "whatsapp_wuzapi" ? "URL do wuzapi" : "URL do servidor / Webhook"}
               </label>
               <input
                 type="url"
                 required
                 value={endpoint}
                 onChange={(e) => setEndpoint(e.target.value)}
-                placeholder="https://sua-evolution.com"
+                placeholder={tipo === "whatsapp_wuzapi" ? "http://localhost:8080" : "https://sua-evolution.com"}
                 className="campo font-mono text-xs"
               />
             </div>
@@ -724,15 +726,21 @@ export default function ConexoesPage() {
           )}
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-              Token / API Key
+              {tipo === "whatsapp_wuzapi" ? "Token do usuário (wuzapi)" : "Token / API Key"}
             </label>
             <input
               type="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
               placeholder="Cole o token aqui"
+              required={tipo === "whatsapp_wuzapi"}
               className="campo font-mono text-sm"
             />
+            {tipo === "whatsapp_wuzapi" && (
+              <p className="mt-1 text-xs text-tinta-3">
+                Token do usuário criado no wuzapi (header Token). O destino aceita número (5511999999999) ou JID de grupo (…@g.us).
+              </p>
+            )}
           </div>
           <button
             type="submit"
