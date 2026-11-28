@@ -140,14 +140,11 @@ export function extrairPrecos(texto: string): {
   }
 
   const textoSemUrls = texto.replace(/https?:\/\/[^\s<>()]+/gi, " ");
-  const regexSemSimbolo = /\b(?:por\s+(?:apenas\s+)?|de\s+)((?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?)(?!\d|[.,]\d|%)/gi;
+  const regexSemSimbolo = /\b(?:por\s+(?:apenas\s+)?|de\s+(?=[\d.]+(?:,\d{1,2})?\s+por\b))((?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?)(?!\d|[.,]\d|%)/gi;
   while ((match = regexSemSimbolo.exec(textoSemUrls)) !== null) {
-    const prefixo = textoSemUrls.slice(Math.max(0, match.index - 80), match.index);
     const sufixo = textoSemUrls.slice(regexSemSimbolo.lastIndex);
-    const ehDePor = /^de\s+$/i.test(prefixo.slice(-3)) && /^\s+por\b/i.test(sufixo);
-    if (/^de\s+/i.test(match[0]) && !ehDePor) continue;
     const inteiro = !match[1].includes(",");
-    const palavrasPagamento = /^(?:\s*(?:[.,;!)]|no\s+pix\b|[àa]\s+vista\b|no\s+boleto\b|no\s+cart(?:ã|a)o\b|em\s+at(?:é|e)\b|ou\b))/i.test(sufixo);
+    const palavrasPagamento = /^\s*(?:no\s+pix\b|[àa]\s+vista\b|no\s+boleto\b|no\s+cart(?:ã|a)o\b|em\s+at(?:é|e)\b|reais\b)/i.test(sufixo);
     // Inteiro sem separador só é preço quando a frase sinaliza forma de pagamento.
     if (inteiro && !match[1].includes(".") && !palavrasPagamento) continue;
     if (/^\s*(?:x\b|unidades?\b|meses?\b|kg\b|g\b|%|BTU\b)/i.test(sufixo)) continue;
@@ -210,7 +207,7 @@ export function limparTituloOferta(raw: string): string {
 }
 
 function tituloCandidatoProduto(linha: string): boolean {
-  return !/^(?:de\s+r\$|por\s+r\$|r\$|por\b|de\b|cupom|use\s+o\s+cupom|compre\b|link\b|loja\b)/i.test(linha);
+  return !/^(?:de\s+r\$|de\s+\d[\d.,]*\s+por\b|por\s+r\$|r\$|por\b|cupom|aplique\b|use\s+o\s+cupom|compre\b|link\b|loja\b|frete\b)/i.test(linha);
 }
 
 function limparUrlPlaceholder(urlStr: string): string {
@@ -360,9 +357,8 @@ export async function parsearTextoOferta(
   const titulo = tituloExtraido === "Oferta sem titulo" && meta.tituloPagina ? meta.tituloPagina.slice(0, 140) : tituloExtraido;
   const linhas = textoBruto.split(/\r?\n/).map((linha) => limparTituloOferta(linha.replace(/https?:\/\/\S+/gi, "")));
   const indiceTitulo = linhas.findIndex((linha) => linha.length >= 6 && tituloCandidatoProduto(linha));
-  const linhaProduto = indiceTitulo >= 0 ? linhas.slice(indiceTitulo + 1).find((linha) =>
-    linha.length >= 6 && !/https?:\/\//i.test(linha) && tituloCandidatoProduto(linha)
-  ) : "";
+  const primeiraLinha = indiceTitulo >= 0 ? linhas.slice(indiceTitulo + 1).find((linha) => linha.length > 0) : "";
+  const linhaProduto = primeiraLinha && tituloCandidatoProduto(primeiraLinha) ? primeiraLinha : "";
   const nome_produto = (limparTituloOferta(meta.tituloPagina) || linhaProduto || "").slice(0, 140);
 
   const conv = urlExpandida && social.valido
