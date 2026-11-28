@@ -6,7 +6,7 @@ import { NOMES_LOJAS, type LojaDetectada } from "@/lib/mensagem-oferta";
 const urlHttp = z.string().url().refine((valor) => /^https?:\/\//i.test(valor), "URL deve usar http ou https.");
 
 const atualizacaoOferta = z.object({
-  status: z.string().optional(),
+  status: z.string().min(1).optional(),
   titulo: z.string().trim().min(1, "Titulo nao pode ficar vazio.").optional(),
   preco: z.number().finite().min(0, "Preco deve ser maior ou igual a zero.").optional(),
   cupom: z.string().optional(),
@@ -27,7 +27,7 @@ export async function PATCH(
   if (!existente) {
     return NextResponse.json({ erro: "Oferta nao encontrada." }, { status: 404 });
   }
-  const validacao = atualizacaoOferta.safeParse(await req.json());
+  const validacao = atualizacaoOferta.safeParse(await req.json().catch(() => null));
   if (!validacao.success) {
     return NextResponse.json({ erro: validacao.error.issues[0]?.message || "Dados invalidos." }, { status: 400 });
   }

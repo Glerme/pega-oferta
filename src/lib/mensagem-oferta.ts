@@ -102,6 +102,7 @@ export function formatarMensagemOferta(
     const varsNaLinha = linha.match(/\{\{[a-z_]+\}\}/g) || [];
     let substituida = linha;
     for (const [k, v] of Object.entries(mapa)) substituida = substituida.replaceAll(k, v);
+    // Remove linhas com variaveis opcionais vazias para nao deixar lixo visual.
     if (varsNaLinha.length > 0 && !varsNaLinha.some((v) => Boolean(mapa[v]))) continue;
     saida.push(substituida.replace(/[ \t]+$/g, ""));
   }
