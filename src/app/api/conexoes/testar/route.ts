@@ -54,6 +54,26 @@ export async function POST(req: Request) {
       });
     }
 
+    if (cnx.tipo === "whatsapp_wuzapi") {
+      if (!cnx.endpoint || !cnx.token) {
+        return NextResponse.json({ ok: false, detalhe: "Preencha URL e token do WuzAPI." });
+      }
+      const base = cnx.endpoint.replace(/\/+$/, "");
+      const res = await fetch(`${base}/session/status`, { headers: { token: cnx.token } });
+      const s = ((await res.json()) as {
+        data?: { connected?: boolean; Connected?: boolean; loggedIn?: boolean; LoggedIn?: boolean };
+      }).data ?? {};
+      const ok = res.ok && Boolean((s.connected ?? s.Connected) && (s.loggedIn ?? s.LoggedIn));
+      db.prepare("UPDATE conexoes SET ultimo_status = ? WHERE id = ?").run(
+        ok ? "conectada" : "erro",
+        cnx.id
+      );
+      return NextResponse.json({
+        ok,
+        detalhe: ok ? "WuzAPI conectado." : `WuzAPI sem sessão ativa (HTTP ${res.status}).`,
+      });
+    }
+
     if (cnx.endpoint) {
       const res = await fetch(cnx.endpoint, { method: "HEAD" }).catch(() => null);
       const ok = Boolean(res);

@@ -92,7 +92,8 @@ export default async function PainelLayout({
       (c) =>
         (c.tipo === "whatsapp_evolution" ||
           c.tipo === "whatsapp_zapi" ||
-          c.tipo === "whatsapp_baileys") &&
+          c.tipo === "whatsapp_baileys" ||
+          c.tipo === "whatsapp_wuzapi") &&
         Boolean(c.endpoint || c.destino)
     ),
     fontes: fontesAtivas > 0,

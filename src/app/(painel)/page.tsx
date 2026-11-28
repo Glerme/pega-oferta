@@ -127,7 +127,8 @@ export default async function InicioPage() {
     (c) =>
       (c.tipo === "whatsapp_evolution" ||
         c.tipo === "whatsapp_zapi" ||
-        c.tipo === "whatsapp_baileys") &&
+        c.tipo === "whatsapp_baileys" ||
+        c.tipo === "whatsapp_wuzapi") &&
       Boolean(c.endpoint || c.destino)
   );
   const canalEnvioConectado = waBaileysAtivo || whatsappConexaoAtiva || telegramAtivo;

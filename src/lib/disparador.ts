@@ -98,6 +98,24 @@ async function enviarParaConexao(
       return { ok: true, detalhe: "Enviado via Evolution API." };
     }
 
+    if (conexao.tipo === "whatsapp_wuzapi") {
+      if (!conexao.endpoint || !conexao.token || !conexao.destino) {
+        return { ok: false, detalhe: "Configure URL, token e destino do WuzAPI." };
+      }
+      const base = conexao.endpoint.replace(/\/+$/, "");
+      const res = await fetch(`${base}/chat/send/${imagemUrl ? "image" : "text"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", token: conexao.token },
+        body: JSON.stringify(imagemUrl
+          ? { Phone: conexao.destino, Image: imagemUrl, Caption: mensagem }
+          : { Phone: conexao.destino, Body: mensagem }),
+      });
+      if (!res.ok) {
+        return { ok: false, detalhe: `WuzAPI retornou HTTP ${res.status}.` };
+      }
+      return { ok: true, detalhe: "Enviado via WuzAPI." };
+    }
+
     if (conexao.tipo === "whatsapp_zapi") {
       if (!conexao.endpoint || !conexao.destino) {
         return { ok: false, detalhe: "Configure a URL da Z-API e o destino." };
