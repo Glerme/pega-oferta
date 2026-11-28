@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { gerarId, getDb, type Marca, type Oferta } from "@/lib/db";
 import { dispararOferta } from "@/lib/disparador";
-import { formatarMensagemOferta } from "@/lib/parser";
+import { extrasMensagemOferta, formatarMensagemOferta } from "@/lib/mensagem-oferta";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +42,8 @@ export async function POST(
       "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}";
 
     const mensagem =
-      body.mensagem_custom?.trim() || formatarMensagemOferta(oferta, templatePadrao);
+      body.mensagem_custom?.trim() ||
+      formatarMensagemOferta(oferta, templatePadrao, extrasMensagemOferta(marca));
 
     const agora = Date.now();
     const resultados: { destino: string; ok: boolean; erro?: string; ignorado_duplicado?: boolean }[] = [];

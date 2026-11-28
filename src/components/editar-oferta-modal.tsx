@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { PreviewWhatsApp } from "@/components/preview-whatsapp";
-import { formatarMensagemOferta, NOMES_LOJAS } from "@/lib/mensagem-oferta";
+import { extrasMensagemOferta, formatarMensagemOferta, NOMES_LOJAS } from "@/lib/mensagem-oferta";
 
 export interface OfertaEditavel {
   id: string;
@@ -80,8 +80,8 @@ export function EditarOfertaModal({
       preco_antigo: num(f.preco_antigo) || null,
       desconto_pct: num(f.desconto_pct) || null,
     },
-    // sem extras: os envios reais também não passam, então {{marca}} sai igual
-    marca?.template_mensagem || TEMPLATE_PADRAO
+    marca?.template_mensagem || TEMPLATE_PADRAO,
+    extrasMensagemOferta(marca || undefined)
   );
 
   async function salvar(disparar: boolean) {

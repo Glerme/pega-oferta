@@ -5,7 +5,7 @@ import {
   extrairHashDedup,
   type LojaDetectada,
 } from "./afiliado";
-import { formatarMensagemOferta, limparTituloOferta } from "./mensagem-oferta";
+import { extrasMensagemOferta, formatarMensagemOferta, limparTituloOferta } from "./mensagem-oferta";
 export { formatarMensagemOferta, formatarMoeda, limparTituloOferta, limparUrlPlaceholder, NOMES_LOJAS } from "./mensagem-oferta";
 export type { LojaDetectada } from "./mensagem-oferta";
 import type { Marca } from "./db";
@@ -270,7 +270,8 @@ export async function parsearTextoOferta(
       url_afiliado: conv.urlAfiliado || urlEncontrada,
     imagem_url: meta.imagemUrl,
     },
-    marca.template_mensagem
+    marca.template_mensagem,
+    extrasMensagemOferta(marca)
   );
 
   return {

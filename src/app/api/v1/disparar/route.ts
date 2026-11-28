@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { autenticarApiV1 } from "@/lib/api-tokens";
 import { getDb, type Marca, type Oferta } from "@/lib/db";
 import { dispararOferta } from "@/lib/disparador";
-import { formatarMensagemOferta } from "@/lib/parser";
+import { extrasMensagemOferta, formatarMensagemOferta } from "@/lib/mensagem-oferta";
 
 export const dynamic = "force-dynamic";
 
@@ -63,7 +63,8 @@ export async function POST(req: Request) {
     const marca = db.prepare("SELECT * FROM marcas WHERE id = ?").get(oferta.marca_id) as Marca | undefined;
     const msg = formatarMensagemOferta(
       oferta,
-      marca?.template_mensagem || "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}"
+      marca?.template_mensagem || "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}",
+      extrasMensagemOferta(marca)
     );
     const resultados = [];
     for (const destino of body.destinos) {

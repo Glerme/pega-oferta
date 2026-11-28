@@ -108,3 +108,7 @@ export function formatarMensagemOferta(
   }
   return saida.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+export function extrasMensagemOferta(marca?: { nome: string }) {
+  return { marca: marca?.nome };
+}
