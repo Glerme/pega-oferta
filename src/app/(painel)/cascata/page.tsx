@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
+import { ComoFunciona, CrmGrupos } from "@/components/central-grupos";
 import { Gaveta } from "@/components/ui/gaveta";
 import { AvatarLogo } from "@/components/ui/avatar-logo";
 import {
@@ -37,6 +38,7 @@ interface GrupoWa {
 
 export default function CascataPage() {
   const [grupos, setGrupos] = useState<GrupoCascata[]>([]);
+  const [abaPagina, setAbaPagina] = useState<"grupos" | "cascata">("grupos");
   const [todosWa, setTodosWa] = useState<GrupoWa[]>([]);
   const [abaWa, setAbaWa] = useState<"admin" | "todos">("admin");
   const [waConectado, setWaConectado] = useState(false);
@@ -154,10 +156,11 @@ export default function CascataPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        sobrelinha="SEUS GRUPOS · REDIRECIONADOR"
+        sobrelinha="SEUS GRUPOS"
         titulo="Meus Grupos."
-        subtitulo="Gerencie os grupos onde voce e administrador e monte links de convite em cascata (quando um lota, o link joga pro proximo)."
+        subtitulo="Seus grupos do WhatsApp recebendo ofertas sozinhos. Clique num grupo para ver o que foi e o que vai sair."
         acoes={
+          abaPagina === "cascata" && (
           <>
             <button
               type="button"
@@ -173,9 +176,10 @@ export default function CascataPage() {
               className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto transition hover:bg-acao-forte"
             >
               <Plus className="h-4 w-4" />
-              <span>Adicionar grupo</span>
+              <span>Novo link em cascata</span>
             </button>
           </>
+          )
         }
       />
 
@@ -185,6 +189,50 @@ export default function CascataPage() {
           <span>{aviso}</span>
         </div>
       )}
+
+      {/* Duas partes da pagina, cada uma na sua aba */}
+      <div className="flex gap-1 border-b border-linha" role="tablist">
+        {(
+          [
+            { id: "grupos", rotulo: "Grupos que recebem ofertas" },
+            { id: "cascata", rotulo: "Links de convite em cascata" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={abaPagina === t.id}
+            onClick={() => setAbaPagina(t.id)}
+            className={`-mb-px border-b-2 px-4 pb-3 pt-1 text-[15px] font-semibold transition ${
+              abaPagina === t.id ? "border-fogo text-tinta" : "border-transparent text-tinta-3 hover:text-tinta"
+            }`}
+          >
+            {t.rotulo}
+          </button>
+        ))}
+      </div>
+
+      {abaPagina === "grupos" && (
+        <>
+          <ComoFunciona
+            chave="grupos"
+            passos={[
+              { titulo: "Adicione o grupo", texto: "Toque em Adicionar e escolha o grupo do seu WhatsApp." },
+              { titulo: "Diga o que vai pra ele", texto: "Em Configurar: tipo de oferta, desconto mínimo, preço e lojas." },
+              { titulo: "Escolha o ritmo", texto: "Quantas ofertas e de quantos em quantos minutos." },
+              { titulo: "Ligue o envio automático", texto: "Ligado, ele envia sozinho. Desligado, você escolhe o que sai." },
+            ]}
+          />
+          <CrmGrupos />
+        </>
+      )}
+
+      {abaPagina === "cascata" && (
+      <>
+      <p className="text-sm text-tinta-2">
+        Um link só para divulgar: quando um grupo lota, ele manda a pessoa para o próximo.
+      </p>
 
       {/* BLOCO 1: GRUPOS REAIS DO WHATSAPP (FILTRO ADMIN POR PADRAO) */}
       <section className="caixa overflow-hidden">
@@ -385,6 +433,9 @@ export default function CascataPage() {
           ))
         )}
       </section>
+
+      </>
+      )}
 
       <Gaveta
         aberta={gavetaAberta}

@@ -8,7 +8,49 @@
 <p align="center">Grupo de ofertas no piloto automático: garimpa, troca o link pela sua tag e dispara no WhatsApp.</p>
 
 
-## ⚠️ Atualização importante (troca de links)
+## 🚀 Nova versão: cada grupo com a sua esteira
+
+- **Meus Grupos** virou um CRM no estilo WhatsApp: clica no grupo e vê as ofertas como mensagens (as que foram e as próximas a sair). Envio automático **Ligado/Desligado** e um **Configurar** em perguntas simples: tipo de oferta (14 nichos), desconto mínimo, faixa de preço, lojas, ritmo ("N ofertas a cada M minutos") e por qual WhatsApp enviar.
+- **Esteira & Fila** redesenhada: **Chegaram → Na fila → Enviadas**, e ao lado o que **não combinou** com o grupo, com o motivo.
+- **Só link oficial de loja** (Amazon, Mercado Livre, Shopee, AliExpress) com a **sua** tag. Página de agregador, link encurtado de terceiros e vitrine de afiliado de outra pessoa são barrados.
+- **29 fontes gratuitas por nicho** (categorias do Promobit + Pechinchou) já vêm ligadas. Os feeds de notícia, que não trazem link de loja, são desligados (dá para ligar de novo em Fontes).
+- **Vários WhatsApps:** cada grupo envia pelo número em que está.
+
+### Como atualizar sem perder nada
+
+O seu banco fica na pasta `dados/`, que o Git **não mexe**. Na primeira vez que a versão nova sobe, ela só **acrescenta** tabelas e fontes novas: nada é apagado nem renomeado. Mesmo assim, faça a cópia de segurança.
+
+**Mac / Linux**
+
+```bash
+cd pega-oferta
+# 1) pare o sistema (Ctrl+C no terminal onde ele roda)
+# 2) cópia de segurança do banco
+cp -r dados "dados-backup-$(date +%Y%m%d-%H%M)"
+# 3) baixe a atualização
+git stash            # guarda alguma mudança sua, se tiver
+git pull
+npm install
+cd servicos/whatsapp && npm install && cd ../..
+# 4) suba de novo
+npm run tudo
+```
+
+**Windows (PowerShell)**
+
+```powershell
+cd pega-oferta
+Copy-Item -Recurse dados "dados-backup-$(Get-Date -Format yyyyMMdd-HHmm)"
+git stash
+git pull
+npm install
+cd servicos/whatsapp; npm install; cd ../..
+npm run tudo
+```
+
+Deu problema? Pare o sistema e volte a cópia: `rm -rf dados && mv dados-backup-AAAAMMDD-HHMM dados` (no Windows, apague a pasta `dados` e renomeie a cópia para `dados`).
+
+## ⚠️ Atualização anterior (troca de links)
 
 Se você instalou antes desta versão, **atualize** (`git pull`) e confira suas tags em **Contas de Afiliado**:
 
@@ -33,7 +75,9 @@ Dentro do sistema, a seção **Pedágio** tem os mesmos links.
 
 Motor de grupo de ofertas completo, aberto e grátis. Você baixa, roda no seu computador ou numa VPS e liga as suas próprias contas de afiliado:
 
-- **Fontes** — 10 fontes gratuitas do Brasil (Promobit, Canaltech, Adrenaline, Tecnoblog…) ligadas em 1 clique, mais qualquer feed RSS. Coleta a cada 20 segundos.
+- **Fontes** — 29 fontes gratuitas do Brasil separadas por nicho (Promobit por categoria, Pechinchou…), já ligadas, mais qualquer feed RSS.
+- **Meus Grupos** — CRM no estilo WhatsApp: cada grupo com nicho, desconto, preço, lojas e ritmo próprios, e envio automático liga/desliga.
+- **Esteira** — Chegaram → Na fila → Enviadas, por grupo, com o motivo de cada oferta que não combinou.
 - **Espelho** — escuta grupos de ofertas do WhatsApp que você já participa, arranca o link do concorrente e põe a sua tag.
 - **Ofertas** — cada oferta chega com foto, preço, desconto e cupom. Repetida não entra (3 camadas: código do produto, URL e título).
 - **Troca de link** — Amazon, Mercado Livre, Shopee, AliExpress e Awin. Cola qualquer link e ele sai com a sua comissão.

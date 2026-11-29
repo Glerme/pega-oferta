@@ -1,29 +1,12 @@
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 const filhos = [];
-const segredoInterno = process.env.PEGA_OFERTA_INTERNO || randomUUID();
-const arquivoAuthSecret = path.join(process.cwd(), "dados", ".auth_secret");
-let authSecret = process.env.AUTH_SECRET;
-if (!authSecret) {
-  fs.mkdirSync(path.dirname(arquivoAuthSecret), { recursive: true });
-  if (fs.existsSync(arquivoAuthSecret)) {
-    authSecret = fs.readFileSync(arquivoAuthSecret, "utf8").trim();
-  }
-  if (!authSecret) {
-    authSecret = randomBytes(32).toString("hex");
-    fs.writeFileSync(arquivoAuthSecret, authSecret, { mode: 0o600 });
-  }
-  fs.chmodSync(arquivoAuthSecret, 0o600);
-}
-const envFilhos = { ...process.env, PEGA_OFERTA_INTERNO: segredoInterno, AUTH_SECRET: authSecret };
 
 function subir(nome, comando, args, cwd) {
   const proc = spawn(comando, args, {
     cwd,
-    env: envFilhos,
     stdio: "inherit",
     shell: process.platform === "win32",
   });
@@ -36,10 +19,9 @@ function subir(nome, comando, args, cwd) {
 const raiz = process.cwd();
 const waDir = path.join(raiz, "servicos", "whatsapp");
 const appUrl = (process.env.APP_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
-const comandoWeb = process.env.NODE_ENV === "production" ? ["start"] : ["run", "dev"];
 
 console.log("[tudo] Subindo pega-oferta (Web + WhatsApp QR + Coletor 20s + Piloto Automatico)...");
-subir("web", "npm", comandoWeb, raiz);
+subir("web", "npm", ["run", "dev"], raiz);
 
 if (fs.existsSync(path.join(waDir, "node_modules"))) {
   subir("whatsapp", "npm", ["start"], waDir);
@@ -55,7 +37,7 @@ async function rodarColetorContinuo() {
   try {
     const res = await fetch(`${appUrl}/api/fontes/coletar`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-pega-interno": segredoInterno },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ automatico: true }),
     });
     if (!res.ok) return;
@@ -78,42 +60,11 @@ const timerColetor = setInterval(() => {
   rodarColetorContinuo();
 }, 20_000);
 
-// Worker leve do Piloto Automatico: consulta a config a cada 30s e executa disparos/monitores no intervalo configurado
-let ultimoDisparo = 0;
-let rodando = false;
-const timerPiloto = setInterval(async () => {
-  if (rodando) return;
-  try {
-    const res = await fetch(`${appUrl}/api/automacao`, {
-      headers: { "x-pega-interno": segredoInterno },
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!data?.config?.ativo) return;
-    const intervaloMs = Math.max(1, Number(data.config.intervalo_minutos) || 5) * 60_000;
-    if (Date.now() - ultimoDisparo < intervaloMs) return;
-    rodando = true;
-    ultimoDisparo = Date.now();
-    const run = await fetch(`${appUrl}/api/automacao`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-pega-interno": segredoInterno },
-      body: JSON.stringify({ forcar: false }),
-    });
-    const out = await run.json().catch(() => ({}));
-    if (out?.executado) {
-      console.log(`[piloto] Ciclo concluido: ${out.detalhe}`);
-    }
-  } catch {
-    /* servidor ainda subindo */
-  } finally {
-    rodando = false;
-  }
-}, 30_000);
+// O Piloto Automatico agora roda dentro do proprio servidor (src/instrumentation.ts).
 
 function encerrar() {
   clearTimeout(inicioColetor);
   clearInterval(timerColetor);
-  clearInterval(timerPiloto);
   for (const p of filhos) {
     try {
       p.kill();

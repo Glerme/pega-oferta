@@ -3,6 +3,7 @@ import { getDbV4, getConfigAutomacao, registrarLogAutomacao, type MonitorPreco }
 import { registrarPrecoHistorico } from "./db-v3";
 import { coletarFonteRss } from "./coletor";
 import { dispararOferta } from "./disparador";
+import { triarTodos } from "./grupos";
 import { extrairMetadadosUrl } from "./scraper-og";
 import { converterLinkAfiliado, detectarLoja, extrairHashDedup } from "./afiliado";
 import { finalizarLinkAfiliado } from "./shopee-api";
@@ -158,15 +159,23 @@ export async function executarCicloAutomacao(forcar = false) {
     notas.push(`Monitores: ${monitoresChecados} checados, ${alertasDisparados} alertas`);
   }
 
-  if (cfg.disparar_aprovadas) {
+  // Ofertas novas ja entram na esteira de cada grupo (fila ou descartada). O envio roda no proprio relogio.
+  triarTodos();
+
+  // Conexoes antigas (Telegram, webhook, Evolution...) continuam recebendo o que voce aprovar
+  const temConexao = db.prepare("SELECT 1 FROM conexoes WHERE ativa = 1 LIMIT 1").get();
+  if (cfg.disparar_aprovadas && temConexao) {
     const aprovadas = db
-      .prepare("SELECT id FROM ofertas WHERE status = 'aprovada' ORDER BY criado_em ASC LIMIT 3")
+      .prepare("SELECT id FROM ofertas WHERE status = 'aprovada' ORDER BY criado_em DESC LIMIT 3")
       .all() as unknown as Array<{ id: string }>;
+    let viaConexao = 0;
     for (const o of aprovadas) {
       const r = await dispararOferta(o.id);
-      if (r.ok) enviosFeitos++;
+      if (!r.ok) break;
+      viaConexao++;
     }
-    notas.push(`Disparos: ${enviosFeitos} (${op.modo_teste ? "simulacao" : "producao"})`);
+    enviosFeitos += viaConexao;
+    notas.push(`Conexões: ${viaConexao}`);
   }
 
   const detalhe = notas.join(" | ") || "Ciclo concluido sem pendencias.";
@@ -186,4 +195,24 @@ export async function executarCicloAutomacao(forcar = false) {
     envios_feitos: enviosFeitos,
     detalhe,
   };
+}
+
+let cicloEmAndamento = false;
+
+/** Chamado pelo agendador do servidor: roda o ciclo so quando o intervalo do Piloto venceu. */
+export async function tickPilotoAutomatico() {
+  if (cicloEmAndamento) return;
+  const cfg = getConfigAutomacao();
+  if (!cfg.ativo) return;
+  const ultimo = cfg.ultimo_ciclo ? Date.parse(cfg.ultimo_ciclo) : 0;
+  if (Date.now() - (ultimo || 0) < cfg.intervalo_minutos * 60_000) return;
+  cicloEmAndamento = true;
+  try {
+    const out = await executarCicloAutomacao(false);
+    if (out.executado) console.log(`[piloto] Ciclo concluido: ${out.detalhe}`);
+  } catch (e) {
+    console.error("[piloto] Falha no ciclo:", e);
+  } finally {
+    cicloEmAndamento = false;
+  }
 }

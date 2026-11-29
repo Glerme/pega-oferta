@@ -33,6 +33,8 @@ export async function PATCH(req: Request) {
     coletar_rss: typeof body.coletar_rss === "boolean" ? body.coletar_rss : undefined,
     checar_monitores:
       typeof body.checar_monitores === "boolean" ? body.checar_monitores : undefined,
+    destinos: Array.isArray(body.destinos) ? (body.destinos as unknown[]).map(String) : undefined,
+    instancia: typeof body.instancia === "string" ? body.instancia : undefined,
   });
   return NextResponse.json({ ok: true, config });
 }

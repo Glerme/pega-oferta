@@ -580,3 +580,75 @@ html.trocando-tema *::after {
     animation: none;
   }
 }
+
+/* ---------- Cores do jeito WhatsApp (CRM de grupos) ----------
+   Seguem o tema do painel: claro, escuro do sistema e o botao de tema (data-tema). */
+:root {
+  --wa-verde: #25d366;
+  --wa-verde-texto: #0b141a;
+  --wa-ok: #1a9e4b;
+  --wa-fundo: #efeae2;
+  --wa-enviada: #d9fdd3;
+  --wa-enviada-texto: #111b21;
+  --wa-enviada-meta: #667781;
+  --wa-proxima: #ffffff;
+  --wa-proxima-borda: #b9c3c9;
+  --wa-selo: rgba(255, 255, 255, 0.92);
+  --wa-selo-texto: #54656f;
+  --wa-link: #027eb5;
+  --wa-check: #53bdeb;
+  --wa-aviso: #fff3c4;
+  --wa-aviso-texto: #54481b;
+  --wa-selecionado: #f0f2f5;
+  --wa-hover: #f5f6f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema="claro"]) {
+    --wa-ok: #25d366;
+    --wa-fundo: #0b141a;
+    --wa-enviada: #005c4b;
+    --wa-enviada-texto: #e9edef;
+    --wa-enviada-meta: #8eb3ab;
+    --wa-proxima: #1f2c34;
+    --wa-proxima-borda: #3b4a54;
+    --wa-selo: #182229;
+    --wa-selo-texto: #8696a0;
+    --wa-link: #53bdeb;
+    --wa-aviso: #3b3417;
+    --wa-aviso-texto: #f3e2a5;
+    --wa-selecionado: #2a3942;
+    --wa-hover: #202c33;
+  }
+}
+:root[data-tema="escuro"] {
+  --wa-selecionado: #2a3942;
+  --wa-hover: #202c33;
+  --wa-ok: #25d366;
+  --wa-fundo: #0b141a;
+  --wa-enviada: #005c4b;
+  --wa-enviada-texto: #e9edef;
+  --wa-enviada-meta: #8eb3ab;
+  --wa-proxima: #1f2c34;
+  --wa-proxima-borda: #3b4a54;
+  --wa-selo: #182229;
+  --wa-selo-texto: #8696a0;
+  --wa-link: #53bdeb;
+  --wa-aviso: #3b3417;
+  --wa-aviso-texto: #f3e2a5;
+}
+
+/* Barra de rolagem fina na conversa do CRM (claro e escuro) */
+.rolagem-wa {
+  scrollbar-width: thin;
+  scrollbar-color: var(--wa-proxima-borda) transparent;
+}
+.rolagem-wa::-webkit-scrollbar {
+  width: 6px;
+}
+.rolagem-wa::-webkit-scrollbar-thumb {
+  background: var(--wa-proxima-borda);
+  border-radius: 999px;
+}
+.rolagem-wa::-webkit-scrollbar-track {
+  background: transparent;
+}

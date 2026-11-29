@@ -44,6 +44,10 @@ export interface ConfigAutomacao {
   aprovar_espelho: boolean;
   coletar_rss: boolean;
   checar_monitores: boolean;
+  /** Ultimos grupos escolhidos para postar na mao pela Esteira (JIDs). */
+  destinos: string[];
+  /** Qual numero de WhatsApp envia. */
+  instancia: string;
   ultimo_ciclo: string;
 }
 
@@ -101,6 +105,15 @@ function seedV4(db: ReturnType<typeof getDbV3>) {
   db.prepare("DELETE FROM monitores_preco WHERE id LIKE 'mon_demo%'").run();
 }
 
+function lerDestinos(): string[] {
+  try {
+    const v = JSON.parse(lerCfg("auto_destinos", "[]"));
+    return Array.isArray(v) ? v.filter((d): d is string => typeof d === "string" && d.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function getConfigAutomacao(): ConfigAutomacao {
   getDbV4();
   return {
@@ -110,6 +123,8 @@ export function getConfigAutomacao(): ConfigAutomacao {
     aprovar_espelho: lerCfg("auto_aprovar_espelho", "false") === "true",
     coletar_rss: lerCfg("auto_coletar_rss", "true") !== "false",
     checar_monitores: lerCfg("auto_checar_monitores", "true") !== "false",
+    destinos: lerDestinos(),
+    instancia: lerCfg("auto_instancia", ""),
     ultimo_ciclo: lerCfg("auto_ultimo_ciclo", ""),
   };
 }
@@ -130,6 +145,13 @@ export function salvarConfigAutomacao(parcial: Partial<ConfigAutomacao>): Config
   if (parcial.checar_monitores !== undefined) {
     gravarCfg("auto_checar_monitores", String(Boolean(parcial.checar_monitores)));
   }
+  if (parcial.destinos !== undefined) {
+    const lista = Array.isArray(parcial.destinos)
+      ? Array.from(new Set(parcial.destinos.map((d) => String(d).trim()).filter(Boolean))).slice(0, 50)
+      : [];
+    gravarCfg("auto_destinos", JSON.stringify(lista));
+  }
+  if (parcial.instancia !== undefined) gravarCfg("auto_instancia", String(parcial.instancia).slice(0, 80));
   if (parcial.ultimo_ciclo !== undefined) gravarCfg("auto_ultimo_ciclo", parcial.ultimo_ciclo);
   return getConfigAutomacao();
 }

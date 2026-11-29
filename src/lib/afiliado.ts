@@ -24,6 +24,28 @@ const DOMINIOS_ENCURTADORES = [
 ];
 
 /** Detecta a loja pelo DOMINIO do link (nao por pedaco de texto: "loja.com" nao e "a.co"). */
+/** Lojas com link oficial de afiliado. So esses links vao para os grupos. */
+export const LOJAS_OFICIAIS = ["amazon", "mercadolivre", "shopee", "aliexpress"] as const;
+export type LojaOficial = (typeof LOJAS_OFICIAIS)[number];
+
+export function ehLojaOficial(loja: string): loja is LojaOficial {
+  return (LOJAS_OFICIAIS as readonly string[]).includes(loja);
+}
+
+/**
+ * O link que vai pro grupo e de uma loja oficial, com a tag do usuario?
+ * Link encurtado de terceiros (meli.la, mercadolivre.com/sec, amzn.to, a.co) e vitrine /social/
+ * nao contam: nao da pra garantir que a comissao e sua. O s.shopee.com.br conta: e o que a API
+ * oficial da Shopee gera com a sua conta.
+ */
+export function linkDeLojaOficial(url: string | null | undefined): boolean {
+  const u = (url || "").trim();
+  if (!ehLojaOficial(detectarLoja(u))) return false;
+  if (/^https?:\/\/(www\.)?(meli\.la|amzn\.to|a\.co)\//i.test(u)) return false;
+  if (/mercadolivre\.com(\.br)?\/(sec|social)\//i.test(u)) return false;
+  return true;
+}
+
 export function detectarLoja(urlStr: string): LojaDetectada {
   let host = "";
   try {
