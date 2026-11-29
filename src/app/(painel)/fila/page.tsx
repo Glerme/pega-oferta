@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
+import { ComoFunciona, type GrupoCadastrado } from "@/components/central-grupos";
+import { EsteiraUnica } from "@/components/esteira-unica";
 import {
   ArrowRight,
-  Bot,
   Check,
-  Clock,
   ExternalLink,
   GripVertical,
   Play,
@@ -37,6 +37,8 @@ interface ConfigAutomacao {
   coletar_rss: boolean;
   checar_monitores: boolean;
   aprovar_espelho?: boolean; // ausente em backend antigo, tratado como false
+  destinos: string[];
+  instancia: string;
 }
 
 interface OfertaEsteira {
@@ -52,6 +54,7 @@ interface OfertaEsteira {
   texto_original?: string | null;
   status: "nova" | "aprovada" | "enviada" | "descartada";
   cliques: number;
+  nichos?: string | null;
 }
 
 type ColunaId = "nova" | "aprovada" | "enviada";
@@ -90,24 +93,53 @@ export default function FilaPage() {
   const [rodandoCiclo, setRodandoCiclo] = useState(false);
   const [acaoId, setAcaoId] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [alerta, setAlerta] = useState<string | null>(null);
+  const [grupos, setGrupos] = useState<GrupoCadastrado[]>([]);
+  // Esteira de hoje (por grupo) ou a classica (Telegram/Webhook: Captadas -> Na Fila -> Disparadas)
+  const [classico, setClassico] = useState(false);
+  const [nichos, setNichos] = useState<Array<{ id: string; nome: string }>>([]);
+
+  const destinosCarregados = useRef(false);
 
   // Estado de Drag & Drop
   const [arrastandoId, setArrastandoId] = useState<string | null>(null);
   const [colunaHover, setColunaHover] = useState<ColunaId | null>(null);
+  // Filtro de nicho em cada coluna da Esteira
+  const [filtroNicho, setFiltroNicho] = useState<Record<ColunaId, string>>({
+    nova: "todos",
+    aprovada: "todos",
+    enviada: "todos",
+  });
+  const doNicho = (o: OfertaEsteira, col: ColunaId) =>
+    filtroNicho[col] === "todos" ||
+    (filtroNicho[col] === "sem" ? !o.nichos : (o.nichos || "").split(",").includes(filtroNicho[col]));
 
   const carregar = useCallback(async () => {
-    const [resFila, resAuto, resOfertas, resWa] = await Promise.all([
+    const [resFila, resAuto, resOfertas, resWa, resGrupos] = await Promise.all([
       fetch("/api/fila"),
       fetch("/api/automacao"),
       fetch("/api/ofertas"),
       fetch("/api/whatsapp/baileys").catch(() => null),
+      fetch("/api/grupos"),
     ]);
+    const dataGrupos = (await resGrupos.json()) as {
+      grupos: GrupoCadastrado[];
+      nichos: Array<{ id: string; nome: string }>;
+    };
+    setGrupos(dataGrupos.grupos || []);
+    setNichos(dataGrupos.nichos || []);
     const dataFila = (await resFila.json()) as { envios_hoje: number; config: ConfigOperacao };
     const dataAuto = (await resAuto.json()) as { config: ConfigAutomacao };
     const dataOfertas = (await resOfertas.json()) as { ofertas: OfertaEsteira[] };
     setEnviosHoje(dataFila.envios_hoje || 0);
     setConfig(dataFila.config);
     setAutoCfg(dataAuto.config);
+    // Ultimos grupos escolhidos para postar na mao
+    if (!destinosCarregados.current) {
+      destinosCarregados.current = true;
+      setDestinosSelecionados(dataAuto.config.destinos || []);
+      if (dataAuto.config.instancia) setInstanciaAtiva(dataAuto.config.instancia);
+    }
     setOfertas(dataOfertas.ofertas || []);
     if (resWa && resWa.ok) {
       const w = (await resWa.json()) as {
@@ -125,9 +157,9 @@ export default function FilaPage() {
       const conectadas = (w.instancias || []).filter((i) => i.estado === "conectado");
       setInstanciasWa(conectadas);
       setWaConectado(w.estado === "conectado" || conectadas.length > 0);
-      if (conectadas.length > 0 && !conectadas.some((i) => i.id === instanciaAtiva)) {
-        setInstanciaAtiva(conectadas[0].id);
-      }
+      setInstanciaAtiva((atual) =>
+        conectadas.length > 0 && !conectadas.some((i) => i.id === atual) ? conectadas[0].id : atual
+      );
       const ordenados = [...(w.grupos || [])].sort(
         (a, b) => Number(Boolean(b.souAdmin)) - Number(Boolean(a.souAdmin))
       );
@@ -211,21 +243,20 @@ export default function FilaPage() {
     if (id) await moverPara(id, col);
   }
 
-  async function alternarPiloto() {
-    if (!autoCfg) return;
-    const novo = !autoCfg.ativo;
-    await fetch("/api/automacao", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ativo: novo }),
-    });
-    setAviso(novo ? "Piloto Automatico ligado." : "Piloto Automatico pausado.");
-    await carregar();
+  function avisar(texto: string, tipo: "ok" | "alerta" = "ok") {
+    if (tipo === "alerta") {
+      setAviso(null);
+      setAlerta(texto);
+    } else {
+      setAlerta(null);
+      setAviso(texto);
+    }
   }
 
   async function rodarCicloAgora() {
     setRodandoCiclo(true);
     setAviso(null);
+    setAlerta(null);
     try {
       const res = await fetch("/api/automacao", {
         method: "POST",
@@ -233,7 +264,9 @@ export default function FilaPage() {
         body: JSON.stringify({ forcar: true }),
       });
       const data = (await res.json()) as { detalhe?: string };
-      setAviso(`Ciclo concluido: ${data.detalhe || "ok"}`);
+      const detalhe = data.detalhe || "ok";
+      if (detalhe.includes("parou:")) setAlerta(`Rodou, mas travou no envio: ${detalhe}`);
+      else setAviso(`Pronto: ${detalhe}`);
       await carregar();
     } finally {
       setRodandoCiclo(false);
@@ -254,7 +287,12 @@ export default function FilaPage() {
         fetch("/api/automacao", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...autoCfg, aprovar_espelho: !!autoCfg.aprovar_espelho }),
+          body: JSON.stringify({
+            ...autoCfg,
+            aprovar_espelho: !!autoCfg.aprovar_espelho,
+            destinos: destinosSelecionados,
+            instancia: instanciaAtiva,
+          }),
         }),
       ]);
       setGavetaAberta(false);
@@ -265,10 +303,22 @@ export default function FilaPage() {
     }
   }
 
+  function salvarDestinos(destinos: string[], instancia = instanciaAtiva) {
+    fetch("/api/automacao", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ destinos, instancia }),
+    }).catch(() => {});
+  }
+
+  function definirDestinos(destinos: string[]) {
+    setDestinosSelecionados(destinos);
+    salvarDestinos(destinos);
+  }
+
   function alternarDestino(jid: string) {
-    setDestinosSelecionados((prev) =>
-      prev.includes(jid) ? prev.filter((x) => x !== jid) : [...prev, jid]
-    );
+    const atual = destinosSelecionados;
+    definirDestinos(atual.includes(jid) ? atual.filter((x) => x !== jid) : [...atual, jid]);
   }
 
   const labelDestinoBotao =
@@ -284,6 +334,8 @@ export default function FilaPage() {
   const atalhosGrupos = gruposWa.filter((g) => g.souAdmin).slice(0, 6);
   const pillsDestinos = atalhosGrupos.length > 0 ? atalhosGrupos : gruposWa.slice(0, 5);
 
+  const nomeNicho = new Map(nichos.map((n) => [n.id, n.nome.split(" ")[0]]));
+
   const colunas: Array<{
     id: ColunaId;
     etapa: string;
@@ -297,8 +349,8 @@ export default function FilaPage() {
       etapa: "ETAPA 1",
       titulo: "Captadas",
       corBadge: "bg-rebaixo text-tinta",
-      vazio: "Arraste aqui ou ative um grupo em Fontes & Espelho.",
-      itens: ofertas.filter((o) => o.status === "nova"),
+      vazio: "As ofertas das suas fontes chegam aqui. Grupos no automático pegam daqui sozinhos.",
+      itens: ofertas.filter((o) => o.status === "nova" && doNicho(o, "nova")),
     },
     {
       id: "aprovada",
@@ -306,7 +358,7 @@ export default function FilaPage() {
       titulo: "Na Fila",
       corBadge: "bg-fogo-suave text-fogo",
       vazio: "Arraste uma oferta captada para ca para preparar o disparo.",
-      itens: ofertas.filter((o) => o.status === "aprovada"),
+      itens: ofertas.filter((o) => o.status === "aprovada" && doNicho(o, "aprovada")),
     },
     {
       id: "enviada",
@@ -314,16 +366,16 @@ export default function FilaPage() {
       titulo: "Disparadas & Vitrine",
       corBadge: "bg-ok-suave text-ok",
       vazio: "Arraste da Fila para ca para disparar e publicar na Vitrine.",
-      itens: ofertas.filter((o) => o.status === "enviada"),
+      itens: ofertas.filter((o) => o.status === "enviada" && doNicho(o, "enviada")),
     },
   ];
 
   return (
     <div className="space-y-6">
       <PageHeader
-        sobrelinha="PASSO 3 · ESTEIRA KANBAN"
+        sobrelinha="PASSO 3 · ESTEIRA"
         titulo="Esteira & Fila."
-        subtitulo="Arraste os cards de uma coluna para outra (ou use o botao de 1 clique) para aprovar e disparar."
+        subtitulo="O caminho de cada oferta, da esquerda para a direita: chegou, entrou na fila do grupo, foi enviada."
         acoes={
           <>
             <button
@@ -333,7 +385,7 @@ export default function FilaPage() {
               className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-linha-forte bg-superficie px-4 text-sm font-semibold text-tinta transition hover:bg-rebaixo disabled:opacity-50"
             >
               <Play className="h-4 w-4" />
-              <span>{rodandoCiclo ? "Rodando..." : "Rodar ciclo agora"}</span>
+              <span>{rodandoCiclo ? "Buscando..." : "Buscar ofertas agora"}</span>
             </button>
             <button
               type="button"
@@ -341,7 +393,7 @@ export default function FilaPage() {
               className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto transition hover:bg-acao-forte"
             >
               <SlidersHorizontal className="h-4 w-4" />
-              <span>Configurar travas</span>
+              <span>Travas de segurança</span>
             </button>
           </>
         }
@@ -354,60 +406,45 @@ export default function FilaPage() {
         </div>
       )}
 
-      {/* Barra limpa de status operacional */}
-      <div className="caixa flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 text-xs">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <Bot className={`h-4 w-4 ${autoCfg?.ativo ? "text-ok" : "text-tinta-3"}`} />
-            <span className="font-semibold text-tinta">
-              Piloto: {autoCfg?.ativo ? "Ligado" : "Pausado"}
-            </span>
-            <button
-              type="button"
-              onClick={alternarPiloto}
-              className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
-                autoCfg?.ativo
-                  ? "bg-ok-suave text-ok"
-                  : "bg-rebaixo text-tinta-2 hover:text-tinta"
-              }`}
-            >
-              {autoCfg?.ativo ? "Pausar" : "Ligar"}
-            </button>
-          </div>
-          <span className="hidden text-linha-forte sm:inline">|</span>
-          <div className="flex items-center gap-1.5 text-tinta-2">
-            <Clock className="h-4 w-4 text-tinta-3" />
-            <span>
-              Busca a cada <strong className="num text-tinta">{autoCfg?.intervalo_minutos ?? 5} min</strong>
-            </span>
-          </div>
-          <span className="hidden text-linha-forte sm:inline">|</span>
-          <div className="flex items-center gap-1.5 text-tinta-2">
-            <ShieldCheck className="h-4 w-4 text-fogo" />
-            <span>{config?.modo_teste ? "Modo Simulação" : "Modo Produção"}</span>
-          </div>
-          <span className="hidden text-linha-forte sm:inline">|</span>
-          <div className="num text-tinta-2">
-            Envios hoje: <strong className="text-tinta">{enviosHoje}/{config?.limite_diario ?? 40}</strong>
-          </div>
-          <span className="hidden text-linha-forte sm:inline">|</span>
-          <div className="num text-tinta-2">
-            Janela: <strong className="text-tinta">{config?.horario_inicio ?? "08:00"}–{config?.horario_fim ?? "23:00"}</strong>
-          </div>
+      {alerta && (
+        <div className="flex items-center gap-2 rounded-[12px] border border-fogo/30 bg-fogo-suave px-4 py-3 text-sm font-medium text-fogo">
+          <ShieldCheck className="h-4 w-4 shrink-0" />
+          <span>{alerta}</span>
         </div>
-        <span className="text-[11px] text-tinta-3">Dica: segure e arraste qualquer card entre as colunas</span>
-      </div>
+      )}
 
+      <ComoFunciona
+        chave="esteira"
+        passos={[
+          { titulo: "Chegam", texto: "Suas fontes buscam ofertas sozinhas, o tempo todo." },
+          { titulo: "Cada grupo separa", texto: "Só entra na fila de um grupo o que combina com ele (tipo, desconto, preço, loja)." },
+          { titulo: "Esperam a vez", texto: "Na fila, cada oferta espera o ritmo do grupo. Você pode enviar na hora ou pular." },
+          { titulo: "São enviadas", texto: "Com o envio automático ligado, saem sozinhas. Você vê tudo em Enviadas." },
+        ]}
+      />
+
+      {!classico && <EsteiraUnica grupos={grupos} aoMudar={carregar} aoAvisar={avisar} />}
+
+      <button
+        type="button"
+        onClick={() => setClassico(!classico)}
+        className="text-sm font-semibold text-tinta-2 hover:text-tinta"
+      >
+        {classico ? "← Voltar para a esteira dos grupos" : "Usa Telegram ou Webhook? Abrir a esteira clássica →"}
+      </button>
+
+      {classico && (
+      <>
       {/* SELETOR DE DESTINO DO DISPARO (MULTI-GRUPOS WHATSAPP OU CANAIS) */}
       <div className="caixa flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-tinta">
             <Send className="h-3.5 w-3.5 text-fogo" />
-            <span>Para onde vai o disparo:</span>
+            <span>Postar na mão em:</span>
           </span>
           <button
             type="button"
-            onClick={() => setDestinosSelecionados([])}
+            onClick={() => definirDestinos([])}
             className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
               destinosSelecionados.length === 0
                 ? "bg-acao text-acao-texto"
@@ -439,7 +476,10 @@ export default function FilaPage() {
           {instanciasWa.length > 0 && (
             <select
               value={instanciaAtiva}
-              onChange={(e) => setInstanciaAtiva(e.target.value)}
+              onChange={(e) => {
+                setInstanciaAtiva(e.target.value);
+                salvarDestinos(destinosSelecionados, e.target.value);
+              }}
               title="Qual WhatsApp envia neste grupo"
               className="h-8 rounded-[8px] border border-linha-forte bg-superficie px-2.5 text-xs font-semibold text-tinta"
             >
@@ -520,6 +560,26 @@ export default function FilaPage() {
                 </span>
               </div>
 
+              <div className="border-b border-linha px-3.5 py-2.5">
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-tinta-2">
+                  <span className="shrink-0">Nicho</span>
+                  <select
+                    value={filtroNicho[col.id]}
+                    onChange={(e) => setFiltroNicho({ ...filtroNicho, [col.id]: e.target.value })}
+                    aria-label={`Filtrar ${col.titulo} por nicho`}
+                    className="h-8 min-w-0 flex-1 rounded-[8px] border border-linha-forte bg-superficie px-2 text-xs font-semibold text-tinta"
+                  >
+                    <option value="todos">Todos os nichos</option>
+                    {nichos.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.nome}
+                      </option>
+                    ))}
+                    <option value="sem">Sem nicho</option>
+                  </select>
+                </label>
+              </div>
+
               <div className="flex flex-1 flex-col gap-3 p-3.5">
                 {col.itens.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center rounded-[14px] bg-fundo/70 p-8 text-center">
@@ -527,7 +587,9 @@ export default function FilaPage() {
                       <Send className="h-5 w-5 opacity-60" />
                     </div>
                     <p className="mt-3 text-sm font-bold text-tinta">
-                      {col.id === "enviada"
+                      {filtroNicho[col.id] !== "todos"
+                        ? "Nada desse nicho aqui"
+                        : col.id === "enviada"
                         ? "Nada disparado ainda hoje"
                         : col.id === "aprovada"
                         ? "Fila limpa por enquanto"
@@ -566,8 +628,15 @@ export default function FilaPage() {
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[10px] font-semibold uppercase tracking-wider text-tinta-3">
-                              {o.origem_label || o.loja}
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-[10px] font-semibold uppercase tracking-wider text-tinta-3">
+                                {o.origem_label || o.loja}
+                              </span>
+                              {o.nichos ? (
+                                <span className="shrink-0 rounded bg-rebaixo px-1.5 py-0.5 text-[9.5px] font-semibold text-tinta-2">
+                                  {nomeNicho.get(o.nichos.split(",")[0]) || o.nichos.split(",")[0]}
+                                </span>
+                              ) : null}
                             </span>
                             {o.desconto_pct && o.desconto_pct > 0 ? (
                               <span className="num rounded bg-ok-suave px-1.5 py-0.5 text-[10px] font-bold text-ok">
@@ -642,12 +711,15 @@ export default function FilaPage() {
         })}
       </div>
 
+      </>
+      )}
+
       {/* GAVETA DE CONFIGURACAO */}
       <Gaveta
         aberta={gavetaAberta}
         onFechar={() => setGavetaAberta(false)}
-        titulo="Travas anti-ban e Piloto Automatico"
-        subtitulo="Ajuste ritmo de disparo, horario permitido e modo simulacao."
+        titulo="Travas de segurança"
+        subtitulo="Valem para os modos automáticos: horário, limite do dia e ritmo das buscas."
       >
         {config && autoCfg && (
           <form onSubmit={salvarConfig} className="space-y-4">
@@ -735,37 +807,25 @@ export default function FilaPage() {
               <label className="mb-1 block text-xs font-semibold text-tinta-2">
                 Frequência de busca automática das fontes
               </label>
-              <select
-                value={autoCfg.intervalo_minutos ?? 5}
-                onChange={(e) =>
-                  setAutoCfg({ ...autoCfg, intervalo_minutos: Number(e.target.value) })
-                }
-                className="campo"
-              >
-                <option value={1}>A cada 1 minuto (tempo real)</option>
-                <option value={3}>A cada 3 minutos</option>
-                <option value={5}>A cada 5 minutos (recomendado)</option>
-                <option value={10}>A cada 10 minutos</option>
-                <option value={15}>A cada 15 minutos</option>
-                <option value={30}>A cada 30 minutos</option>
-              </select>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-tinta-2">A cada</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={240}
+                  inputMode="numeric"
+                  value={autoCfg.intervalo_minutos ?? 5}
+                  onChange={(e) =>
+                    setAutoCfg({ ...autoCfg, intervalo_minutos: Number(e.target.value) })
+                  }
+                  className="campo !w-24"
+                />
+                <span className="text-xs text-tinta-2">minuto(s)</span>
+              </div>
               <p className="mt-1 text-[11px] text-tinta-3">
-                Com o Piloto ligado, o sistema busca novas ofertas nas fontes sincronizadas nesse ritmo.
+                Você decide: de 1 em 1 minuto até 240. Nesse ritmo o sistema busca ofertas nas fontes e posta nos grupos automáticos.
               </p>
             </div>
-
-            <label className="flex cursor-pointer items-center justify-between rounded-[11px] border border-linha bg-fundo/50 p-3.5">
-              <div>
-                <p className="text-sm font-semibold text-tinta">Coletar fontes automaticamente</p>
-                <p className="text-xs text-tinta-3">Puxa ofertas e cupons das fontes ativas a cada ciclo.</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={autoCfg.coletar_rss}
-                onChange={(e) => setAutoCfg({ ...autoCfg, coletar_rss: e.target.checked })}
-                className="h-4 w-4 accent-fogo"
-              />
-            </label>
 
             <label className="flex cursor-pointer items-center justify-between rounded-[11px] border border-linha bg-fundo/50 p-3.5">
               <div>
@@ -776,19 +836,6 @@ export default function FilaPage() {
                 type="checkbox"
                 checked={!!autoCfg.aprovar_espelho}
                 onChange={(e) => setAutoCfg({ ...autoCfg, aprovar_espelho: e.target.checked })}
-                className="h-4 w-4 accent-fogo"
-              />
-            </label>
-
-            <label className="flex cursor-pointer items-center justify-between rounded-[11px] border border-linha bg-fundo/50 p-3.5">
-              <div>
-                <p className="text-sm font-semibold text-tinta">Disparar aprovadas no Piloto</p>
-                <p className="text-xs text-tinta-3">Envia automaticamente itens da coluna Na Fila.</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={autoCfg.disparar_aprovadas}
-                onChange={(e) => setAutoCfg({ ...autoCfg, disparar_aprovadas: e.target.checked })}
                 className="h-4 w-4 accent-fogo"
               />
             </label>
@@ -828,7 +875,7 @@ export default function FilaPage() {
             {destinosSelecionados.length > 0 && (
               <button
                 type="button"
-                onClick={() => setDestinosSelecionados([])}
+                onClick={() => definirDestinos([])}
                 className="font-semibold text-fogo hover:underline"
               >
                 Limpar seleção

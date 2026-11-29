@@ -7,6 +7,7 @@ import {
   type Oferta,
 } from "./db";
 import { extrasMensagemOferta, formatarMensagemOferta } from "./mensagem-oferta";
+import { linkDeLojaOficial } from "./afiliado";
 
 export interface ResultadoDisparo {
   ok: boolean;
@@ -15,6 +16,14 @@ export interface ResultadoDisparo {
   mensagem: string;
   enviosCriados: number;
 }
+
+/** So link oficial de loja vai pro grupo (nunca pagina de agregador ou site qualquer). */
+export function linkDeAgregador(url: string | null | undefined): boolean {
+  return !linkDeLojaOficial(url);
+}
+
+const MSG_LINK_AGREGADOR =
+  "Essa oferta nao tem link oficial de loja (Amazon, Mercado Livre, Shopee ou AliExpress). Ela foi bloqueada para nao postar link sem a sua comissao.";
 
 function dentroDaJanela(inicio: string, fim: string): boolean {
   const agora = new Date();
@@ -224,54 +233,30 @@ export async function dispararOferta(
     marca.template_mensagem,
     extrasMensagemOferta(marca)
   );
+  if (linkDeAgregador(oferta.url_afiliado)) {
+    return { ok: false, status: "erro", detalhe: MSG_LINK_AGREGADOR, mensagem, enviosCriados: 0 };
+  }
 
   // Travas de seguranca (anti-ban)
   if (!ignorarTravas && !cfg.modo_teste) {
-    const hoje = contarEnviosHoje();
-    if (hoje >= cfg.limite_diario) {
-      db.prepare(
-        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'sistema', 'limite', 'bloqueado', ?, ?, ?)"
-      ).run(
-        gerarId("env"),
-        oferta.id,
-        `Limite diario de ${cfg.limite_diario} envios atingido.`,
-        mensagem,
-        new Date().toISOString()
-      );
-      return {
-        ok: false,
-        status: "bloqueado",
-        detalhe: `Limite diario (${cfg.limite_diario}) atingido.`,
-        mensagem,
-        enviosCriados: 1,
-      };
-    }
-
-    if (!dentroDaJanela(cfg.horario_inicio, cfg.horario_fim)) {
-      db.prepare(
-        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'sistema', 'horario', 'bloqueado', ?, ?, ?)"
-      ).run(
-        gerarId("env"),
-        oferta.id,
-        `Fora da janela permitida (${cfg.horario_inicio} - ${cfg.horario_fim}).`,
-        mensagem,
-        new Date().toISOString()
-      );
-      return {
-        ok: false,
-        status: "bloqueado",
-        detalhe: `Fora da janela de envio (${cfg.horario_inicio}–${cfg.horario_fim}).`,
-        mensagem,
-        enviosCriados: 1,
-      };
-    }
+    const bloqueio = checarTravas(oferta.id, mensagem);
+    if (bloqueio) return bloqueio;
   }
-
   const conexoes = db
     .prepare("SELECT * FROM conexoes WHERE marca_id = ? AND ativa = 1")
     .all(marca.id) as unknown as Conexao[];
 
-  if (cfg.modo_teste || conexoes.length === 0) {
+  if (!cfg.modo_teste && conexoes.length === 0) {
+    return {
+      ok: false,
+      status: "erro",
+      detalhe: "Nenhum destino: escolha os grupos do WhatsApp na Esteira ou cadastre uma conexao.",
+      mensagem,
+      enviosCriados: 0,
+    };
+  }
+
+  if (cfg.modo_teste) {
     const destino = conexoes[0]?.destino || "simulacao-local";
     const canal = conexoes[0]?.tipo || "simulacao";
     const detalhe = cfg.modo_teste
@@ -343,5 +328,131 @@ export async function dispararOferta(
         : ultimoDetalhe || "Falha ao enviar para as conexoes.",
     mensagem,
     enviosCriados: conexoes.length,
+  };
+}
+
+/** Trava anti-ban (limite diario + janela de horario). Devolve o bloqueio ou null se pode enviar. */
+function checarTravas(ofertaId: string, mensagem: string): ResultadoDisparo | null {
+  const db = getDb();
+  const cfg = getConfigOperacao();
+  const bloquear = (destino: string, detalhe: string): ResultadoDisparo => {
+    db.prepare(
+      "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'sistema', ?, 'bloqueado', ?, ?, ?)"
+    ).run(gerarId("env"), ofertaId, destino, detalhe, mensagem, new Date().toISOString());
+    return { ok: false, status: "bloqueado", detalhe, mensagem, enviosCriados: 1 };
+  };
+  if (contarEnviosHoje() >= cfg.limite_diario) {
+    return bloquear("limite", `Limite diario de ${cfg.limite_diario} envios atingido.`);
+  }
+  if (!dentroDaJanela(cfg.horario_inicio, cfg.horario_fim)) {
+    return bloquear("horario", `Fora da janela de envio (${cfg.horario_inicio}–${cfg.horario_fim}).`);
+  }
+  return null;
+}
+
+const WA_URL = (process.env.WHATSAPP_URL || "http://127.0.0.1:4320").replace(/\/+$/, "");
+const enviosGrupoRecentes = new Map<string, number>();
+
+export interface ResultadoDisparoGrupos {
+  ok: boolean;
+  status: "enviado" | "erro" | "bloqueado";
+  detalhe: string;
+  enviados: number;
+  total: number;
+  mensagem: string;
+  imagem_url: string;
+  resultados: { destino: string; ok: boolean; erro?: string; ignorado_duplicado?: boolean }[];
+}
+
+/** Posta a oferta direto nos grupos do WhatsApp (QR/Baileys). Usado pelo botao da Esteira e pelo Piloto. */
+export async function dispararOfertaEmGrupos(
+  ofertaId: string,
+  destinosBrutos: string[],
+  opcoes: { instancia?: string; mensagemCustom?: string; ignorarTravas?: boolean } = {}
+): Promise<ResultadoDisparoGrupos | null> {
+  const db = getDb();
+  const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(ofertaId) as Oferta | undefined;
+  if (!oferta) return null;
+  const marca = db.prepare("SELECT * FROM marcas WHERE id = ?").get(oferta.marca_id) as Marca | undefined;
+  const templatePadrao =
+    marca?.template_mensagem || "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}";
+  const mensagem = opcoes.mensagemCustom?.trim() || formatarMensagemOferta(oferta, templatePadrao, extrasMensagemOferta(marca));
+  const destinos = Array.from(new Set(destinosBrutos.map((d) => d.trim()).filter(Boolean)));
+  const base = {
+    mensagem,
+    imagem_url: oferta.imagem_url || "",
+    total: destinos.length,
+  };
+  if (linkDeAgregador(oferta.url_afiliado)) {
+    return { ...base, ok: false, status: "erro", detalhe: MSG_LINK_AGREGADOR, enviados: 0, resultados: [] };
+  }
+
+  if (!opcoes.ignorarTravas) {
+    const bloqueio = checarTravas(oferta.id, mensagem);
+    if (bloqueio) return { ...base, ok: false, status: "bloqueado", detalhe: bloqueio.detalhe, enviados: 0, resultados: [] };
+  }
+
+  const agora = Date.now();
+  const resultados: ResultadoDisparoGrupos["resultados"] = [];
+  for (const destino of destinos) {
+    const chave = `${oferta.id}::${destino}`;
+    if (agora - (enviosGrupoRecentes.get(chave) || 0) < 8000) {
+      resultados.push({ destino, ok: true, ignorado_duplicado: true });
+      continue;
+    }
+    enviosGrupoRecentes.set(chave, agora);
+    try {
+      const res = await fetch(`${WA_URL}/enviar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          destino,
+          texto: mensagem,
+          ...(opcoes.instancia ? { instancia: opcoes.instancia } : {}),
+          ...(oferta.imagem_url ? { imagem_url: oferta.imagem_url } : {}),
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string };
+      const ok = Boolean(res.ok && d.ok);
+      resultados.push({ destino, ok, erro: d.erro });
+      db.prepare(
+        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'whatsapp_baileys', ?, ?, ?, ?, ?)"
+      ).run(
+        gerarId("env"),
+        oferta.id,
+        destino,
+        ok ? "enviado" : "erro",
+        ok ? "Enviado direto para grupo via WhatsApp QR." : d.erro || "Falha no envio.",
+        mensagem,
+        new Date().toISOString()
+      );
+    } catch (e) {
+      enviosGrupoRecentes.delete(chave);
+      resultados.push({
+        destino,
+        ok: false,
+        erro: "WhatsApp nao respondeu. Ele esta conectado? (rode npm run tudo)",
+      });
+    }
+  }
+
+  const enviados = resultados.filter((r) => r.ok && !r.ignorado_duplicado).length;
+  if (enviados > 0) {
+    db.prepare("UPDATE ofertas SET status = 'enviada', enviada_em = ? WHERE id = ?").run(
+      new Date().toISOString(),
+      oferta.id
+    );
+  }
+  const primeiroErro = resultados.find((r) => !r.ok)?.erro;
+  return {
+    ...base,
+    ok: resultados.some((r) => r.ok),
+    status: enviados > 0 ? "enviado" : "erro",
+    detalhe:
+      enviados > 0
+        ? `Enviada em ${enviados} de ${destinos.length} grupo(s).`
+        : primeiroErro || "WhatsApp nao respondeu. Ele esta conectado?",
+    enviados,
+    resultados,
   };
 }

@@ -18,8 +18,7 @@ type PassoId = (typeof PASSOS)[number]["id"];
 const PACOTE_GRATUITO = [
   { nome: "Promobit · Ofertas do Dia", url: "https://www.promobit.com.br/" },
   { nome: "Promobit · Central de Cupons", url: "https://www.promobit.com.br/cupons/" },
-  { nome: "Canaltech · Tech & Ofertas RSS", url: "https://canaltech.com.br/rss/" },
-  { nome: "Adrenaline · Hardware & PC Gamer", url: "https://www.adrenaline.com.br/feed/" },
+  { nome: "Pechinchou · Ofertas do Dia", url: "https://www.pechinchou.com.br/" },
 ];
 
 const chaveUrl = (u: string) =>
@@ -314,7 +313,7 @@ export default function PassoOnboardingPage() {
                 Ative fontes gratuitas do Brasil
               </h1>
               <p className="mt-1.5 text-sm text-tinta-2">
-                Com 1 clique você já ativa Promobit (Ofertas + Cupons), Canaltech e Adrenaline para abastecer sua Esteira automaticamente.
+                Seu painel já vem com fontes de todos os nichos (Tech, Casa, Beleza, Moda, Fitness, Pet, Mercado e mais). Com 1 clique você garante também Promobit (Ofertas + Cupons) e Pechinchou. Só entra oferta com link oficial da loja (Amazon, Mercado Livre, Shopee, AliExpress) e a sua tag.
               </p>
 
               <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-linha bg-fundo/70 p-5">
@@ -327,7 +326,7 @@ export default function PassoOnboardingPage() {
                       {fontesAtivas} fonte(s) ativa(s) no momento
                     </p>
                     <p className="text-xs text-tinta-3">
-                      Depois você pode ativar mais 6 fontes BR e APIs oficiais em Fontes &amp; Espelho.
+                      Em Fontes &amp; Espelho você liga e desliga as fontes de cada nicho quando quiser.
                     </p>
                   </div>
                 </div>
