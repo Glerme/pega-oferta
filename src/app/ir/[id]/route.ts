@@ -13,7 +13,8 @@ export async function GET(
     | undefined;
 
   if (!oferta || !oferta.url_afiliado) {
-    return NextResponse.redirect(new URL("/vitrine", req.url));
+    // Atras do proxy, req.url vem com o host interno (localhost:3000); usa a URL publica.
+    return NextResponse.redirect(new URL("/vitrine", process.env.NEXT_PUBLIC_APP_URL || req.url));
   }
 
   db.prepare("UPDATE ofertas SET cliques = cliques + 1 WHERE id = ?").run(id);
