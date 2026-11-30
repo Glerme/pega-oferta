@@ -73,9 +73,11 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
       ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i)?.[1]
       ?? html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] ?? "";
     const tituloNormalizado = normalizarTitulo(tituloBruto);
-    const temImagem = /(?:property=["']og:image|name=["']twitter:image|id=["']landingImage)/i.test(html);
+    const reImagem = /(?:property=["']og:image|name=["']twitter:image|id=["']landingImage)/i;
+    const temImagem = reImagem.test(html);
     const uaRetry = uaInicial === "Twitterbot/1.0" ? "WhatsApp/2.23.20.0 A" : "Twitterbot/1.0";
-    if ((tituloGenerico(tituloNormalizado) || (!tituloNormalizado && !temImagem)) && uaRetry !== uaInicial) {
+    // Amazon serve ao Twitterbot uma página sem og:image e com a foto além do corte de 180KB: sem imagem, tenta o outro UA.
+    if ((tituloGenerico(tituloNormalizado) || !temImagem) && uaRetry !== uaInicial) {
       try {
         const urlFinal = res.url;
         const retry = await fetch(urlFinal, {
@@ -83,7 +85,10 @@ export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProd
           signal: AbortSignal.timeout(5000),
           headers: { "User-Agent": uaRetry, Accept: "text/html,application/xhtml+xml", "Accept-Language": "pt-BR,pt;q=0.9" },
         });
-        if (retry.ok && new URL(retry.url).host === new URL(urlFinal).host) html = (await retry.text()).slice(0, 180_000);
+        if (retry.ok && new URL(retry.url).host === new URL(urlFinal).host) {
+          const htmlRetry = (await retry.text()).slice(0, 180_000);
+          if (tituloGenerico(tituloNormalizado) || reImagem.test(htmlRetry)) html = htmlRetry;
+        }
       } catch { /* mantém o HTML da primeira resposta */ }
     }
 

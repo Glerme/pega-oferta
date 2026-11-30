@@ -412,6 +412,8 @@ async function conectarInstancia(id = "principal", nome?: string) {
       browser: Browsers.macOS(`pega-oferta-${inst.id}`),
       markOnlineOnConnect: false,
       syncFullHistory: false,
+      // Preview de link em mensagens só-texto (requer link-preview-js instalado).
+      generateHighQualityLinkPreview: true,
     });
     inst.sock = s;
     inst.estado = "reconectando";
