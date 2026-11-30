@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb, type Oferta } from "@/lib/db";
+import { limparUrlPlaceholder } from "@/lib/mensagem-oferta";
 
 export async function GET(
   req: Request,
@@ -16,5 +17,5 @@ export async function GET(
   }
 
   db.prepare("UPDATE ofertas SET cliques = cliques + 1 WHERE id = ?").run(id);
-  return NextResponse.redirect(oferta.url_afiliado, { status: 302 });
+  return NextResponse.redirect(limparUrlPlaceholder(oferta.url_afiliado), { status: 302 });
 }

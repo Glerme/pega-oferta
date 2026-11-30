@@ -49,8 +49,16 @@ export function limparUrlPlaceholder(urlStr: string): string {
   }
 }
 
+/** Link curto `<app>/ir/<id>` (redireciona pro link de afiliado e conta clique). So com URL publica https. */
+export function linkCurtoOferta(oferta: { id?: string; url_afiliado: string }): string {
+  const base = (process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/+$/, "");
+  if (oferta.id && oferta.url_afiliado && base.startsWith("https://")) return `${base}/ir/${oferta.id}`;
+  return limparUrlPlaceholder(oferta.url_afiliado);
+}
+
 export function formatarMensagemOferta(
   oferta: {
+    id?: string;
     titulo: string;
     nome_produto?: string;
     loja: string;
@@ -79,7 +87,7 @@ export function formatarMensagemOferta(
   const blocoCupom = oferta.cupom ? `🏷️ Cupom: \`${oferta.cupom}\`` : "";
   const tituloLimpo = limparTituloOferta(oferta.titulo) || oferta.titulo;
   const nomeProdutoLimpo = limparTituloOferta(oferta.nome_produto || "") || tituloLimpo;
-  const linkLimpo = limparUrlPlaceholder(oferta.url_afiliado);
+  const linkLimpo = linkCurtoOferta(oferta);
   const mapa: Record<string, string> = {
     "{{titulo}}": tituloLimpo,
     "{{nome_produto}}": nomeProdutoLimpo,
