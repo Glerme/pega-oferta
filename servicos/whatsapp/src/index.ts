@@ -547,6 +547,13 @@ async function lerJson(req: http.IncomingMessage): Promise<Record<string, unknow
   return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
 }
 
+// og:image das lojas vem pequena: ML "-P" é 250x250; Amazon é um card 1910x1000 com a foto encolhida e selos.
+function imagemAltaResolucao(url: string): string {
+  return url
+    .replace(/(mlstatic\.com\/.*D_(?:N?Q)_NP_)(?:2X_)?([^/]+)-[A-Z]\.\w+$/, "$12X_$2-F.jpg")
+    .replace(/(media-amazon\.com\/images\/I\/[^./]+)\.[^/]*$/, "$1._SL1500_.jpg");
+}
+
 function responder(res: http.ServerResponse, status: number, dados: unknown) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(dados));
@@ -714,11 +721,13 @@ const server = http.createServer(async (req, res) => {
           sent = await inst.sock.sendMessage(jid, { text: texto });
         }
       } else if (imagemUrl && /^https?:\/\//i.test(imagemUrl)) {
-        try {
-          sent = await inst.sock.sendMessage(jid, { image: { url: imagemUrl }, caption: texto });
-        } catch {
-          sent = await inst.sock.sendMessage(jid, { text: texto });
+        for (const url of new Set([imagemAltaResolucao(imagemUrl), imagemUrl])) {
+          try {
+            sent = await inst.sock.sendMessage(jid, { image: { url }, caption: texto });
+            break;
+          } catch {}
         }
+        if (!sent) sent = await inst.sock.sendMessage(jid, { text: texto });
       } else {
         sent = await inst.sock.sendMessage(jid, { text: texto });
       }
