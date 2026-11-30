@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+
+// Segredo das chamadas internas (coletor -> API); os filhos herdam pelo env
+process.env.PEGA_OFERTA_INTERNO ||= crypto.randomBytes(24).toString("hex");
 
 const filhos = [];
 
@@ -38,7 +42,7 @@ async function rodarColetorContinuo() {
   try {
     const res = await fetch(`${appUrl}/api/fontes/coletar`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-pega-interno": process.env.PEGA_OFERTA_INTERNO },
       body: JSON.stringify({ automatico: true }),
     });
     if (!res.ok) return;
