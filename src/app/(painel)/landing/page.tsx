@@ -11,6 +11,7 @@ const btn = "inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-li
 
 export default function LandingPagePainel() {
   const [landings, setLandings] = useState<LandingPage[]>([]);
+  const [carregado, setCarregado] = useState(false);
   const [campanhas, setCampanhas] = useState<Campanha[]>([]);
   const [selId, setSelId] = useState<string | null>(null);
   const [erro, setErro] = useState("");
@@ -23,6 +24,7 @@ export default function LandingPagePainel() {
       const d = await api<{ landings: LandingPage[]; campanhas: Campanha[] }>("/api/landing");
       setLandings(d.landings); setCampanhas(d.campanhas);
     } catch (e) { setErro((e as Error).message); }
+    setCarregado(true);
   }, []);
   useEffect(() => { carregar(); }, [carregar]);
 
@@ -63,11 +65,12 @@ export default function LandingPagePainel() {
 
       <section className="caixa overflow-hidden">
         <div className="border-b border-linha px-5 py-4"><h2 className="font-display text-base font-bold text-tinta">Suas landings</h2></div>
-        {landings.length === 0 && <p className="p-5 text-sm text-tinta-3">Nenhuma landing ainda. Crie uma abaixo.</p>}
+        {!carregado && <p className="p-5 text-sm text-tinta-3" role="status">Carregando…</p>}
+        {carregado && landings.length === 0 && <p className="p-5 text-sm text-tinta-3">Nenhuma landing ainda. Crie uma abaixo.</p>}
         <ul className="divide-y divide-linha">
           {landings.map((l) => (
             <li key={l.id} className={`flex flex-wrap items-center gap-3 px-5 py-3 ${l.id === selId ? "bg-rebaixo/50" : ""}`}>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 basis-56 flex-1">
                 {renomeando?.id === l.id ? (
                   <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const n = renomeando.nome.trim(); setRenomeando(null); if (n) rodar(() => api(`/api/landing/${l.id}`, "PATCH", { nome: n })); }}>
                     <input autoFocus className="campo !min-h-8 !py-1" value={renomeando.nome} onChange={(e) => setRenomeando({ id: l.id, nome: e.target.value })} />
@@ -75,7 +78,7 @@ export default function LandingPagePainel() {
                     <button type="button" className={btn} aria-label="Cancelar" onClick={() => setRenomeando(null)}><X className="h-3.5 w-3.5" /></button>
                   </form>
                 ) : (
-                  <button type="button" onClick={() => setSelId(l.id === selId ? null : l.id)} className="flex min-w-0 items-center gap-2 text-left">
+                  <button type="button" onClick={() => setSelId(l.id === selId ? null : l.id)} className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-left">
                     <span className="truncate text-sm font-semibold text-tinta">{l.nome}</span>
                     {l.ativa ? <span className="selo selo-ok shrink-0">Ativa em /lp</span> : <span className="selo shrink-0">Inativa</span>}
                   </button>

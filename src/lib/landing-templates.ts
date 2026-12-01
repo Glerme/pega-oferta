@@ -24,7 +24,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111
 a{color:inherit}
 .wrap{max-width:960px;margin:0 auto;padding:0 20px}
 .hero{background:linear-gradient(160deg,#052e16,#14532d 60%,#16a34a);color:#fff;padding:36px 0 44px;text-align:center}
-.logo{width:76px;height:76px;border-radius:50%;object-fit:cover;border:3px solid #fff;background:#fff}
+.logo{display:block;margin:0 auto;width:76px;height:76px;border-radius:50%;object-fit:cover;border:3px solid #fff;background:#fff}
 .badge{display:inline-block;margin-top:14px;padding:5px 14px;border-radius:999px;background:#facc15;color:#422006;font-weight:800;font-size:12px;letter-spacing:.04em}
 h1{font-size:clamp(28px,7vw,46px);line-height:1.1;margin:14px 0 10px;font-weight:900}
 h1 em{font-style:normal;color:#facc15}
@@ -58,6 +58,8 @@ details p{margin-top:8px;color:#4b5563;font-size:15px}
 footer{padding:28px 0;text-align:center;font-size:12.5px;color:#6b7280}
 footer p{max-width:640px;margin:0 auto 8px}
 .fixo{position:fixed;left:0;right:0;bottom:0;z-index:50;display:flex;gap:8px;padding:10px 12px;background:rgba(255,255,255,.96);border-top:1px solid #e5e7eb;box-shadow:0 -6px 18px rgba(0,0,0,.12)}
+.fixo:empty{display:none}
+body:has(.fixo:empty){padding-bottom:0}
 .fixo .btn{flex:1;padding:13px 8px;font-size:15px;box-shadow:none}
 @media(min-width:700px){.grid{grid-template-columns:repeat(3,1fr)}.btns{flex-direction:row;max-width:640px}.btns .btn{flex:1}body{padding-bottom:0}.fixo{display:none}}
 </style>
@@ -139,10 +141,7 @@ footer p{max-width:640px;margin:0 auto 8px}
   </div>
 </footer>
 
-<nav class="fixo">
-  ${btnWhats("")}
-  ${btnTele("")}
-</nav>
+<nav class="fixo">${btnWhats("")}${btnTele("")}</nav>
 </body>
 </html>`;
 }
