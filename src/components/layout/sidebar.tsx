@@ -26,6 +26,7 @@ import {
   MessageCircle,
   Send,
   UserCog,
+  Megaphone,
   X,
 } from "lucide-react";
 
@@ -328,6 +329,13 @@ export function Sidebar({
           corBg: "var(--sec-ajustes-bg)",
           corFg: "var(--sec-ajustes-fg)",
           externo: true,
+        },
+        {
+          href: "/landing",
+          label: "Landing Page",
+          icon: Megaphone,
+          corBg: "var(--sec-ajustes-bg)",
+          corFg: "var(--sec-ajustes-fg)",
         },
         {
           href: "/pedagio",
