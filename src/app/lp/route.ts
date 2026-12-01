@@ -4,7 +4,7 @@ export const dynamic = "force-dynamic";
 
 export function GET(request: Request) {
   const landing = getLandingAtiva();
-  if (!landing) return Response.redirect(new URL("/vitrine", request.url), 302);
+  if (!landing) return Response.redirect(new URL("/vitrine", process.env.NEXT_PUBLIC_APP_URL || request.url), 302);
 
   return new Response(renderLanding(landing.html, landing), {
     headers: {

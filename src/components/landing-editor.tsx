@@ -72,6 +72,7 @@ export function LandingEditor({ landing, campanhas, onSaved, onDeleted }: Props)
   const area = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => { if (window.innerWidth >= 1280) setModo("ambos"); }, []);
+  useEffect(() => { setF((s) => (s.nome === landing.nome ? s : { ...s, nome: landing.nome })); }, [landing.nome]);
 
   // Prévia ao vivo: debounce de 400ms, cancela requisição anterior.
   useEffect(() => {

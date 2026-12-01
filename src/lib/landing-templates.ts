@@ -146,7 +146,73 @@ body:has(.fixo:empty){padding-bottom:0}
 </html>`;
 }
 
-export const TEMPLATES_LANDING: { nome: string; html: string }[] = [
+function montarPromoNinja(): string {
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{nome}} — Grupo Gratuito de Ofertas</title>
+<meta name="description" content="{{subtitulo}} Entre no grupo gratuito do WhatsApp para receber quedas reais da Amazon, Mercado Livre e Shopee.">
+<link rel="icon" href="/logos/promo-ninja.webp" type="image/webp">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{min-height:100dvh;background:repeating-linear-gradient(135deg,rgba(255,255,255,.025) 0 1px,transparent 1px 20px),#0d0f12;color:#eceef2;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px 16px;line-height:1.45}
+main{width:100%;max-width:420px;background:#15181d;border:1px solid #262b33;border-radius:24px;padding:26px 22px;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+.brand{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+.logo{width:60px;height:60px;border-radius:15px;object-fit:cover;border:1px solid #303642;flex-shrink:0;background:#07080a}
+.brand-meta span{display:block;font-size:11.5px;color:#4ade80;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.brand-meta strong{font-size:19px;font-weight:800;display:block}
+.brand-meta small{display:block;font-family:ui-monospace,monospace;font-size:12px;color:#939ba8}
+h1{font-size:24px;line-height:1.18;letter-spacing:-.02em;margin-bottom:10px;font-weight:800}
+.lead{color:#939ba8;font-size:14.5px;margin-bottom:18px}
+.btns{display:grid;gap:10px}
+.cta{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;background:#22c55e;color:#08110b;text-decoration:none;font-weight:800;font-size:16.5px;padding:16px 18px;border-radius:14px;transition:transform .12s ease,filter .12s ease}
+.cta:hover,.cta:active{filter:brightness(1.06);transform:translateY(-1px)}
+.cta-tg{background:#229ed9;color:#fff}
+.perks{list-style:none;margin:18px 0 0;display:grid;gap:8px;font-size:13.5px;color:#cfd5df}
+.perks li::before{content:"✓ ";color:#4ade80;font-weight:800}
+.stores{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}
+.stores span{font-size:11px;font-family:ui-monospace,monospace;color:#8ea6ff;background:#18203a;padding:3px 9px;border-radius:99px}
+footer{margin-top:18px;padding-top:14px;border-top:1px solid #20252d;text-align:center;font-size:12px;color:#939ba8}
+footer a{color:#cbd5e1;text-decoration:underline;text-underline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <img class="logo" src="{{logo}}" alt="{{nome}}" width="60" height="60" onerror="this.src='/logos/promo-ninja.webp'">
+    <div class="brand-meta">
+      <span>Grupo Oficial · 100% Gratuito</span>
+      <strong>{{nome}}</strong>
+      <small>{{arroba}} · {{subtitulo}}</small>
+    </div>
+  </div>
+  <h1>Quedas reais na Amazon e no Mercado Livre direto no WhatsApp.</h1>
+  <p class="lead">Entre de graça para receber ofertas verificadas e cupons ativos antes de esgotarem.</p>
+  <div class="btns">
+    {{#whatsapp}}<a class="cta" href="{{whatsapp_link}}" rel="noopener noreferrer"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.83-.11-.42-.13-.96-.31-1.66-.61-2.92-1.26-4.83-4.21-4.97-4.4-.15-.2-1.19-1.58-1.19-3.02 0-1.43.75-2.14 1.02-2.43.27-.29.59-.36.79-.36.2 0 .4.01.57.01.18.01.43-.07.67.51.25.6.84 2.06.91 2.21.07.15.12.32.02.52-.1.2-.15.32-.29.49-.15.17-.31.38-.44.51-.15.15-.3.31-.13.6.17.29.76 1.25 1.63 2.02 1.12 1 2.06 1.31 2.35 1.46.29.15.46.12.63-.07.17-.2.73-.85.92-1.14.2-.29.39-.24.66-.15.27.1 1.71.81 2 .95.29.15.49.22.56.34.07.12.07.7-.17 1.38z"/></svg>Entrar no Grupo do WhatsApp</a>{{/whatsapp}}
+    {{#telegram}}<a class="cta cta-tg" href="{{telegram_link}}" rel="noopener noreferrer">Entrar no Canal do Telegram</a>{{/telegram}}
+  </div>
+  <ul class="perks">
+    <li>Grupo fechado: só os admins postam ofertas (zero conversa paralela)</li>
+    <li>Só links oficiais de lojas confiáveis com preço conferido</li>
+    <li>100% gratuito — saia quando quiser</li>
+  </ul>
+  <div class="stores">
+    <span>Amazon</span><span>Mercado Livre</span><span>Shopee</span><span>Magalu</span><span>AliExpress</span>
+  </div>
+  <footer>
+    <p>Ao tocar no botão, o convite abre direto no seu WhatsApp.</p>
+    <p style="margin-top:6px"><a href="{{vitrine_link}}">Ver ofertas recentes na vitrine</a> · © {{ano}} {{nome}}</p>
+  </footer>
+</main>
+</body>
+</html>`;
+}
+
+export const TEMPLATES_LANDING: { nome: string; html: string; padraoAtiva?: boolean }[] = [
+  { nome: "Promo Ninja — CTA Direto", html: montarPromoNinja(), padraoAtiva: true },
   { nome: "Captação WhatsApp", html: montar({ telegram: false }) },
   { nome: "Captação WhatsApp + Telegram", html: montar({ telegram: true }) },
 ];
