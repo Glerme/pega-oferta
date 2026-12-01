@@ -11,6 +11,7 @@ export type LandingPage = {
 
 export function getLandingDb() {
   const db = getDb();
+  const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'landing_pages'").get();
   db.exec(`CREATE TABLE IF NOT EXISTS landing_pages (
     id TEXT PRIMARY KEY, nome TEXT NOT NULL, html TEXT NOT NULL, ativa INTEGER NOT NULL DEFAULT 0,
     whatsapp_ativo INTEGER NOT NULL DEFAULT 0, whatsapp_modo TEXT NOT NULL DEFAULT 'manual',
@@ -19,15 +20,15 @@ export function getLandingDb() {
     cliques_whatsapp INTEGER NOT NULL DEFAULT 0, cliques_telegram INTEGER NOT NULL DEFAULT 0,
     criado_em TEXT NOT NULL, atualizado_em TEXT NOT NULL
   )`);
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    if (!(db.prepare("SELECT 1 FROM landing_pages LIMIT 1").get())) {
+  if (!tableExists) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
       const now = new Date().toISOString();
       const insert = db.prepare("INSERT INTO landing_pages (id,nome,html,criado_em,atualizado_em) VALUES (?,?,?,?,?)");
       for (const template of TEMPLATES_LANDING) insert.run(gerarId("lp"), template.nome, template.html, now, now);
-    }
-    db.exec("COMMIT");
-  } catch (error) { db.exec("ROLLBACK"); throw error; }
+      db.exec("COMMIT");
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
+  }
   return db;
 }
 
@@ -38,7 +39,7 @@ export function validarLink(value: unknown, canal: "whatsapp" | "telegram"): str
     const url = new URL(/^(https?:)?\/\//i.test(link) ? (link.startsWith("//") ? `https:${link}` : link) : `https://${link}`);
     const host = url.hostname.toLowerCase();
     if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password ||
-      host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "::1") return "";
+      !host.includes(".") || host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "::1") return "";
     if (host === "wa.me" || host === "chat.whatsapp.com" || (canal === "whatsapp" && host === "api.whatsapp.com")) return url.href;
     if (host === "t.me" || (canal === "telegram" && host === "telegram.me")) return url.href;
     if (url.protocol === "https:" || url.protocol === "http:") return url.href;
