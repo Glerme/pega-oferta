@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { autenticarApiV1 } from "@/lib/api-tokens";
 import { getDb, type Marca, type Oferta } from "@/lib/db";
-import { dispararOferta } from "@/lib/disparador";
+import { dispararOferta, midiaOfertaWhatsApp } from "@/lib/disparador";
 import { extrasMensagemOferta, formatarMensagemOferta } from "@/lib/mensagem-oferta";
 
 export const dynamic = "force-dynamic";
@@ -75,7 +75,7 @@ export async function POST(req: Request) {
           destino,
           texto: msg,
           ...(body.instancia ? { instancia: body.instancia } : {}),
-          ...(oferta.imagem_url ? { imagem_url: oferta.imagem_url } : {}),
+          ...midiaOfertaWhatsApp(oferta),
         }),
       }).catch(() => null);
       const d = r ? await r.json().catch(() => ({})) : { ok: false, erro: "WhatsApp offline" };
