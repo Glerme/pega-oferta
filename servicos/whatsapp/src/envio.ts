@@ -17,7 +17,7 @@ async function prepararPreviaOferta(
   imagemUrl: string,
   upload: SocketEnvio["waUploadToServer"]
 ): Promise<WAUrlInfo | undefined> {
-  if (!titulo || !/^https?:\/\//i.test(imagemUrl)) return;
+  if (!titulo) return;
   try {
     // Usa a foto da oferta sem acessar o link curto, que conta cliques em qualquer GET.
     const foto = await fetch(imagemUrl, { signal: AbortSignal.timeout(5000) });
@@ -39,7 +39,7 @@ async function prepararPreviaOferta(
   }
 }
 
-// As fotos de Open Graph das lojas podem ser pequenas para envio como anexo.
+// As fotos de Open Graph podem ser menores que as versões disponíveis no CDN.
 function imagemAltaResolucao(url: string): string {
   return url
     .replace(/(mlstatic\.com\/.*D_(?:N?Q)_NP_)(?:2X_)?([^/]+)-[A-Z]\.\w+$/, "$12X_$2-F.jpg")
@@ -65,19 +65,21 @@ export async function enviarMensagem(
     } catch {
       // Sem imagem válida, tenta publicar o texto.
     }
-  } else {
-    const previa = oferta && await prepararPreviaOferta(oferta, imagemUrl, sock.waUploadToServer);
-    // A decisão é tomada antes de enviar para não publicar um segundo post se o envio falhar.
-    if (previa) return sock.sendMessage(jid, { text: texto, linkPreview: previa });
-
-    if (/^https?:\/\//i.test(imagemUrl)) {
-      for (const url of new Set([imagemAltaResolucao(imagemUrl), imagemUrl])) {
-        try {
-          const enviada = await sock.sendMessage(jid, { image: { url }, caption: texto });
-          if (enviada) return enviada;
-          break;
-        } catch {}
+  } else if (/^https?:\/\//i.test(imagemUrl)) {
+    const imagens = new Set([imagemAltaResolucao(imagemUrl), imagemUrl]);
+    if (oferta) {
+      for (const url of imagens) {
+        const previa = await prepararPreviaOferta(oferta, url, sock.waUploadToServer);
+        // Escolhe a prévia antes de enviar para evitar publicar uma segunda mensagem se o envio falhar.
+        if (previa) return sock.sendMessage(jid, { text: texto, linkPreview: previa });
       }
+    }
+    for (const url of imagens) {
+      try {
+        const enviada = await sock.sendMessage(jid, { image: { url }, caption: texto });
+        if (enviada) return enviada;
+        break;
+      } catch {}
     }
   }
 
