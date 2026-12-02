@@ -6,7 +6,7 @@ import {
   type Marca,
   type Oferta,
 } from "./db";
-import { extrasMensagemOferta, formatarMensagemOferta } from "./mensagem-oferta";
+import { extrasMensagemOferta, formatarMensagemOferta, limparTituloOferta, linkCurtoOferta } from "./mensagem-oferta";
 import { linkDeLojaOficial } from "./afiliado";
 
 export interface ResultadoDisparo {
@@ -47,11 +47,19 @@ function contarEnviosHoje(): number {
   return row.total;
 }
 
+export function midiaOfertaWhatsApp(oferta: Oferta) {
+  return {
+    imagem_url: oferta.imagem_url,
+    previa_oferta: { url: linkCurtoOferta(oferta), titulo: limparTituloOferta(oferta.titulo) },
+  };
+}
+
 async function enviarParaConexao(
   conexao: Conexao,
   mensagem: string,
-  imagemUrl: string
+  oferta: Oferta
 ): Promise<{ ok: boolean; detalhe: string }> {
+  const imagemUrl = oferta.imagem_url;
   try {
     if (conexao.tipo === "telegram") {
       if (!conexao.token || !conexao.destino) {
@@ -157,7 +165,7 @@ async function enviarParaConexao(
           "Content-Type": "application/json",
           ...(conexao.token ? { "x-whatsapp-token": conexao.token } : {}),
         },
-        body: JSON.stringify({ destino: conexao.destino, texto: mensagem, imagem_url: imagemUrl }),
+        body: JSON.stringify({ destino: conexao.destino, texto: mensagem, ...midiaOfertaWhatsApp(oferta) }),
       });
       if (!res.ok) {
         return { ok: false, detalhe: `Servico Baileys retornou HTTP ${res.status}.` };
@@ -294,7 +302,7 @@ export async function dispararOferta(
   let ultimoDetalhe = "";
 
   for (const cnx of conexoes) {
-    const r = await enviarParaConexao(cnx, mensagem, oferta.imagem_url);
+    const r = await enviarParaConexao(cnx, mensagem, oferta);
     db.prepare(
       "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(
@@ -409,7 +417,7 @@ export async function dispararOfertaEmGrupos(
           destino,
           texto: mensagem,
           ...(opcoes.instancia ? { instancia: opcoes.instancia } : {}),
-          ...(oferta.imagem_url ? { imagem_url: oferta.imagem_url } : {}),
+          ...midiaOfertaWhatsApp(oferta),
         }),
       });
       const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string };

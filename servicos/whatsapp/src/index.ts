@@ -26,6 +26,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import QRCode from "qrcode";
+import { enviarMensagem } from "./envio.js";
 
 const HOST = process.env.WHATSAPP_HOST || "127.0.0.1";
 const PORT = Number(process.env.WHATSAPP_PORT) || 4320;
@@ -547,13 +548,6 @@ async function lerJson(req: http.IncomingMessage): Promise<Record<string, unknow
   return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
 }
 
-// og:image das lojas vem pequena: ML "-P" é 250x250; Amazon é um card 1910x1000 com a foto encolhida e selos.
-function imagemAltaResolucao(url: string): string {
-  return url
-    .replace(/(mlstatic\.com\/.*D_(?:N?Q)_NP_)(?:2X_)?([^/]+)-[A-Z]\.\w+$/, "$12X_$2-F.jpg")
-    .replace(/(media-amazon\.com\/images\/I\/[^./]+)\.[^/]*$/, "$1._SL1500_.jpg");
-}
-
 function responder(res: http.ServerResponse, status: number, dados: unknown) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(dados));
@@ -711,26 +705,9 @@ const server = http.createServer(async (req, res) => {
         ? destinoRaw
         : `${destinoRaw.replace(/\D/g, "")}@s.whatsapp.net`;
 
-      let sent;
-      if (imagemBase64) {
-        try {
-          const limpo = imagemBase64.replace(/^data:image\/\w+;base64,/, "");
-          const buf = Buffer.from(limpo, "base64");
-          sent = await inst.sock.sendMessage(jid, { image: buf, caption: texto });
-        } catch {
-          sent = await inst.sock.sendMessage(jid, { text: texto });
-        }
-      } else if (imagemUrl && /^https?:\/\//i.test(imagemUrl)) {
-        for (const url of new Set([imagemAltaResolucao(imagemUrl), imagemUrl])) {
-          try {
-            sent = await inst.sock.sendMessage(jid, { image: { url }, caption: texto });
-            break;
-          } catch {}
-        }
-        if (!sent) sent = await inst.sock.sendMessage(jid, { text: texto });
-      } else {
-        sent = await inst.sock.sendMessage(jid, { text: texto });
-      }
+      const sent = await enviarMensagem(inst.sock, jid, {
+        texto, imagemUrl, imagemBase64, previaOferta: body.previa_oferta,
+      });
       if (sent?.key?.id) enviadosIds.add(sent.key.id);
       return responder(res, 200, { ok: true, id: sent?.key?.id || null, instancia: inst.id });
     }
