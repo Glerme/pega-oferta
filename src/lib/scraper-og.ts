@@ -1,6 +1,7 @@
 import { gerarId } from "./db";
 import { getDbV3 } from "./db-v3";
 import { detectarLoja, USER_AGENT_MERCADOLIVRE } from "./afiliado";
+import { buscarImagemShopee } from "./shopee-api";
 
 export interface MetadadosProduto {
   imagemUrl: string;
@@ -33,6 +34,12 @@ function tituloGenerico(titulo: string): boolean {
 }
 
 export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProduto> {
+  const meta = await extrairMetadadosHtml(urlStr);
+  if (!meta.imagemUrl) meta.imagemUrl = await buscarImagemShopee(urlStr);
+  return meta;
+}
+
+async function extrairMetadadosHtml(urlStr: string): Promise<MetadadosProduto> {
   if (!urlStr || !/^https?:\/\//i.test(urlStr)) {
     return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
   }

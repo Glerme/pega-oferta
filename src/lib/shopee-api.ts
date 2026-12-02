@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { getDb } from "./db";
-import type { LojaDetectada } from "./afiliado";
+import { detectarLoja, type LojaDetectada } from "./afiliado";
 
 /**
  * Shopee Affiliate Open API (Brasil).
@@ -45,6 +45,27 @@ export function salvarCredenciaisShopee(appId: string, secret?: string) {
   cache.clear();
 }
 
+async function consultarShopee<T>(query: string, cred: NonNullable<ReturnType<typeof credenciaisShopee>>) {
+  const payload = JSON.stringify({ query });
+  const timestamp = Math.floor(Date.now() / 1000);
+  const assinatura = crypto
+    .createHash("sha256")
+    .update(`${cred.appId}${timestamp}${payload}${cred.secret}`)
+    .digest("hex");
+
+  const res = await fetch(ENDPOINT, {
+    method: "POST",
+    signal: AbortSignal.timeout(6000),
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `SHA256 Credential=${cred.appId}, Timestamp=${timestamp}, Signature=${assinatura}`,
+    },
+    body: payload,
+  });
+  const d = (await res.json().catch(() => ({}))) as { data?: T; errors?: Array<{ message?: string }> };
+  return { ...d, status: res.status };
+}
+
 export async function gerarLinkCurtoShopee(
   originUrl: string,
   cred = credenciaisShopee()
@@ -54,39 +75,35 @@ export async function gerarLinkCurtoShopee(
   if (emCache) return { ok: true, link: emCache };
 
   const query = `mutation{generateShortLink(input:{originUrl:${JSON.stringify(originUrl)},subIds:["pegaoferta"]}){shortLink}}`;
-  const payload = JSON.stringify({ query });
-  const timestamp = Math.floor(Date.now() / 1000);
-  const assinatura = crypto
-    .createHash("sha256")
-    .update(`${cred.appId}${timestamp}${payload}${cred.secret}`)
-    .digest("hex");
-
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 6000);
-    const res = await fetch(ENDPOINT, {
-      method: "POST",
-      signal: ctrl.signal,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `SHA256 Credential=${cred.appId}, Timestamp=${timestamp}, Signature=${assinatura}`,
-      },
-      body: payload,
-    });
-    clearTimeout(t);
-    const d = (await res.json().catch(() => ({}))) as {
-      data?: { generateShortLink?: { shortLink?: string } };
-      errors?: Array<{ message?: string }>;
-    };
+    const d = await consultarShopee<{ generateShortLink?: { shortLink?: string } }>(query, cred);
     const link = d.data?.generateShortLink?.shortLink;
     if (link) {
       if (cache.size > 2000) cache.clear();
       cache.set(originUrl, link);
       return { ok: true, link };
     }
-    return { ok: false, erro: d.errors?.[0]?.message || `Shopee respondeu ${res.status}.` };
+    return { ok: false, erro: d.errors?.[0]?.message || `Shopee respondeu ${d.status}.` };
   } catch (e) {
     return { ok: false, erro: e instanceof Error ? e.message : "Falha ao falar com a Shopee." };
+  }
+}
+
+export async function buscarImagemShopee(urlProduto: string): Promise<string> {
+  if (!/^https?:\/\//i.test(urlProduto) || detectarLoja(urlProduto) !== "shopee") return "";
+  const caminho = new URL(urlProduto).pathname;
+  const itemId = caminho.match(/(?:\/(?:product|opaanlp)\/\d+\/|-i\.\d+\.)(\d+)\/?$/)?.[1];
+  if (!itemId) return "";
+  const cred = credenciaisShopee();
+  if (!cred) return "";
+
+  try {
+    const query = `{productOfferV2(itemId:${itemId},limit:1){nodes{itemId imageUrl}}}`;
+    const d = await consultarShopee<{ productOfferV2?: { nodes?: Array<{ itemId: number | string; imageUrl: string }> } }>(query, cred);
+    const foto = d.data?.productOfferV2?.nodes?.find((item) => String(item.itemId) === itemId)?.imageUrl;
+    return typeof foto === "string" && foto.startsWith("https://") && URL.canParse(foto) ? foto : "";
+  } catch {
+    return "";
   }
 }
 
