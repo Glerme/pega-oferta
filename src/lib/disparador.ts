@@ -107,9 +107,12 @@ function contarEnviosHoje(): number {
 }
 
 export function midiaOfertaWhatsApp(oferta: Oferta) {
+  const { palavras_bloqueadas, substituto_palavras } = getConfigOperacao();
+  // O titulo do cartao de previa tambem aparece no WhatsApp: passa pelo mesmo filtro da mensagem.
+  const titulo = aplicarPalavrasBloqueadas(limparTituloOferta(oferta.titulo), palavras_bloqueadas, substituto_palavras).trim();
   return {
     imagem_url: oferta.imagem_url,
-    previa_oferta: { url: linkCurtoOferta(oferta), titulo: limparTituloOferta(oferta.titulo) },
+    previa_oferta: { url: linkCurtoOferta(oferta), titulo },
   };
 }
 

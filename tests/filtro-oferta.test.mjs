@@ -25,7 +25,7 @@ export async function resolve(spec, ctx, next) {
 
 const { aplicarPalavrasBloqueadas } = await import("../src/lib/filtro-oferta.ts");
 const { getConfigOperacao, salvarConfigOperacao, getDb } = await import("../src/lib/db.ts");
-const { checarImagemObrigatoria, MSG_OFERTA_SEM_IMAGEM } = await import("../src/lib/disparador.ts");
+const { checarImagemObrigatoria, MSG_OFERTA_SEM_IMAGEM, midiaOfertaWhatsApp } = await import("../src/lib/disparador.ts");
 
 test("troca os termos sem distinguir maiúsculas e insere o substituto literalmente", () => {
   assert.equal(
@@ -91,4 +91,10 @@ test("trava sem imagem bloqueia com motivo só quando ligada e sem imagem", () =
   assert.equal(checarImagemObrigatoria({ id: "of_b", imagem_url: "   " }, "msg", true)?.status, "bloqueado");
   assert.equal(checarImagemObrigatoria(oferta, "msg", false), null);
   assert.equal(checarImagemObrigatoria({ id: "of_c", imagem_url: "https://x/y.jpg" }, "msg", true), null);
+});
+
+test("título do cartão de prévia do WhatsApp também passa pelo filtro", () => {
+  salvarConfigOperacao({ palavras_bloqueadas: "urubu", substituto_palavras: "ninja" });
+  const { previa_oferta } = midiaOfertaWhatsApp({ id: "of_p", titulo: "Hoje é dia de estocar com o URUBU", url_afiliado: "https://x.com/p", imagem_url: "" });
+  assert.equal(previa_oferta.titulo, "Hoje é dia de estocar com o ninja");
 });
