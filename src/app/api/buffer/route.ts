@@ -16,7 +16,8 @@ import { lerModeloArte, salvarModeloArte, validarModelo } from "@/lib/arte-story
 import { adicionarGrupo, atualizarGrupo, listarGrupos, removerGrupo } from "@/lib/grupos";
 import { getConfigOperacao, getDb, type Marca, type Oferta } from "@/lib/db";
 import { inicioDoDiaISO } from "@/lib/disparador";
-import { formatarMensagemOferta } from "@/lib/parser";
+import { aplicarPalavrasBloqueadas } from "@/lib/filtro-oferta";
+import { formatarMensagemOferta } from "@/lib/mensagem-oferta";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,7 @@ function destinos() {
 /** As ultimas ofertas com foto e preco: a tela troca entre elas na previa da arte e do texto. */
 function exemplos() {
   const db = getDb();
+  const { palavras_bloqueadas, substituto_palavras } = getConfigOperacao();
   const ofertas = db
     .prepare(
       "SELECT * FROM ofertas WHERE length(imagem_url) > 0 AND preco > 0 AND status != 'descartada' ORDER BY criado_em DESC LIMIT 8"
@@ -83,7 +85,11 @@ function exemplos() {
       cupom: o.cupom,
       url_afiliado: o.url_afiliado,
       imagem_url: o.imagem_url,
-      mensagem: formatarMensagemOferta(o, marcas.get(o.marca_id)?.template_mensagem || TEMPLATE_PADRAO),
+      mensagem: aplicarPalavrasBloqueadas(
+        formatarMensagemOferta(o, marcas.get(o.marca_id)?.template_mensagem || TEMPLATE_PADRAO),
+        palavras_bloqueadas,
+        substituto_palavras
+      ),
     };
   });
 }

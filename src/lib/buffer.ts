@@ -260,7 +260,8 @@ export async function publicarOfertaNoBuffer(
   canalId: string,
   rede: string,
   oferta: Oferta,
-  mensagem: string
+  mensagem: string,
+  filtrarMensagem: (texto: string) => string
 ): Promise<{ ok: boolean; detalhe: string }> {
   try {
     if (!(rede in REDES_BUFFER)) return { ok: false, detalhe: `O pega ainda não publica em ${rede} pelo Buffer.` };
@@ -269,12 +270,13 @@ export async function publicarOfertaNoBuffer(
     const input: Record<string, unknown> = { channelId: canalId, schedulingType: "automatic", mode: "shareNow" };
     if (rede === "instagram") {
       // Story: o texto nao aparece, vai so para o historico do Buffer
-      const arte = await gerarArteStory(oferta);
-      input.text = oferta.titulo.slice(0, 200);
+      const titulo = filtrarMensagem(oferta.titulo);
+      const arte = await gerarArteStory({ ...oferta, titulo, cupom: filtrarMensagem(oferta.cupom) });
+      input.text = titulo.slice(0, 200);
       input.assets = [{ image: { id: await subirImagem(conta, arte) } }];
       input.metadata = { instagram: { type: "story", shouldShareToFeed: false } };
     } else {
-      input.text = textoParaRede(rede, oferta, mensagem);
+      input.text = filtrarMensagem(textoParaRede(rede, oferta, mensagem));
       if (/^https:\/\//i.test(oferta.imagem_url || "")) input.assets = [{ image: { url: oferta.imagem_url } }];
       if (rede === "facebook") input.metadata = { facebook: { type: "post" } };
     }

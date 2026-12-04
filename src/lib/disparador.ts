@@ -7,6 +7,7 @@ import {
   type Oferta,
 } from "./db";
 import { extrasMensagemOferta, formatarMensagemOferta, limparTituloOferta, linkCurtoOferta } from "./mensagem-oferta";
+import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { linkDoDestino } from "./rastreio";
 import { EnderecoBloqueado, fetchConexao } from "./rede-segura";
 import { linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
@@ -296,7 +297,14 @@ export async function dispararOferta(
   }
 
   const cfg = getConfigOperacao();
-  const mensagem = formatarMensagemOferta(oferta, marca.template_mensagem, extrasMensagemOferta(marca));
+  const mensagem = aplicarPalavrasBloqueadas(
+    formatarMensagemOferta(oferta, marca.template_mensagem, extrasMensagemOferta(marca)),
+    cfg.palavras_bloqueadas,
+    cfg.substituto_palavras
+  );
+  const bloqueioImagem = checarImagemObrigatoria(oferta, mensagem, cfg.bloquear_sem_imagem);
+  if (bloqueioImagem) return bloqueioImagem;
+
   const bloqueioLink = motivoBloqueioLink(oferta, marca);
   if (bloqueioLink) {
     return { ok: false, status: "erro", detalhe: bloqueioLink, mensagem, enviosCriados: 0 };
@@ -396,21 +404,31 @@ export async function dispararOferta(
   };
 }
 
+function registrarBloqueio(ofertaId: string, mensagem: string, destino: string, detalhe: string): ResultadoDisparo {
+  getDb().prepare(
+    "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'sistema', ?, 'bloqueado', ?, ?, ?)"
+  ).run(gerarId("env"), ofertaId, destino, detalhe, mensagem, new Date().toISOString());
+  return { ok: false, status: "bloqueado", detalhe, mensagem, enviosCriados: 1 };
+}
+
+export function checarImagemObrigatoria(oferta: Oferta, mensagem: string, bloquearSemImagem: boolean): ResultadoDisparo | null {
+  if (!bloquearSemImagem || oferta.imagem_url?.trim()) return null;
+  return registrarBloqueio(
+    oferta.id,
+    mensagem,
+    "imagem",
+    "Oferta sem imagem: envio bloqueado para não sair sem prévia no WhatsApp."
+  );
+}
+
 /** Trava anti-ban (limite diario + janela de horario + intervalo entre envios). Devolve o bloqueio ou null. */
 export function checarTravas(ofertaId: string, mensagem: string): ResultadoDisparo | null {
-  const db = getDb();
   const cfg = getConfigOperacao();
-  const bloquear = (destino: string, detalhe: string): ResultadoDisparo => {
-    db.prepare(
-      "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'sistema', ?, 'bloqueado', ?, ?, ?)"
-    ).run(gerarId("env"), ofertaId, destino, detalhe, mensagem, new Date().toISOString());
-    return { ok: false, status: "bloqueado", detalhe, mensagem, enviosCriados: 1 };
-  };
   if (contarEnviosHoje() >= cfg.limite_diario) {
-    return bloquear("limite", `Limite diario de ${cfg.limite_diario} envios atingido.`);
+    return registrarBloqueio(ofertaId, mensagem, "limite", `Limite diario de ${cfg.limite_diario} envios atingido.`);
   }
   if (!dentroDaJanela(cfg.horario_inicio, cfg.horario_fim)) {
-    return bloquear("horario", `Fora da janela de envio (${cfg.horario_inicio}–${cfg.horario_fim}).`);
+    return registrarBloqueio(ofertaId, mensagem, "horario", `Fora da janela de envio (${cfg.horario_inicio}–${cfg.horario_fim}).`);
   }
   const falta = segundosParaProximoEnvio(cfg.intervalo_segundos);
   if (falta > 0) {
@@ -452,13 +470,22 @@ export async function dispararOfertaEmGrupos(
   const marca = db.prepare("SELECT * FROM marcas WHERE id = ?").get(oferta.marca_id) as Marca | undefined;
   const templatePadrao =
     marca?.template_mensagem || "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}";
-  const mensagem = opcoes.mensagemCustom?.trim() || formatarMensagemOferta(oferta, templatePadrao, extrasMensagemOferta(marca));
+  const cfg = getConfigOperacao();
+  const filtrarMensagem = (texto: string) => aplicarPalavrasBloqueadas(texto, cfg.palavras_bloqueadas, cfg.substituto_palavras);
+  const mensagemCustom = opcoes.mensagemCustom?.trim();
+  const textoOriginal = mensagemCustom || formatarMensagemOferta(oferta, templatePadrao, extrasMensagemOferta(marca));
+  const mensagem = filtrarMensagem(textoOriginal);
   const destinos = Array.from(new Set(destinosBrutos.map((d) => d.trim()).filter(Boolean)));
   const base = {
     mensagem,
     imagem_url: oferta.imagem_url || "",
     total: destinos.length,
   };
+  const bloqueioImagem = checarImagemObrigatoria(oferta, mensagem, cfg.bloquear_sem_imagem);
+  if (bloqueioImagem) {
+    return { ...base, ok: false, status: "bloqueado", detalhe: bloqueioImagem.detalhe, enviados: 0, resultados: [] };
+  }
+
   const bloqueioLink = motivoBloqueioLink(oferta, marca);
   if (bloqueioLink) {
     return { ...base, ok: false, status: "erro", detalhe: bloqueioLink, enviados: 0, resultados: [] };
@@ -474,9 +501,9 @@ export async function dispararOfertaEmGrupos(
   // Com as travas ligadas, um disparo pra varios grupos nao passa do limite do dia.
   const vagas = opcoes.ignorarTravas
     ? destinos.length
-    : Math.max(0, getConfigOperacao().limite_diario - contarEnviosHoje());
+    : Math.max(0, cfg.limite_diario - contarEnviosHoje());
   let usados = 0;
-  const modoTeste = getConfigOperacao().modo_teste;
+  const modoTeste = cfg.modo_teste;
   for (const destino of destinos) {
     if (usados >= vagas) {
       resultados.push({ destino, ok: false, erro: "Limite diario de envios atingido." });
@@ -495,12 +522,13 @@ export async function dispararOfertaEmGrupos(
     const infoDestino = db.prepare("SELECT nome, instancia FROM grupos_auto WHERE jid = ?").get(destino) as { nome: string; instancia: string } | undefined;
     const urlCanal = await linkDoDestino(oferta, destino, infoDestino?.nome || "", viaBuffer ? infoDestino?.instancia || "" : "whatsapp");
     const ofertaCanal = urlCanal === oferta.url_afiliado ? oferta : { ...oferta, url_afiliado: urlCanal };
-    const mensagemCanal =
+    const textoCanal =
       urlCanal === oferta.url_afiliado
-        ? mensagem
-        : opcoes.mensagemCustom?.trim()
-          ? mensagem.split(oferta.url_afiliado).join(urlCanal)
+        ? textoOriginal
+        : mensagemCustom
+          ? mensagemCustom.split(oferta.url_afiliado).join(urlCanal)
           : formatarMensagemOferta(ofertaCanal, templatePadrao, extrasMensagemOferta(marca));
+    const mensagemCanal = textoCanal === textoOriginal ? mensagem : filtrarMensagem(textoCanal);
     // Modo teste: registra como simulado e nao manda nada (WhatsApp ou outras redes; vale pro clique manual tambem)
     if (modoTeste) {
       db.prepare(
@@ -519,7 +547,7 @@ export async function dispararOfertaEmGrupos(
     // Outras redes (Buffer): a rede do canal fica salva no destino da esteira (campo instancia)
     if (viaBuffer) {
       const rede = (db.prepare("SELECT instancia FROM grupos_auto WHERE jid = ?").get(destino) as { instancia: string } | undefined)?.instancia || "";
-      const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, mensagemCanal);
+      const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, textoCanal, filtrarMensagem);
       if (r.ok) usados++;
       else enviosGrupoRecentes.delete(chave);
       resultados.push({ destino, ok: r.ok, erro: r.ok ? undefined : r.detalhe });

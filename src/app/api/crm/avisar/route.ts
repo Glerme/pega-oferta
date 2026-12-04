@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import type { Marca, Oferta } from "@/lib/db";
+import { getConfigOperacao, type Marca, type Oferta } from "@/lib/db";
 import { getDbV3, type CrmContato } from "@/lib/db-v3";
-import { emModoTeste, motivoBloqueioLink, MSG_MODO_TESTE } from "@/lib/disparador";
+import { checarImagemObrigatoria, emModoTeste, motivoBloqueioLink, MSG_MODO_TESTE } from "@/lib/disparador";
+import { aplicarPalavrasBloqueadas } from "@/lib/filtro-oferta";
 import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 
 export const dynamic = "force-dynamic";
@@ -48,11 +49,16 @@ export async function POST(req: Request) {
     if (!contato) return NextResponse.json({ ok: false, erro: "Contato não encontrado." }, { status: 404 });
     const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(body.oferta_id) as Oferta | undefined;
     if (!oferta) return NextResponse.json({ ok: false, erro: "Oferta não encontrada." }, { status: 404 });
+    const cfg = getConfigOperacao();
+    texto = aplicarPalavrasBloqueadas(texto || textoDoAviso(contato, oferta), cfg.palavras_bloqueadas, cfg.substituto_palavras);
+    const bloqueioImagem = checarImagemObrigatoria(oferta, texto, cfg.bloquear_sem_imagem);
+    if (bloqueioImagem) {
+      return NextResponse.json({ ok: false, status: bloqueioImagem.status, erro: bloqueioImagem.detalhe }, { status: 422 });
+    }
     const marca = db.prepare("SELECT * FROM marcas WHERE id = ?").get(oferta.marca_id) as Marca | undefined;
     const bloqueio = motivoBloqueioLink(oferta, marca);
     if (bloqueio) return NextResponse.json({ ok: false, erro: bloqueio }, { status: 422 });
     telefone = telefone || contato.telefone.trim();
-    texto = texto || textoDoAviso(contato, oferta);
     imagem = imagem || oferta.imagem_url || "";
   }
 

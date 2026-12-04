@@ -9,6 +9,7 @@ import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
 const PREFIXO_REDE = "buffer:";
 import { detectarLoja, ehLojaOficial, linkDeLojaOficial, type LojaOficial } from "./afiliado";
 import { extrasMensagemOferta, formatarMensagemOferta } from "./mensagem-oferta";
+import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 
 /** manual: a fila do grupo enche sozinha e voce manda. auto: manda sozinho no ritmo do grupo. */
 export type ModoGrupo = "manual" | "auto";
@@ -509,6 +510,7 @@ export interface ItemEsteira {
 export function esteiraDoGrupo(jid: string, limite = 200) {
   const db = getDbGrupos();
   triarGrupo(jid);
+  const { palavras_bloqueadas, substituto_palavras } = getConfigOperacao();
   const marca = db.prepare("SELECT nome, template_mensagem FROM marcas ORDER BY criado_em ASC LIMIT 1").get() as
     | { nome: string; template_mensagem: string }
     | undefined;
@@ -536,6 +538,7 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
         } catch {
           mensagem = String(r.titulo || "");
         }
+        mensagem = aplicarPalavrasBloqueadas(mensagem, palavras_bloqueadas, substituto_palavras);
       }
       return {
         oferta_id: r.oferta_id as string,

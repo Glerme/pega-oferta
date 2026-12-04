@@ -87,6 +87,9 @@ export interface Envio {
 
 export interface ConfigOperacao {
   modo_teste: boolean;
+  palavras_bloqueadas: string;
+  substituto_palavras: string;
+  bloquear_sem_imagem: boolean;
   limite_diario: number;
   intervalo_segundos: number;
   janela_dedup_horas: number;
@@ -102,6 +105,9 @@ export interface ConfigOperacao {
 
 const DEFAULT_CONFIG: ConfigOperacao = {
   modo_teste: false,
+  palavras_bloqueadas: "",
+  substituto_palavras: "",
+  bloquear_sem_imagem: false,
   limite_diario: 80,
   intervalo_segundos: 45,
   janela_dedup_horas: 24,
@@ -254,6 +260,9 @@ export function getConfigOperacao(): ConfigOperacao {
   const map = new Map(rows.map((r) => [r.chave, r.valor]));
   return {
     modo_teste: map.has("modo_teste") ? map.get("modo_teste") === "true" : DEFAULT_CONFIG.modo_teste,
+    palavras_bloqueadas: map.get("palavras_bloqueadas") ?? DEFAULT_CONFIG.palavras_bloqueadas,
+    substituto_palavras: map.get("substituto_palavras") ?? DEFAULT_CONFIG.substituto_palavras,
+    bloquear_sem_imagem: map.has("bloquear_sem_imagem") ? map.get("bloquear_sem_imagem") === "true" : DEFAULT_CONFIG.bloquear_sem_imagem,
     limite_diario: numeroSalvo(map.get("limite_diario"), DEFAULT_CONFIG.limite_diario),
     intervalo_segundos: numeroSalvo(map.get("intervalo_segundos"), DEFAULT_CONFIG.intervalo_segundos),
     janela_dedup_horas: numeroSalvo(map.get("janela_dedup_horas"), DEFAULT_CONFIG.janela_dedup_horas),
@@ -291,6 +300,9 @@ export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOp
   // So as chaves da configuracao (nada de gravar auth_secret ou outra chave interna pelo PATCH)
   const proximo: ConfigOperacao = {
     modo_teste: p.modo_teste === undefined ? atual.modo_teste : p.modo_teste === true || p.modo_teste === "true",
+    palavras_bloqueadas: texto("palavras_bloqueadas"),
+    substituto_palavras: texto("substituto_palavras"),
+    bloquear_sem_imagem: p.bloquear_sem_imagem === undefined ? atual.bloquear_sem_imagem : p.bloquear_sem_imagem === true || p.bloquear_sem_imagem === "true",
     limite_diario: numeroNaFaixa(p.limite_diario, atual.limite_diario, 0, 100_000),
     intervalo_segundos: numeroNaFaixa(p.intervalo_segundos, atual.intervalo_segundos, 0, 86_400),
     janela_dedup_horas: numeroNaFaixa(p.janela_dedup_horas, atual.janela_dedup_horas, 0, 24 * 90),
