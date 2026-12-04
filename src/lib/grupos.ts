@@ -1,7 +1,7 @@
 import { gerarId, getConfigOperacao, expirarOfertasAntigas } from "./db";
 import { getDbV4, salvarConfigAutomacao } from "./db-v4";
 import { FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, lerListaNichos } from "./nichos";
-import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO } from "./disparador";
+import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MSG_OFERTA_SEM_IMAGEM } from "./disparador";
 import { notaOferta, type DadosNota } from "./nota-oferta";
 import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
 
@@ -9,6 +9,7 @@ import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
 const PREFIXO_REDE = "buffer:";
 import { detectarLoja, ehLojaOficial, linkDeLojaOficial, type LojaOficial } from "./afiliado";
 import { extrasMensagemOferta, formatarMensagemOferta } from "./mensagem-oferta";
+import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 
 /** manual: a fila do grupo enche sozinha e voce manda. auto: manda sozinho no ritmo do grupo. */
 export type ModoGrupo = "manual" | "auto";
@@ -509,6 +510,7 @@ export interface ItemEsteira {
 export function esteiraDoGrupo(jid: string, limite = 200) {
   const db = getDbGrupos();
   triarGrupo(jid);
+  const { palavras_bloqueadas, substituto_palavras } = getConfigOperacao();
   const marca = db.prepare("SELECT nome, template_mensagem FROM marcas ORDER BY criado_em ASC LIMIT 1").get() as
     | { nome: string; template_mensagem: string }
     | undefined;
@@ -536,6 +538,7 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
         } catch {
           mensagem = String(r.titulo || "");
         }
+        mensagem = aplicarPalavrasBloqueadas(mensagem, palavras_bloqueadas, substituto_palavras);
       }
       return {
         oferta_id: r.oferta_id as string,
@@ -624,6 +627,10 @@ async function enviarUma(
   // Quando ele salvar/corrigir a tag, o religar-links devolve a oferta pra fila.
   if (r?.status === "erro" && /SUA tag/i.test(r.detalhe)) {
     marcar("descartada", MOTIVO_SEM_TAG);
+    return { ok: false, parar: false, detalhe: r.detalhe };
+  }
+  if (r.status === "bloqueado" && r.detalhe === MSG_OFERTA_SEM_IMAGEM) {
+    marcar("descartada", r.detalhe);
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
   // Horario, limite do dia, intervalo ou WhatsApp fora: a oferta fica na fila e tenta depois

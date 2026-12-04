@@ -2,7 +2,7 @@ import { gerarId, getConfigOperacao, type Fonte, type Marca } from "./db";
 import { getDbV4, getConfigAutomacao, registrarLogAutomacao, type MonitorPreco } from "./db-v4";
 import { registrarPrecoHistorico } from "./db-v3";
 import { coletarFonteRss } from "./coletor";
-import { dispararOferta } from "./disparador";
+import { dispararOferta, MSG_OFERTA_SEM_IMAGEM } from "./disparador";
 import { triarTodos } from "./grupos";
 import { extrairMetadadosUrl } from "./scraper-og";
 import { converterLinkAfiliado, detectarLoja, extrairHashDedup } from "./afiliado";
@@ -176,8 +176,11 @@ export async function executarCicloAutomacao(forcar = false) {
         viaConexao++;
         continue;
       }
-      // Link sem loja oficial ou sem a sua tag: essa oferta nunca vai sair, entao nao trava as outras
-      if (r.status === "erro" && /link oficial|SUA tag/i.test(r.detalhe)) {
+      // Pendencias da oferta voltam para revisao sem travar as outras.
+      if (
+        (r.status === "erro" && /link oficial|SUA tag/i.test(r.detalhe)) ||
+        (r.status === "bloqueado" && r.detalhe === MSG_OFERTA_SEM_IMAGEM)
+      ) {
         db.prepare("UPDATE ofertas SET status = 'nova' WHERE id = ?").run(o.id);
         continue;
       }
