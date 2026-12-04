@@ -47,6 +47,8 @@ const MSG_LINK_AGREGADOR =
 /** Texto padrao de quando o modo teste segura um envio. */
 export const MSG_MODO_TESTE = "Modo teste ativo: nada foi enviado de verdade (registrado como simulado).";
 
+export const MSG_OFERTA_SEM_IMAGEM = "Oferta sem imagem: envio bloqueado para não sair sem prévia no WhatsApp.";
+
 /** Modo teste ligado? Todo envio pro WhatsApp tem que perguntar isso antes de sair. */
 export function emModoTeste(): boolean {
   return getConfigOperacao().modo_teste;
@@ -413,12 +415,7 @@ function registrarBloqueio(ofertaId: string, mensagem: string, destino: string, 
 
 export function checarImagemObrigatoria(oferta: Oferta, mensagem: string, bloquearSemImagem: boolean): ResultadoDisparo | null {
   if (!bloquearSemImagem || oferta.imagem_url?.trim()) return null;
-  return registrarBloqueio(
-    oferta.id,
-    mensagem,
-    "imagem",
-    "Oferta sem imagem: envio bloqueado para não sair sem prévia no WhatsApp."
-  );
+  return registrarBloqueio(oferta.id, mensagem, "imagem", MSG_OFERTA_SEM_IMAGEM);
 }
 
 /** Trava anti-ban (limite diario + janela de horario + intervalo entre envios). Devolve o bloqueio ou null. */
