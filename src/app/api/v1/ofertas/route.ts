@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { salvarFotoBase64 } from "@/lib/fotos";
 import { gerarId, type Marca } from "@/lib/db";
 import { getConfigAutomacao, getDbV4 } from "@/lib/db-v4";
 import { parsearTextoOferta } from "@/lib/parser";
@@ -31,6 +32,8 @@ export async function POST(req: Request) {
     espelho_ao_vivo?: boolean;
     origem_label?: string;
     imagem_url?: string;
+    /** Foto da mensagem de origem (grupo): so vale quando nem a pagina da loja entrega imagem. */
+    imagem_base64?: string;
     criado_em?: string;
   };
 
@@ -55,7 +58,10 @@ export async function POST(req: Request) {
 
   const id = gerarId("ofr");
   const origemLabel = (body.origem_label || "").trim() || "API / Extensao";
-  const imagem = (body.imagem_url || "").trim() || parseada.imagem_url;
+  const imagem =
+    (body.imagem_url || "").trim() ||
+    parseada.imagem_url ||
+    (body.imagem_base64 ? salvarFotoBase64(body.imagem_base64) : "");
   const podeDisparar = Boolean(body.disparar && parseada.convertido);
   const autoAprovarEspelho = body.espelho_ao_vivo === true && getConfigAutomacao().aprovar_espelho;
   const statusInicial = parseada.convertido && (body.disparar || autoAprovarEspelho) ? "aprovada" : "nova";
