@@ -5,7 +5,7 @@ export function aplicarPalavrasBloqueadas(texto: string, palavras: string, subst
   if (!termos.length) return texto;
 
   const alternativas = termos.sort((a, b) => b.length - a.length)
-    .map((termo) => termo.replace(/[.*+?^{}()|[\]\\]/g, "\\$&"));
+    .map((termo) => termo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const bloqueadas = new RegExp(alternativas.join("|"), "giu");
   return texto.split(URL_NA_MENSAGEM)
     .map((parte, i) => i % 2 === 0 ? parte.replace(bloqueadas, () => substituto) : parte)
