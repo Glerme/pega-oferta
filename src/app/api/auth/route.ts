@@ -3,14 +3,17 @@ import {
   atualizarPerfilUsuario,
   atualizarSenhaUsuario,
   autenticarUsuario,
+  conferirSenhaUsuario,
   criarContaInicial,
   definirSessaoCookie,
   estaInstalado,
   limparSessaoCookie,
+  loginTravado,
   resetarContaLocal,
   usuarioAtual,
 } from "@/lib/auth";
-import { getConfigOperacao, salvarConfigOperacao } from "@/lib/db";
+import { getConfigOperacao } from "@/lib/db";
+import { registrarAceiteTermos } from "@/lib/termos";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +37,7 @@ export async function POST(req: Request) {
     senha?: string;
     senha_atual?: string;
     nova_senha?: string;
+    aceite_termos?: boolean;
   };
 
   if (body.acao === "sair") {
@@ -46,6 +50,12 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { erro: "Já existe uma conta cadastrada. Faça login em /entrar." },
         { status: 409 }
+      );
+    }
+    if (body.aceite_termos !== true) {
+      return NextResponse.json(
+        { erro: "Para criar a conta, leia e aceite os Termos de uso." },
+        { status: 400 }
       );
     }
     if (!body.email?.trim() || !body.senha || body.senha.length < 6) {
@@ -61,6 +71,7 @@ export async function POST(req: Request) {
         email: body.email,
         senha: body.senha,
       });
+      registrarAceiteTermos();
       await definirSessaoCookie(usuario.id);
       return NextResponse.json({ ok: true, usuario }, { status: 201 });
     } catch {
@@ -75,6 +86,13 @@ export async function POST(req: Request) {
     if (!body.email?.trim() || !body.senha) {
       return NextResponse.json({ erro: "Informe e-mail e senha." }, { status: 400 });
     }
+    const espera = loginTravado(body.email);
+    if (espera > 0) {
+      return NextResponse.json(
+        { erro: `Muitas tentativas erradas. Tente de novo em ${Math.ceil(espera / 60)} minuto(s).` },
+        { status: 429 }
+      );
+    }
     const usuario = autenticarUsuario(body.email, body.senha);
     if (!usuario) {
       return NextResponse.json({ erro: "E-mail ou senha incorretos." }, { status: 401 });
@@ -86,10 +104,6 @@ export async function POST(req: Request) {
   if (body.acao === "atualizar_perfil") {
     const u = await usuarioAtual();
     if (!u) {
-      if (body.operacao?.trim()) {
-        salvarConfigOperacao({ nome_vitrine: body.operacao.trim() });
-        return NextResponse.json({ ok: true, operacao: body.operacao.trim() });
-      }
       return NextResponse.json({ erro: "Faça login para editar a conta." }, { status: 401 });
     }
     try {
@@ -119,10 +133,20 @@ export async function POST(req: Request) {
     if (!ok) {
       return NextResponse.json({ erro: "Senha atual incorreta." }, { status: 400 });
     }
+    // Trocar a senha derruba as outras sessoes; esta continua logada com um cookie novo
+    await definirSessaoCookie(u.id);
     return NextResponse.json({ ok: true });
   }
 
   if (body.acao === "resetar_conta") {
+    // Exige estar logado E a senha atual. Esqueceu a senha? No computador do painel: npm run resetar-conta
+    const u = await usuarioAtual();
+    if (!u) {
+      return NextResponse.json({ erro: "Faça login para resetar a conta." }, { status: 401 });
+    }
+    if (!conferirSenhaUsuario(u.id, body.senha_atual || "")) {
+      return NextResponse.json({ erro: "Senha atual incorreta." }, { status: 400 });
+    }
     resetarContaLocal();
     await limparSessaoCookie();
     return NextResponse.json({ ok: true });

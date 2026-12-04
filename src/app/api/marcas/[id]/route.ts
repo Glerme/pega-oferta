@@ -1,4 +1,4 @@
-import { normalizarTagMercadoLivre } from "@/lib/afiliado";
+import { erroTagMercadoLivre, normalizarTagMercadoLivre } from "@/lib/afiliado";
 import { NextResponse } from "next/server";
 import { getDb, type Marca } from "@/lib/db";
 
@@ -13,6 +13,10 @@ export async function PATCH(
   const atual = db.prepare("SELECT * FROM marcas WHERE id = ?").get(id) as Marca | undefined;
   if (!atual) {
     return NextResponse.json({ erro: "Marca nao encontrada." }, { status: 404 });
+  }
+  const erroMl = erroTagMercadoLivre(body.mercadolivre_tag);
+  if (body.mercadolivre_tag !== undefined && erroMl) {
+    return NextResponse.json({ erro: erroMl }, { status: 400 });
   }
 
   db.prepare(`

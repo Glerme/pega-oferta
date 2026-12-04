@@ -45,7 +45,52 @@ export function salvarCredenciaisShopee(appId: string, secret?: string) {
   cache.clear();
 }
 
-async function consultarShopee<T>(query: string, cred: NonNullable<ReturnType<typeof credenciaisShopee>>) {
+/** Chamada assinada na Open API da Shopee (o mesmo jeito do link curto). */
+export async function consultaShopee<T>(
+  query: string,
+  cred = credenciaisShopee(),
+  tempoMs = 15_000
+): Promise<{ ok: true; data: T } | { ok: false; erro: string }> {
+  if (!cred) return { ok: false, erro: "AppID e Secret da Shopee não configurados." };
+  const payload = JSON.stringify({ query });
+  const timestamp = Math.floor(Date.now() / 1000);
+  const assinatura = crypto.createHash("sha256").update(`${cred.appId}${timestamp}${payload}${cred.secret}`).digest("hex");
+  try {
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      signal: AbortSignal.timeout(tempoMs),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `SHA256 Credential=${cred.appId}, Timestamp=${timestamp}, Signature=${assinatura}`,
+      },
+      body: payload,
+    });
+    const d = (await res.json().catch(() => ({}))) as { data?: T; errors?: Array<{ message?: string }> };
+    if (d.errors?.length) return { ok: false, erro: d.errors[0].message || "Erro na Shopee." };
+    if (!res.ok || !d.data) return { ok: false, erro: `Shopee respondeu ${res.status}.` };
+    return { ok: true, data: d.data };
+  } catch (e) {
+    return { ok: false, erro: e instanceof Error ? e.message : "Falha ao falar com a Shopee." };
+  }
+}
+
+/** Sub-ID: so letras e numeros (o mesmo que a Shopee aceita). */
+function limparSub(v: string) {
+  return v.replace(/[^A-Za-z0-9]/g, "").slice(0, 40);
+}
+
+export async function gerarLinkCurtoShopee(
+  originUrl: string,
+  cred = credenciaisShopee(),
+  subIds: string[] = ["pegaoferta"]
+): Promise<{ ok: true; link: string } | { ok: false; erro: string }> {
+  if (!cred) return { ok: false, erro: "AppID e Secret da Shopee não configurados." };
+  const subs = subIds.map(limparSub).filter(Boolean).slice(0, 5);
+  const chaveCache = `${subs.join(",")}|${originUrl}`;
+  const emCache = cache.get(chaveCache);
+  if (emCache) return { ok: true, link: emCache };
+
+  const query = `mutation{generateShortLink(input:{originUrl:${JSON.stringify(originUrl)},subIds:${JSON.stringify(subs)}}){shortLink}}`;
   const payload = JSON.stringify({ query });
   const timestamp = Math.floor(Date.now() / 1000);
   const assinatura = crypto
@@ -53,58 +98,49 @@ async function consultarShopee<T>(query: string, cred: NonNullable<ReturnType<ty
     .update(`${cred.appId}${timestamp}${payload}${cred.secret}`)
     .digest("hex");
 
-  const res = await fetch(ENDPOINT, {
-    method: "POST",
-    signal: AbortSignal.timeout(6000),
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `SHA256 Credential=${cred.appId}, Timestamp=${timestamp}, Signature=${assinatura}`,
-    },
-    body: payload,
-  });
-  const d = (await res.json().catch(() => ({}))) as { data?: T; errors?: Array<{ message?: string }> };
-  return { ...d, status: res.status };
-}
-
-export async function gerarLinkCurtoShopee(
-  originUrl: string,
-  cred = credenciaisShopee()
-): Promise<{ ok: true; link: string } | { ok: false; erro: string }> {
-  if (!cred) return { ok: false, erro: "AppID e Secret da Shopee não configurados." };
-  const emCache = cache.get(originUrl);
-  if (emCache) return { ok: true, link: emCache };
-
-  const query = `mutation{generateShortLink(input:{originUrl:${JSON.stringify(originUrl)},subIds:["pegaoferta"]}){shortLink}}`;
   try {
-    const d = await consultarShopee<{ generateShortLink?: { shortLink?: string } }>(query, cred);
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `SHA256 Credential=${cred.appId}, Timestamp=${timestamp}, Signature=${assinatura}`,
+      },
+      body: payload,
+    });
+    clearTimeout(t);
+    const d = (await res.json().catch(() => ({}))) as {
+      data?: { generateShortLink?: { shortLink?: string } };
+      errors?: Array<{ message?: string }>;
+    };
     const link = d.data?.generateShortLink?.shortLink;
     if (link) {
       if (cache.size > 2000) cache.clear();
-      cache.set(originUrl, link);
+      cache.set(chaveCache, link);
       return { ok: true, link };
     }
-    return { ok: false, erro: d.errors?.[0]?.message || `Shopee respondeu ${d.status}.` };
+    return { ok: false, erro: d.errors?.[0]?.message || `Shopee respondeu ${res.status}.` };
   } catch (e) {
     return { ok: false, erro: e instanceof Error ? e.message : "Falha ao falar com a Shopee." };
   }
 }
 
+/** Foto do produto pela API de afiliados (a pagina da Shopee nao entrega og:image). */
 export async function buscarImagemShopee(urlProduto: string): Promise<string> {
   if (!/^https?:\/\//i.test(urlProduto) || detectarLoja(urlProduto) !== "shopee") return "";
   const caminho = new URL(urlProduto).pathname;
   const itemId = caminho.match(/(?:\/(?:product|opaanlp)\/\d+\/|-i\.\d+\.)(\d+)\/?$/)?.[1];
   if (!itemId) return "";
-  const cred = credenciaisShopee();
-  if (!cred) return "";
-
-  try {
-    const query = `{productOfferV2(itemId:${itemId},limit:1){nodes{itemId imageUrl}}}`;
-    const d = await consultarShopee<{ productOfferV2?: { nodes?: Array<{ itemId: number | string; imageUrl: string }> } }>(query, cred);
-    const foto = d.data?.productOfferV2?.nodes?.find((item) => String(item.itemId) === itemId)?.imageUrl;
-    return typeof foto === "string" && foto.startsWith("https://") && URL.canParse(foto) ? foto : "";
-  } catch {
-    return "";
-  }
+  const r = await consultaShopee<{ productOfferV2?: { nodes?: Array<{ itemId: number | string; imageUrl: string }> } }>(
+    `{productOfferV2(itemId:${itemId},limit:1){nodes{itemId imageUrl}}}`,
+    undefined,
+    6000
+  );
+  if (!r.ok) return "";
+  const foto = r.data.productOfferV2?.nodes?.find((item) => String(item.itemId) === itemId)?.imageUrl;
+  return typeof foto === "string" && foto.startsWith("https://") && URL.canParse(foto) ? foto : "";
 }
 
 /**

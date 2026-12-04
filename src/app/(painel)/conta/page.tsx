@@ -43,6 +43,7 @@ export default function ContaPage() {
 
   const [confirmarLimparOfertas, setConfirmarLimparOfertas] = useState(false);
   const [confirmarResetConta, setConfirmarResetConta] = useState(false);
+  const [senhaReset, setSenhaReset] = useState("");
   const [executandoAcao, setExecutandoAcao] = useState<string | null>(null);
 
   async function carregar() {
@@ -205,14 +206,24 @@ export default function ContaPage() {
       setConfirmarResetConta(true);
       return;
     }
+    if (!senhaReset) {
+      setFeedback({ tipo: "erro", texto: "Digite sua senha atual para resetar a conta." });
+      return;
+    }
     setExecutandoAcao("resetar");
     setFeedback(null);
     try {
-      await fetch("/api/auth", {
+      const res = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ acao: "resetar_conta" }),
+        body: JSON.stringify({ acao: "resetar_conta", senha_atual: senhaReset }),
       });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { erro?: string };
+        setFeedback({ tipo: "erro", texto: data.erro || "Não foi possível resetar a conta." });
+        return;
+      }
+      setSenhaReset("");
       router.push("/instalar");
       router.refresh();
     } finally {
@@ -470,6 +481,16 @@ export default function ContaPage() {
                 Remove o usuário atual e abre o assistente de configuração inicial para criar outra conta do zero.
               </p>
             </div>
+            {confirmarResetConta && (
+              <input
+                type="password"
+                value={senhaReset}
+                onChange={(e) => setSenhaReset(e.target.value)}
+                placeholder="Sua senha atual"
+                autoComplete="current-password"
+                className="w-full rounded-[12px] border border-linha bg-superficie px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta"
+              />
+            )}
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -485,7 +506,10 @@ export default function ContaPage() {
               {confirmarResetConta && (
                 <button
                   type="button"
-                  onClick={() => setConfirmarResetConta(false)}
+                  onClick={() => {
+                    setConfirmarResetConta(false);
+                    setSenhaReset("");
+                  }}
                   className="text-xs font-semibold text-tinta-3 hover:text-tinta"
                 >
                   Cancelar

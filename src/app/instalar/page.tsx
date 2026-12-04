@@ -12,6 +12,7 @@ export default function InstalarPage() {
   const [operacao, setOperacao] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
+  const [aceite, setAceite] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
 
@@ -33,7 +34,7 @@ export default function InstalarPage() {
       const res = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ acao: "instalar", nome, operacao, email, senha }),
+        body: JSON.stringify({ acao: "instalar", nome, operacao, email, senha, aceite_termos: aceite }),
       });
       const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string };
       if (!res.ok || !d.ok) {
@@ -107,7 +108,24 @@ export default function InstalarPage() {
           />
         </label>
 
-        <button type="submit" disabled={enviando} className="ac-botao">
+        <label className="ac-campo" style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={aceite}
+            onChange={(e) => setAceite(e.target.checked)}
+            required
+            style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0 }}
+          />
+          <span className="ac-dica">
+            Li e aceito os{" "}
+            <a href="/termos" target="_blank" rel="noopener" className="ac-link">
+              Termos de uso
+            </a>
+            . Sou responsável pelos meus grupos e canais, pelo que eu divulgo e pelas fontes que eu ligar.
+          </span>
+        </label>
+
+        <button type="submit" disabled={enviando || !aceite} className="ac-botao">
           {enviando ? "Criando conta..." : "Criar conta e continuar"}
         </button>
 

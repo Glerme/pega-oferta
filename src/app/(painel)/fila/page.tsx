@@ -195,9 +195,16 @@ export default function FilaPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string; detalhe?: string };
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          erro?: string;
+          detalhe?: string;
+          status?: string;
+        };
         setAviso(
-          d.ok
+          d.ok && d.status === "simulado"
+            ? "Modo teste: disparo só simulado e registrado no histórico. Nada saiu nos grupos."
+            : d.ok
             ? destinosSelecionados.length === 1
               ? `Oferta disparada no grupo "${gruposWa.find((g) => g.jid === destinosSelecionados[0])?.nome || "selecionado"}" e publicada na Vitrine!`
               : destinosSelecionados.length > 1

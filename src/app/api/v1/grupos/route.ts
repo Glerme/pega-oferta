@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { autenticarApiV1 } from "@/lib/api-tokens";
+import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +15,8 @@ export async function GET(req: Request) {
   }
   try {
     const [stRes, grRes] = await Promise.all([
-      fetch(`${WA_URL}/status`, { cache: "no-store" }),
-      fetch(`${WA_URL}/grupos?instancia=todas`, { cache: "no-store" }),
+      fetch(`${WA_URL}/status`, { cache: "no-store", headers: cabecalhosWhatsapp() }),
+      fetch(`${WA_URL}/grupos?instancia=todas`, { cache: "no-store", headers: cabecalhosWhatsapp() }),
     ]);
     const st = stRes.ok ? await stRes.json() : { instancias: [] };
     const gr = grRes.ok ? await grRes.json() : { grupos: [] };

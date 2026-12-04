@@ -120,13 +120,22 @@ let dbInstance: DatabaseSync | null = null;
 export function getDb(): DatabaseSync {
   if (dbInstance) return dbInstance;
 
-  const dadosDir = path.join(process.cwd(), "dados");
+  // Mesma pasta que o segredo interno e o servico do WhatsApp usam (systemd/pm2 rodam com outro cwd)
+  const dadosDir = process.env.PEGA_DADOS_DIR?.trim() || path.join(process.cwd(), "dados");
   if (!fs.existsSync(dadosDir)) {
     fs.mkdirSync(dadosDir, { recursive: true });
   }
 
   const dbPath = path.join(dadosDir, "pega-oferta.db");
   const db = new DatabaseSync(dbPath);
+  // O banco guarda o segredo do login e as chaves das lojas: so o dono do sistema le
+  for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    try {
+      if (process.platform !== "win32" && fs.existsSync(f)) fs.chmodSync(f, 0o600);
+    } catch {
+      /* sem permissao para mudar: segue */
+    }
+  }
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
 
@@ -230,6 +239,12 @@ export function gerarId(prefixo: string): string {
   return `${prefixo}_${crypto.randomBytes(5).toString("hex")}`;
 }
 
+function numeroSalvo(v: string | undefined, padrao: number): number {
+  if (v === undefined || v.trim() === "") return padrao;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : padrao;
+}
+
 export function getConfigOperacao(): ConfigOperacao {
   const db = getDb();
   const rows = db.prepare("SELECT chave, valor FROM configuracoes").all() as Array<{
@@ -239,12 +254,10 @@ export function getConfigOperacao(): ConfigOperacao {
   const map = new Map(rows.map((r) => [r.chave, r.valor]));
   return {
     modo_teste: map.has("modo_teste") ? map.get("modo_teste") === "true" : DEFAULT_CONFIG.modo_teste,
-    limite_diario: Number(map.get("limite_diario") ?? DEFAULT_CONFIG.limite_diario),
-    intervalo_segundos: Number(map.get("intervalo_segundos") ?? DEFAULT_CONFIG.intervalo_segundos),
-    janela_dedup_horas: Number(map.get("janela_dedup_horas") ?? DEFAULT_CONFIG.janela_dedup_horas),
-    expirar_ofertas_horas: Number(
-      map.get("expirar_ofertas_horas") ?? DEFAULT_CONFIG.expirar_ofertas_horas
-    ),
+    limite_diario: numeroSalvo(map.get("limite_diario"), DEFAULT_CONFIG.limite_diario),
+    intervalo_segundos: numeroSalvo(map.get("intervalo_segundos"), DEFAULT_CONFIG.intervalo_segundos),
+    janela_dedup_horas: numeroSalvo(map.get("janela_dedup_horas"), DEFAULT_CONFIG.janela_dedup_horas),
+    expirar_ofertas_horas: numeroSalvo(map.get("expirar_ofertas_horas"), DEFAULT_CONFIG.expirar_ofertas_horas),
     horario_inicio: map.get("horario_inicio") ?? DEFAULT_CONFIG.horario_inicio,
     horario_fim: map.get("horario_fim") ?? DEFAULT_CONFIG.horario_fim,
     nome_vitrine: map.get("nome_vitrine") ?? DEFAULT_CONFIG.nome_vitrine,
@@ -255,10 +268,41 @@ export function getConfigOperacao(): ConfigOperacao {
   };
 }
 
+/** Numero valido dentro da faixa; lixo (texto, NaN, negativo) mantem o valor atual. */
+function numeroNaFaixa(v: unknown, atual: number, min: number, max: number): number {
+  if (v === undefined || v === null || v === "") return atual;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return atual;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function horarioValido(v: unknown, atual: string): string {
+  if (typeof v !== "string") return atual;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return atual;
+  return `${m[1].padStart(2, "0")}:${m[2]}`;
+}
+
 export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOperacao {
   const db = getDb();
   const atual = getConfigOperacao();
-  const proximo: ConfigOperacao = { ...atual, ...parcial };
+  const p = (parcial || {}) as Record<string, unknown>;
+  const texto = (k: keyof ConfigOperacao) => (typeof p[k] === "string" ? (p[k] as string) : (atual[k] as string));
+  // So as chaves da configuracao (nada de gravar auth_secret ou outra chave interna pelo PATCH)
+  const proximo: ConfigOperacao = {
+    modo_teste: p.modo_teste === undefined ? atual.modo_teste : p.modo_teste === true || p.modo_teste === "true",
+    limite_diario: numeroNaFaixa(p.limite_diario, atual.limite_diario, 0, 100_000),
+    intervalo_segundos: numeroNaFaixa(p.intervalo_segundos, atual.intervalo_segundos, 0, 86_400),
+    janela_dedup_horas: numeroNaFaixa(p.janela_dedup_horas, atual.janela_dedup_horas, 0, 24 * 90),
+    expirar_ofertas_horas: numeroNaFaixa(p.expirar_ofertas_horas, atual.expirar_ofertas_horas, 0, 24 * 90),
+    horario_inicio: horarioValido(p.horario_inicio, atual.horario_inicio),
+    horario_fim: horarioValido(p.horario_fim, atual.horario_fim),
+    nome_vitrine: texto("nome_vitrine"),
+    subtitulo_vitrine: texto("subtitulo_vitrine"),
+    arroba_marca: texto("arroba_marca"),
+    logo_data_url: texto("logo_data_url"),
+    awin_api_token: texto("awin_api_token"),
+  };
   const stmt = db.prepare(
     "INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"
   );

@@ -1,7 +1,12 @@
-import { gerarId, getConfigOperacao } from "./db";
+import { gerarId, getConfigOperacao, expirarOfertasAntigas } from "./db";
 import { getDbV4, salvarConfigAutomacao } from "./db-v4";
 import { FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, lerListaNichos } from "./nichos";
-import { dispararOfertaEmGrupos } from "./disparador";
+import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO } from "./disparador";
+import { notaOferta, type DadosNota } from "./nota-oferta";
+import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
+
+/** Canais das outras redes entram na esteira como "buffer:<id do canal>" (ver lib/buffer). */
+const PREFIXO_REDE = "buffer:";
 import { detectarLoja, ehLojaOficial, linkDeLojaOficial, type LojaOficial } from "./afiliado";
 import { extrasMensagemOferta, formatarMensagemOferta } from "./mensagem-oferta";
 
@@ -112,7 +117,30 @@ export function getDbGrupos() {
   migrarDestinosAntigos(db);
   pronto = true;
   ligarFontesDeNichoUmaVez(db);
+  reclassificarNichosNovosUmaVez(db);
   return db;
+}
+
+/**
+ * Nicho novo no catalogo (ex.: Brinquedos): as ofertas ja classificadas ganham o nicho novo
+ * se o titulo casar, uma vez so. Nao tira nicho de ninguem.
+ */
+function reclassificarNichosNovosUmaVez(db: ReturnType<typeof getDbV4>) {
+  const chave = "nichos_reclassificados_v2_brinquedos";
+  if (db.prepare("SELECT 1 FROM configuracoes WHERE chave = ?").get(chave)) return;
+  const ofertas = db.prepare("SELECT id, titulo, nichos FROM ofertas WHERE nichos IS NOT NULL").all() as Array<{
+    id: string;
+    titulo: string;
+    nichos: string;
+  }>;
+  const upd = db.prepare("UPDATE ofertas SET nichos = ? WHERE id = ?");
+  for (const o of ofertas) {
+    const atuais = new Set(o.nichos.split(",").filter(Boolean));
+    const antes = atuais.size;
+    for (const n of classificarNichos(o.titulo)) atuais.add(n);
+    if (atuais.size !== antes) upd.run(Array.from(atuais).join(","), o.id);
+  }
+  db.prepare("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES (?, 'true')").run(chave);
 }
 
 /** Quem instala ou atualiza ja ganha as fontes de todos os nichos (so na primeira vez). */
@@ -360,12 +388,19 @@ export function classificarOfertasPendentes(): number {
 
 interface OfertaTriagem {
   id: string;
+  titulo: string;
+  loja: string;
+  preco_antigo: number | null;
+  imagem_url: string;
   preco: number;
   desconto_pct: number | null;
   cupom: string;
   url_afiliado: string;
   nichos: string | null;
 }
+
+/** Motivo de quando o link nao leva a tag do usuario (ver religar-links). */
+export const MOTIVO_SEM_TAG = "Link sem a sua tag de afiliado";
 
 const NOME_LOJA: Record<string, string> = {
   amazon: "Amazon",
@@ -374,8 +409,13 @@ const NOME_LOJA: Record<string, string> = {
   aliexpress: "AliExpress",
 };
 
-/** null = serve para o grupo. Texto = motivo do descarte. */
-export function motivoDescarte(g: GrupoAuto, o: OfertaTriagem): string | null {
+/** Destino das outras redes (canal do Buffer). */
+export function ehDestinoRede(jid: string) {
+  return jid.startsWith(PREFIXO_REDE);
+}
+
+/** null = serve para o grupo. Texto = motivo do descarte. Nas outras redes vale tambem a nota minima. */
+export function motivoDescarte(g: GrupoAuto, o: OfertaTriagem, regras?: RegrasRedes): string | null {
   const loja = detectarLoja(o.url_afiliado || "");
   if (!linkDeLojaOficial(o.url_afiliado)) return "Sem link oficial de loja";
   if (g.lojas.length && !(g.lojas as string[]).includes(loja)) return `${NOME_LOJA[loja] || loja} desmarcada no grupo`;
@@ -388,6 +428,10 @@ export function motivoDescarte(g: GrupoAuto, o: OfertaTriagem): string | null {
   if (g.desconto_min > 0 && desconto < g.desconto_min) return `Desconto ${desconto}% (mínimo ${g.desconto_min}%)`;
   if (g.preco_min > 0 && o.preco < g.preco_min) return `Abaixo de R$ ${g.preco_min}`;
   if (g.preco_max > 0 && o.preco > g.preco_max) return `Acima de R$ ${g.preco_max}`;
+  if (regras && regras.nota_min > 0) {
+    const { nota } = notaOferta(o);
+    if (nota < regras.nota_min) return `Nota ${nota} (mínimo ${regras.nota_min})`;
+  }
   return null;
 }
 
@@ -399,7 +443,8 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
   classificarOfertasPendentes();
   const novas = db
     .prepare(
-      `SELECT o.id, o.preco, o.desconto_pct, o.cupom, o.url_afiliado, o.nichos FROM ofertas o
+      `SELECT o.id, o.titulo, o.loja, o.preco, o.preco_antigo, o.imagem_url, o.desconto_pct, o.cupom, o.url_afiliado, o.nichos
+       FROM ofertas o
        WHERE o.exemplo = 0 AND o.status != 'descartada'
          AND NOT EXISTS (SELECT 1 FROM grupo_esteira x WHERE x.jid = ? AND x.oferta_id = o.id)`
     )
@@ -411,6 +456,13 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
     "INSERT OR IGNORE INTO grupo_esteira (jid, oferta_id, status, motivo, manual, criado_em, atualizado_em) VALUES (?, ?, ?, ?, 0, ?, ?)"
   );
   const agora = new Date().toISOString();
+  const regras = ehDestinoRede(jid) ? lerRegrasRedes() : undefined;
+  // Mesmo produto (mesmo titulo, outra oferta) ja saiu neste canal nos ultimos dias?
+  const repetido = db.prepare(
+    `SELECT 1 FROM envios e JOIN ofertas o2 ON o2.id = e.oferta_id
+     WHERE e.destino = ? AND e.status IN ('enviado', 'simulado') AND e.criado_em >= ? AND o2.titulo = ? AND e.oferta_id != ? LIMIT 1`
+  );
+  const desdeRepetir = regras?.nao_repetir_dias ? new Date(Date.now() - regras.nao_repetir_dias * 86_400_000).toISOString() : "";
   let fila = 0;
   let descartadas = 0;
   for (const o of novas) {
@@ -418,7 +470,10 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
       ins.run(jid, o.id, "enviada", "", agora, agora);
       continue;
     }
-    const motivo = motivoDescarte(g, o);
+    let motivo = motivoDescarte(g, o, regras);
+    if (!motivo && desdeRepetir && repetido.get(jid, desdeRepetir, o.titulo, o.id)) {
+      motivo = `Já saiu neste canal nos últimos ${regras!.nao_repetir_dias} dias`;
+    }
     ins.run(jid, o.id, motivo ? "descartada" : "fila", motivo || "", agora, agora);
     if (motivo) descartadas++;
     else fila++;
@@ -531,7 +586,13 @@ export function moverNaEsteira(jid: string, ofertaId: string, para: "fila" | "de
     .run(jid, ofertaId, para, para === "descartada" ? "Descartada por você" : "", new Date().toISOString(), new Date().toISOString());
 }
 
-async function enviarUma(g: GrupoAuto, ofertaId: string): Promise<{ ok: boolean; parar: boolean; detalhe: string }> {
+/** A trava so pediu pra esperar o intervalo entre envios: tenta de novo na proxima volta do relogio. */
+const RE_ESPERA_INTERVALO = /^Intervalo de \d+s entre envios/;
+
+async function enviarUma(
+  g: GrupoAuto,
+  ofertaId: string
+): Promise<{ ok: boolean; parar: boolean; detalhe: string; esperando?: boolean }> {
   const db = getDbGrupos();
   const agora = new Date().toISOString();
   const marcar = (status: StatusNaEsteira, motivo = "") =>
@@ -544,26 +605,14 @@ async function enviarUma(g: GrupoAuto, ofertaId: string): Promise<{ ok: boolean;
       )
       .run(g.jid, ofertaId, status, motivo, agora, agora);
 
-  if (getConfigOperacao().modo_teste) {
-    const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(ofertaId) as never;
-    const marca = db.prepare("SELECT nome, template_mensagem FROM marcas LIMIT 1").get() as { nome: string; template_mensagem: string } | undefined;
-    db.prepare(
-      "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'whatsapp_baileys', ?, 'simulado', ?, ?, ?)"
-    ).run(
-      gerarId("env"),
-      ofertaId,
-      g.jid,
-      "Modo simulacao: nada foi enviado de verdade.",
-      formatarMensagemOferta(oferta, marca?.template_mensagem || "", extrasMensagemOferta(marca)),
-      agora
-    );
-    db.prepare("UPDATE ofertas SET status = 'enviada', enviada_em = ? WHERE id = ?").run(agora, ofertaId);
-    marcar("enviada");
-    return { ok: true, parar: false, detalhe: "Simulado" };
-  }
-
+  // Mesmo caminho no modo teste e no de verdade: confere link e tag, aplica as travas e,
+  // no modo teste, so registra como simulado.
   const r = await dispararOfertaEmGrupos(ofertaId, [g.jid], { instancia: g.instancia || undefined });
-  if (r?.enviados) {
+  if (!r) {
+    marcar("descartada", "Oferta apagada");
+    return { ok: false, parar: false, detalhe: "Oferta nao encontrada." };
+  }
+  if (r.enviados) {
     marcar("enviada");
     return { ok: true, parar: false, detalhe: r.detalhe };
   }
@@ -571,8 +620,45 @@ async function enviarUma(g: GrupoAuto, ofertaId: string): Promise<{ ok: boolean;
     marcar("descartada", "Sem link oficial de loja");
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
-  // Horario, limite do dia ou WhatsApp fora: a oferta fica na fila e tenta depois
-  return { ok: false, parar: true, detalhe: r?.detalhe || "Falha no envio" };
+  // Link sem a tag do usuario: tira da fila e segue com as proximas (antes travava o grupo inteiro).
+  // Quando ele salvar/corrigir a tag, o religar-links devolve a oferta pra fila.
+  if (r?.status === "erro" && /SUA tag/i.test(r.detalhe)) {
+    marcar("descartada", MOTIVO_SEM_TAG);
+    return { ok: false, parar: false, detalhe: r.detalhe };
+  }
+  // Horario, limite do dia, intervalo ou WhatsApp fora: a oferta fica na fila e tenta depois
+  const detalhe = r?.detalhe || "Falha no envio";
+  return { ok: false, parar: true, detalhe, esperando: RE_ESPERA_INTERVALO.test(detalhe) };
+}
+
+/** Nas outras redes sai a melhor nota da fila, nao a mais nova (empate: a mais nova). */
+function melhoresDaFila(jid: string, desde: string, quantidade: number): string[] {
+  const fila = getDbGrupos()
+    .prepare(
+      `SELECT o.id, o.titulo, o.loja, o.preco, o.preco_antigo, o.desconto_pct, o.cupom, o.imagem_url, o.criado_em
+       FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
+       WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?
+       ORDER BY o.criado_em DESC LIMIT 300`
+    )
+    .all(jid, desde) as unknown as Array<DadosNota & { id: string; criado_em: string }>;
+  return fila
+    .map((o) => ({ id: o.id, nota: notaOferta(o).nota, criado_em: o.criado_em }))
+    .sort((a, b) => b.nota - a.nota || b.criado_em.localeCompare(a.criado_em))
+    .slice(0, quantidade)
+    .map((o) => o.id);
+}
+
+/** Canal das redes pode postar agora? Respeita o horario e o limite por dia das regras. */
+function redeLiberada(jid: string): boolean {
+  const regras = lerRegrasRedes();
+  if (!dentroDaJanela(regras.horario_inicio, regras.horario_fim)) return false;
+  if (regras.limite_dia <= 0) return true;
+  const hoje = (
+    getDbGrupos()
+      .prepare("SELECT COUNT(*) AS n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ?")
+      .get(jid, inicioDoDiaISO()) as { n: number }
+  ).n;
+  return hoje < regras.limite_dia;
 }
 
 /** Manda agora: uma oferta especifica ou as proximas N da fila do grupo. */
@@ -584,26 +670,40 @@ export async function enviarDoGrupo(
   const g = grupoPorJid(jid);
   if (!g) return { enviadas: 0, detalhe: "Grupo nao encontrado." };
   triarGrupo(jid);
+  // Oferta mais velha que o "expirar ofertas" nao sai da fila sozinha (o preco provavelmente ja mudou).
+  // Vale tambem pra oferta que ja foi pra outro grupo (status "enviada"), que a expiracao geral nao pega.
+  const horas = Number(getConfigOperacao().expirar_ofertas_horas) || 0;
+  const desde = horas > 0 ? new Date(Date.now() - horas * 3600_000).toISOString() : "";
+  const quantidade = Math.max(1, opcoes.quantidade ?? g.por_ciclo);
   const ids = opcoes.ofertaId
     ? [opcoes.ofertaId]
-    : (
+    : ehDestinoRede(jid)
+      ? melhoresDaFila(jid, desde, quantidade)
+      : (
         db
           .prepare(
             `SELECT x.oferta_id FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
-             WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada'
+             WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?
              ORDER BY o.criado_em DESC LIMIT ?`
           )
-          .all(jid, Math.max(1, opcoes.quantidade ?? g.por_ciclo)) as Array<{ oferta_id: string }>
+          .all(jid, desde, quantidade) as Array<{ oferta_id: string }>
       ).map((r) => r.oferta_id);
   let enviadas = 0;
+  let esperando = false;
   let detalhe = ids.length ? "" : "A fila desse grupo está vazia.";
   for (const id of ids) {
     const r = await enviarUma(g, id);
     if (r.ok) enviadas++;
     detalhe = r.detalhe;
-    if (r.parar) break;
+    if (r.parar) {
+      esperando = Boolean(r.esperando);
+      break;
+    }
   }
-  db.prepare("UPDATE grupos_auto SET ultimo_envio = ? WHERE jid = ?").run(new Date().toISOString(), jid);
+  // Barrado so pelo intervalo e nada saiu: nao conta como rodada, tenta de novo assim que liberar.
+  if (enviadas > 0 || !esperando) {
+    db.prepare("UPDATE grupos_auto SET ultimo_envio = ? WHERE jid = ?").run(new Date().toISOString(), jid);
+  }
   return { enviadas, detalhe };
 }
 
@@ -616,11 +716,18 @@ export async function rodadaDeEnvios(): Promise<{ postadas: number; notas: strin
   let postadas = 0;
   const notas: string[] = [];
   try {
+    // Expira as ofertas velhas aqui tambem (antes so acontecia ao abrir a tela Ofertas)
+    try {
+      expirarOfertasAntigas();
+    } catch {
+      /* segue a rodada */
+    }
     triarTodos();
     for (const g of listarGrupos()) {
       if (!g.ativo || g.modo !== "auto") continue;
       const ultimo = g.ultimo_envio ? Date.parse(g.ultimo_envio) : 0;
       if (Date.now() - ultimo < g.intervalo_envio_min * 60_000) continue;
+      if (ehDestinoRede(g.jid) && !redeLiberada(g.jid)) continue;
       const r = await enviarDoGrupo(g.jid);
       postadas += r.enviadas;
       if (r.enviadas || r.detalhe) notas.push(`${g.nome || "grupo"}: ${r.enviadas}${r.enviadas ? "" : ` (${r.detalhe})`}`);
@@ -641,14 +748,13 @@ export interface ResumoGrupo {
 export function resumoDosGrupos(): ResumoGrupo[] {
   const db = getDbGrupos();
   triarTodos();
-  const inicioHoje = new Date();
-  inicioHoje.setHours(0, 0, 0, 0);
+  const inicioHoje = inicioDoDiaISO();
   return listarGrupos().map((g) => ({
     jid: g.jid,
     postadas_hoje: (
       db
         .prepare("SELECT COUNT(*) as n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ?")
-        .get(g.jid, inicioHoje.toISOString()) as { n: number }
+        .get(g.jid, inicioHoje) as { n: number }
     ).n,
     na_fila: (
       db

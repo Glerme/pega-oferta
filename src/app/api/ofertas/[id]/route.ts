@@ -8,7 +8,7 @@ const urlHttp = (campo: string, genero = "inválido") => z.string({
 }).url(`${campo} ${genero}.`).refine((valor) => /^https?:\/\//i.test(valor), `${campo} deve usar http ou https.`);
 
 const atualizacaoOferta = z.object({
-  status: z.string({ invalid_type_error: "Status deve ser um texto." }).min(1, "Status não pode ficar vazio.").optional(),
+  status: z.enum(["nova", "aprovada", "enviada", "descartada"], { errorMap: () => ({ message: "Status inválido." }) }).optional(),
   titulo: z.string({ invalid_type_error: "Título deve ser um texto." }).trim().min(1, "Título não pode ficar vazio.").optional(),
   preco: z.number({ invalid_type_error: "Preço deve ser um número." }).finite("Preço deve ser um número finito.").min(0, "Preço deve ser maior ou igual a zero.").optional(),
   cupom: z.string({ invalid_type_error: "Cupom deve ser um texto." }).optional(),

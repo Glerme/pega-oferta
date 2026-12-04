@@ -1,12 +1,18 @@
 import { NextResponse } from "next/server";
 import { getDb, gerarId, type Conexao } from "@/lib/db";
+import { ehMascara, mascararSegredo } from "@/lib/segredo-interno";
+
+/** O token salvo nunca volta inteiro para o navegador. */
+function semSegredo(c: Conexao | undefined) {
+  return c ? { ...c, token: mascararSegredo(c.token) } : c;
+}
 
 export async function GET() {
   const db = getDb();
   const conexoes = db
     .prepare("SELECT * FROM conexoes ORDER BY criado_em ASC")
     .all() as unknown as Conexao[];
-  return NextResponse.json({ conexoes });
+  return NextResponse.json({ conexoes: conexoes.map(semSegredo) });
 }
 
 export async function POST(req: Request) {
@@ -26,6 +32,9 @@ export async function POST(req: Request) {
     : null;
 
   if (existe) {
+    // Token mascarado ou ausente = manter o que ja esta salvo
+    const tokenAtual = (db.prepare("SELECT token FROM conexoes WHERE id = ?").get(id) as { token: string }).token;
+    const tokenNovo = body.token === undefined || ehMascara(body.token) ? tokenAtual : (body.token || "").trim();
     db.prepare(`
       UPDATE conexoes SET
         nome = ?, tipo = ?, marca_id = ?, destino = ?, endpoint = ?, token = ?, instancia = ?, ativa = ?
@@ -36,7 +45,7 @@ export async function POST(req: Request) {
       body.marca_id || marcaPadrao?.id || "mrc_principal",
       (body.destino || "").trim(),
       (body.endpoint || "").trim(),
-      (body.token || "").trim(),
+      tokenNovo,
       (body.instancia || "").trim(),
       body.ativa === 0 ? 0 : 1,
       id
@@ -52,14 +61,14 @@ export async function POST(req: Request) {
       body.marca_id || marcaPadrao?.id || "mrc_principal",
       (body.destino || "").trim(),
       (body.endpoint || "").trim(),
-      (body.token || "").trim(),
+      ehMascara(body.token) ? "" : (body.token || "").trim(),
       (body.instancia || "").trim(),
       new Date().toISOString()
     );
   }
 
-  const conexao = db.prepare("SELECT * FROM conexoes WHERE id = ?").get(id);
-  return NextResponse.json({ conexao }, { status: existe ? 200 : 201 });
+  const conexao = db.prepare("SELECT * FROM conexoes WHERE id = ?").get(id) as Conexao | undefined;
+  return NextResponse.json({ conexao: semSegredo(conexao) }, { status: existe ? 200 : 201 });
 }
 
 export async function DELETE(req: Request) {

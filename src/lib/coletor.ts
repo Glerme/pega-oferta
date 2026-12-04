@@ -8,15 +8,21 @@ import {
 import {
   converterLinkAfiliado,
   desencurtarUrl,
+  ehVitrineML,
+  produtoDaVitrineML,
+  linkCurtoShopee,
   detectarLoja,
   ehLojaOficial,
   extrairHashDedup,
   type LojaDetectada,
 } from "./afiliado";
-import { extrairCupom, extrairPrecos, limparTituloOferta } from "./parser";
+import { extrairCupom, extrairPrecos, limparTituloOferta, parsearTextoOferta } from "./parser";
 import { extrairMetadadosUrl, registrarCupomAutomatico } from "./scraper-og";
 import { registrarPrecoHistorico } from "./db-v3";
+import { fetchSeguro } from "./rede-segura";
 import { finalizarLinkAfiliado } from "./shopee-api";
+import { ehFonteDeTerceiro, fontesTerceirosLiberadas } from "./termos";
+import { canalTelegramDaUrl, lerPostsDaPrevia, urlPreviaTelegram } from "./telegram-publico";
 
 export interface ResultadoColeta {
   fonte_id: string;
@@ -182,10 +188,6 @@ interface PromobitCoupon {
 const UA_NAVEGADOR =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
-/** Encurtadores e redes de afiliado que precisam ser seguidos ate a loja. */
-const HOSTS_PARA_SEGUIR =
-  /(^|\.)(meli\.la|amzn\.to|a\.co|linksynergy\.com|anrdoezrs\.net|jdoqocy\.com|tkqlhce\.com|dpbolvw\.net|kqzyfj\.com|awin1\.com|tidd\.ly|bit\.ly|promoby\.me|s\.click\.aliexpress\.com)$/i;
-
 function hostDe(url: string): string {
   try {
     return new URL(url).hostname.toLowerCase();
@@ -195,20 +197,9 @@ function hostDe(url: string): string {
 }
 
 async function seguirAteALoja(url: string): Promise<string> {
-  if (!HOSTS_PARA_SEGUIR.test(hostDe(url))) return url;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(url, {
-      redirect: "follow",
-      signal: controller.signal,
-      headers: { "User-Agent": UA_NAVEGADOR, "Accept-Language": "pt-BR,pt;q=0.9" },
-    });
-    clearTimeout(timer);
-    return res.url || url;
-  } catch {
-    return url;
-  }
+  // Agregador e resolvido pela API dele; o resto (qualquer encurtador/redirecionador) segue ate a loja
+  if (/(^|\.)(promobit|pechinchou)\.com\.br$/.test(hostDe(url))) return url;
+  return desencurtarUrl(url);
 }
 
 // O Promobit bloqueia (HTTP 429) quem abre muitos links seguidos: uma consulta por vez,
@@ -229,7 +220,7 @@ async function destinoDaOfertaPromobit(offerId: number): Promise<string | null |
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(`https://www.promobit.com.br/Redirect/to/${offerId}/`, {
+      const res = await fetchSeguro(`https://www.promobit.com.br/Redirect/to/${offerId}/`, {
         signal: controller.signal,
         headers: { "User-Agent": UA_NAVEGADOR, "Accept-Language": "pt-BR,pt;q=0.9" },
       });
@@ -266,15 +257,21 @@ export interface LinkDaLoja {
  * null = nao ha link de loja que de comissao pro usuario (ex.: vitrine /social/ do ML).
  */
 export async function linkDaLojaComTag(destino: string, marca: Marca): Promise<LinkDaLoja | null> {
-  const final = await seguirAteALoja(destino);
+  let final = await seguirAteALoja(destino);
+  // Vitrine de afiliado de terceiros no ML: abre a vitrine e pega o produto em destaque (sem a tag dele)
+  if (ehVitrineML(final)) {
+    const produto = await produtoDaVitrineML(final);
+    if (!produto) return null;
+    final = produto;
+  }
   const host = hostDe(final);
   if (!host || /(^|\.)promobit\.com\.br$/.test(host) || /(^|\.)pechinchou\.com\.br$/.test(host)) return null;
-  // Vitrine de afiliado de terceiros no ML: nao e o produto e nao credita o usuario
-  if (/mercadolivre\.com(\.br)?\/social\//i.test(final)) return null;
 
   // So loja oficial (Amazon, Mercado Livre, Shopee, AliExpress). Site qualquer nao entra.
   const loja = detectarLoja(final);
   if (!ehLojaOficial(loja)) return null;
+  // Link curto da Shopee que nao abriu ate o produto: e o link do agregador (comissao dele). Descarta.
+  if (linkCurtoShopee(final)) return null;
   const conv = await finalizarLinkAfiliado(converterLinkAfiliado(final, marca), final);
   return { urlLoja: final, urlAfiliado: conv.urlAfiliado, loja: conv.loja };
 }
@@ -294,7 +291,7 @@ async function coletarPromobit(fonte: Fonte, marca: Marca): Promise<ResultadoCol
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
-    const response = await fetch(fonte.url || "https://www.promobit.com.br/", {
+    const response = await fetchSeguro(fonte.url || "https://www.promobit.com.br/", {
       signal: controller.signal,
       headers: {
         "User-Agent":
@@ -498,7 +495,7 @@ async function coletarAwinPromotions(fonte: Fonte, marca: Marca): Promise<Result
     return res;
   }
   try {
-    const response = await fetch(fonte.url, {
+    const response = await fetchSeguro(fonte.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -574,7 +571,7 @@ async function coletarPechinchou(fonte: Fonte, marca: Marca): Promise<ResultadoC
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
-    const response = await fetch(fonte.url || "https://www.pechinchou.com.br/", {
+    const response = await fetchSeguro(fonte.url || "https://www.pechinchou.com.br/", {
       signal: controller.signal,
       headers: {
         "User-Agent":
@@ -698,6 +695,113 @@ async function coletarPechinchou(fonte: Fonte, marca: Marca): Promise<ResultadoC
   }
 }
 
+/** Ultima leitura de cada canal do Telegram: no maximo uma por minuto, mesmo com o coletor de 20s. */
+const ultimaLeituraTelegram = new Map<string, number>();
+const INTERVALO_TELEGRAM_MS = 60_000;
+/** Na primeira leitura de um canal, so entra o que saiu nessa janela (nao enche a fila de post velho). */
+const JANELA_PRIMEIRA_LEITURA_MS = 30 * 60_000;
+
+function bancoTelegramPublico() {
+  const db = getDb();
+  db.exec("CREATE TABLE IF NOT EXISTS telegram_publico (fonte_id TEXT PRIMARY KEY, ultimo_post INTEGER NOT NULL)");
+  return db;
+}
+
+async function coletarTelegramPublico(fonte: Fonte, marca: Marca, canal: string): Promise<ResultadoColeta> {
+  const res: ResultadoColeta = { fonte_id: fonte.id, fonte_nome: fonte.nome, lidas: 0, novas: 0, duplicadas: 0, filtradas: 0 };
+  const agora = Date.now();
+  if (agora - (ultimaLeituraTelegram.get(fonte.id) || 0) < INTERVALO_TELEGRAM_MS) return res;
+  ultimaLeituraTelegram.set(fonte.id, agora);
+
+  try {
+    const resposta = await fetchSeguro(urlPreviaTelegram(canal), {
+      signal: AbortSignal.timeout(10_000),
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; pega-oferta)", Accept: "text/html" },
+    });
+    if (!resposta.ok) {
+      res.erro = `HTTP ${resposta.status} ao ler o canal do Telegram.`;
+      return res;
+    }
+    const posts = lerPostsDaPrevia(await resposta.text());
+    if (posts.length === 0) {
+      res.erro = "Canal sem prévia pública. Use o link de um canal público (t.me/nome); grupo e canal privado não funcionam.";
+      return res;
+    }
+
+    const db = bancoTelegramPublico();
+    const cursor = db.prepare("SELECT ultimo_post FROM telegram_publico WHERE fonte_id = ?").get(fonte.id) as
+      | { ultimo_post: number }
+      | undefined;
+    const novos = posts.filter((p) =>
+      cursor ? p.id > cursor.ultimo_post : Boolean(p.data) && Date.parse(p.data) >= agora - JANELA_PRIMEIRA_LEITURA_MS
+    );
+    res.lidas = novos.length;
+
+    const insertStmt = db.prepare(`
+      INSERT INTO ofertas (
+        id, marca_id, fonte_id, titulo, loja, preco, preco_antigo, desconto_pct,
+        cupom, url_original, url_afiliado, imagem_url, hash_dedup, status,
+        cliques, exemplo, origem_label, texto_original, criado_em, enviada_em
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'nova', 0, 0, ?, ?, ?, NULL)
+    `);
+
+    for (const post of novos) {
+      const oferta = await parsearTextoOferta(post.texto, marca);
+      // Recado, enquete, sorteio: sem preco e sem cupom nao e oferta
+      if (oferta.preco <= 0 && !oferta.cupom) {
+        res.filtradas++;
+        continue;
+      }
+      // So link oficial de loja (Amazon, Mercado Livre, Shopee, AliExpress)
+      if (!ehLojaOficial(oferta.loja) || !passaNosFiltros(oferta.titulo, oferta.preco, marca)) {
+        res.filtradas++;
+        continue;
+      }
+      if (jaExisteRecente(oferta.hash_dedup, oferta.titulo, oferta.url_original)) {
+        res.duplicadas++;
+        continue;
+      }
+      const liberar = reservarDedup(oferta.hash_dedup, oferta.titulo);
+      try {
+        insertStmt.run(
+          gerarId("ofr"),
+          marca.id,
+          fonte.id,
+          oferta.titulo.slice(0, 140),
+          oferta.loja,
+          oferta.preco,
+          oferta.preco_antigo,
+          oferta.desconto_pct,
+          oferta.cupom,
+          oferta.url_original,
+          oferta.url_afiliado,
+          oferta.imagem_url || post.foto,
+          oferta.hash_dedup,
+          fonte.nome,
+          post.texto.slice(0, 2000),
+          post.data ? new Date(post.data).toISOString() : new Date().toISOString()
+        );
+        if (oferta.cupom) registrarCupomAutomatico(oferta.cupom, oferta.loja, oferta.titulo);
+        if (oferta.preco > 0) registrarPrecoHistorico(oferta.hash_dedup, oferta.preco);
+        res.novas++;
+      } finally {
+        liberar();
+      }
+    }
+
+    db.prepare(
+      "INSERT INTO telegram_publico (fonte_id, ultimo_post) VALUES (?, ?) ON CONFLICT(fonte_id) DO UPDATE SET ultimo_post = MAX(ultimo_post, excluded.ultimo_post)"
+    ).run(fonte.id, posts[posts.length - 1].id);
+    db.prepare(
+      "UPDATE fontes SET ultima_coleta = ?, total_coletadas = total_coletadas + ? WHERE id = ?"
+    ).run(new Date().toISOString(), res.novas, fonte.id);
+    return res;
+  } catch (err) {
+    res.erro = err instanceof Error ? err.message : "Erro ao ler o canal do Telegram.";
+    return res;
+  }
+}
+
 export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
   const db = getDb();
   const res: ResultadoColeta = {
@@ -722,6 +826,12 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
     return res;
   }
 
+  // Site de terceiro (agregador): so coleta se o usuario ligou e assumiu a responsabilidade (TERMOS.md)
+  if (ehFonteDeTerceiro(fonte.url) && !fontesTerceirosLiberadas()) {
+    res.erro = "Fonte de site de terceiro desligada. Para usar, ligue em Fontes (voce assume a responsabilidade).";
+    return res;
+  }
+
   // Roteamento automatico para Promobit (ofertas + cupons ao vivo) e Awin Promotions API
   if (/promobit\.com\.br/i.test(fonte.url)) {
     return coletarPromobit(fonte, marca);
@@ -732,6 +842,11 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
   if (/api\.awin\.com\/publisher\//i.test(fonte.url)) {
     return coletarAwinPromotions(fonte, marca);
   }
+  // Canal publico do Telegram (t.me/canal): le a previa publica, sem login nem numero
+  const canalTelegram = /^(https?:\/\/)?(www\.)?(t|telegram)\.me\//i.test(fonte.url) ? canalTelegramDaUrl(fonte.url) : null;
+  if (canalTelegram) {
+    return coletarTelegramPublico(fonte, marca, canalTelegram);
+  }
 
   if (fonte.tipo !== "rss") {
     res.erro = "Tipo de fonte nao suporta coleta HTTP.";
@@ -741,7 +856,7 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
-    const response = await fetch(fonte.url, {
+    const response = await fetchSeguro(fonte.url, {
       signal: controller.signal,
       headers: {
         "User-Agent": "pega-oferta/1.0 (+https://github.com/pega-oferta)",

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { registrarCupomAutomatico } from "@/lib/scraper-og";
+import { pareceCodigoCupom } from "@/lib/parser";
 
 export const dynamic = "force-dynamic";
 
@@ -45,7 +46,7 @@ function extrairCodigoCupom(texto: string): string | null {
   const explicito = semUrls.match(
     /(?:cupom|c[oó]digo|use(?:\s+o\s+cupom)?|aplique)[:\s*`"'#-]+([A-Z0-9_-]{3,22})\b/i
   );
-  if (explicito?.[1] && !IGNORAR.has(explicito[1].toUpperCase())) {
+  if (explicito?.[1] && !IGNORAR.has(explicito[1].toUpperCase()) && pareceCodigoCupom(explicito[1])) {
     return explicito[1].toUpperCase();
   }
 

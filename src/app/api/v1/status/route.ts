@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { autenticarApiV1 } from "@/lib/api-tokens";
 import { getDb } from "@/lib/db";
 import { getConfigAutomacao } from "@/lib/db-v4";
+import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,7 @@ export async function GET(req: Request) {
 
   let whatsapp: Record<string, unknown> = { online: false, instancias: [] };
   try {
-    const r = await fetch(`${WA_URL}/status`, { cache: "no-store" });
+    const r = await fetch(`${WA_URL}/status`, { cache: "no-store", headers: cabecalhosWhatsapp() });
     if (r.ok) whatsapp = { online: true, ...(await r.json()) };
   } catch {
     /* offline */

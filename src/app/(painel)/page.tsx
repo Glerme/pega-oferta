@@ -1,3 +1,4 @@
+import { inicioDoDiaISO } from "@/lib/disparador";
 import Link from "next/link";
 import { getConfigOperacao, getDb, type Conexao, type Fonte, type Marca, type Oferta } from "@/lib/db";
 import { getDbV3, type CrmContato } from "@/lib/db-v3";
@@ -14,6 +15,7 @@ import {
   Radio,
   Tag,
 } from "lucide-react";
+import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 
 export const dynamic = "force-dynamic";
 
@@ -30,9 +32,10 @@ async function checarWhatsAppBaileysConectado(): Promise<boolean> {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 500);
-    const r = await fetch("http://127.0.0.1:4320/status", {
+    const r = await fetch(`${(process.env.WHATSAPP_URL || "http://127.0.0.1:4320").replace(/\/+$/, "")}/status`, {
       signal: ctrl.signal,
       cache: "no-store",
+      headers: cabecalhosWhatsapp(),
     });
     clearTimeout(timer);
     if (!r.ok) return false;
@@ -72,9 +75,7 @@ export default async function InicioPage() {
     .prepare("SELECT * FROM conexoes WHERE ativa = 1")
     .all() as unknown as Conexao[];
 
-  const inicioHoje = new Date();
-  inicioHoje.setHours(0, 0, 0, 0);
-  const inicioHojeIso = inicioHoje.toISOString();
+  const inicioHojeIso = inicioDoDiaISO();
 
   const enviosHoje = (
     db

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getConfigOperacao } from "@/lib/db";
 import { getDbV3, type Cupom } from "@/lib/db-v3";
 import { lerPadraoCupom, resolverLinksLojasComAfiliado } from "@/lib/cupom-padrao-server";
+import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
+import { MSG_MODO_TESTE } from "@/lib/disparador";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +81,18 @@ export async function POST(
       .replace(/\n{3,}/g, "\n\n")
       .trim();
 
+  if (cfg.modo_teste) {
+    return NextResponse.json({
+      ok: true,
+      simulado: true,
+      detalhe: MSG_MODO_TESTE,
+      mensagem: texto,
+      enviados: destinos.length,
+      total: destinos.length,
+      resultados: destinos.map((destino) => ({ destino, ok: true })),
+    });
+  }
+
   const agora = Date.now();
   const resultados: { destino: string; ok: boolean; erro?: string; ignorado_duplicado?: boolean }[] = [];
 
@@ -94,7 +108,7 @@ export async function POST(
     try {
       const res = await fetch(`${WA_URL}/enviar`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...cabecalhosWhatsapp() },
         body: JSON.stringify({
           destino,
           texto,
