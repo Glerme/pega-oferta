@@ -1,0 +1,152 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { Check } from "lucide-react";
+import { Gaveta } from "@/components/ui/gaveta";
+
+function Formulario({ aoFechar }: { aoFechar: () => void }) {
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [palavras, setPalavras] = useState("");
+  const [substituto, setSubstituto] = useState("");
+  const [bloquearSemImagem, setBloquearSemImagem] = useState(false);
+
+  // Monta só com a gaveta aberta, então recarrega a cada abertura.
+  useEffect(() => {
+    fetch("/api/config")
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then(({ config }) => {
+        setPalavras(config.palavras_bloqueadas ?? "");
+        setSubstituto(config.substituto_palavras ?? "");
+        setBloquearSemImagem(!!config.bloquear_sem_imagem);
+      })
+      .catch(() => setAviso({ ok: false, texto: "Não consegui carregar a configuração." }))
+      .finally(() => setCarregando(false));
+  }, []);
+
+  async function salvar(e: FormEvent) {
+    e.preventDefault();
+    setSalvando(true);
+    setAviso(null);
+    try {
+      const r = await fetch("/api/config", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          palavras_bloqueadas: palavras,
+          substituto_palavras: substituto,
+          bloquear_sem_imagem: bloquearSemImagem,
+        }),
+      });
+      if (!r.ok) throw new Error();
+      setAviso({ ok: true, texto: "Configuração salva." });
+    } catch {
+      setAviso({ ok: false, texto: "Não foi possível salvar. Tente de novo." });
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  const rotulo = "mb-1.5 block text-xs font-semibold uppercase tracking-wider text-tinta-3";
+  const ajuda = "mt-1.5 text-xs text-tinta-3";
+
+  if (carregando) return <p className="text-sm text-tinta-3">Carregando...</p>;
+
+  return (
+    <form onSubmit={salvar} className="space-y-5">
+      <div>
+        <label htmlFor="cfg-palavras" className={rotulo}>
+          Palavras bloqueadas
+        </label>
+        <textarea
+          id="cfg-palavras"
+          rows={6}
+          value={palavras}
+          onChange={(e) => setPalavras(e.target.value)}
+          aria-describedby="cfg-palavras-ajuda"
+          className="campo resize-none"
+        />
+        <p id="cfg-palavras-ajuda" className={ajuda}>
+          Uma palavra ou expressão por linha. Nomes de outros canais ou termos que não devem
+          aparecer nas mensagens.
+        </p>
+      </div>
+
+      <div>
+        <label htmlFor="cfg-substituto" className={rotulo}>
+          Substituir por
+        </label>
+        <input
+          id="cfg-substituto"
+          type="text"
+          value={substituto}
+          onChange={(e) => setSubstituto(e.target.value)}
+          aria-describedby="cfg-substituto-ajuda"
+          className="campo"
+        />
+        <p id="cfg-substituto-ajuda" className={ajuda}>
+          Texto que entra no lugar das palavras bloqueadas. Deixe vazio para apagar.
+        </p>
+      </div>
+
+      <div>
+        <label htmlFor="cfg-sem-imagem" className="flex items-center gap-2.5 text-sm font-semibold text-tinta">
+          <input
+            id="cfg-sem-imagem"
+            type="checkbox"
+            checked={bloquearSemImagem}
+            onChange={(e) => setBloquearSemImagem(e.target.checked)}
+            aria-describedby="cfg-sem-imagem-ajuda"
+            className="h-4 w-4"
+          />
+          Bloquear envio de ofertas sem imagem
+        </label>
+        <p id="cfg-sem-imagem-ajuda" className={ajuda}>
+          Evita mensagens sem prévia no WhatsApp.
+        </p>
+      </div>
+
+      {aviso && (
+        <p
+          role={aviso.ok ? "status" : "alert"}
+          className={`rounded-[10px] px-3 py-2 text-sm font-medium ${aviso.ok ? "bg-sucesso-suave text-sucesso" : "bg-alerta-suave text-erro"}`}
+        >
+          {aviso.texto}
+        </p>
+      )}
+
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={aoFechar}
+          className="inline-flex h-10 flex-1 items-center justify-center rounded-[10px] border border-linha-forte bg-superficie px-3 text-sm font-semibold text-tinta hover:border-tinta-3"
+        >
+          Fechar
+        </button>
+        <button
+          type="submit"
+          disabled={salvando}
+          className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
+        >
+          <Check className="h-4 w-4" />
+          <span>{salvando ? "Salvando..." : "Salvar"}</span>
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function ConfiguracaoOfertas({ aberta, aoFechar }: { aberta: boolean; aoFechar: () => void }) {
+  return (
+    <Gaveta
+      aberta={aberta}
+      aoFechar={aoFechar}
+      sobrelinha="ENVIO"
+      titulo="Configuração de ofertas"
+      subtitulo="Filtros aplicados às mensagens antes de sair para os grupos."
+    >
+      <Formulario aoFechar={aoFechar} />
+    </Gaveta>
+  );
+}
