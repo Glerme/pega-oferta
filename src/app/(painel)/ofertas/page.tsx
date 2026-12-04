@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
+import { ConfiguracaoOfertas } from "@/components/configuracao-ofertas";
 import { GeradorCardModal } from "@/components/gerador-card";
 import { EditarOfertaModal } from "@/components/editar-oferta-modal";
 import {
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -76,6 +78,7 @@ export default function OfertasPage() {
   const [lojaFiltro, setLojaFiltro] = useState("todas");
   const [busca, setBusca] = useState("");
   const [gavetaAberta, setGavetaAberta] = useState(false);
+  const [configAberta, setConfigAberta] = useState(false);
 
   const [textoCola, setTextoCola] = useState("");
   const [preview, setPreview] = useState<PreviewParse | null>(null);
@@ -269,6 +272,14 @@ export default function OfertasPage() {
             >
               <RefreshCw className={`h-4 w-4 ${sincronizando ? "animate-spin" : ""}`} />
               <span>{sincronizando ? "Sincronizando..." : "Sincronizar agora"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfigAberta(true)}
+              className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-linha-forte bg-superficie px-4 text-sm font-semibold text-tinta transition hover:border-tinta-3"
+            >
+              <Settings className="h-4 w-4" />
+              <span>Configuração de ofertas</span>
             </button>
             <button
               type="button"
@@ -607,6 +618,8 @@ export default function OfertasPage() {
           </>
         );
       })()}
+
+      <ConfiguracaoOfertas aberta={configAberta} aoFechar={() => setConfigAberta(false)} />
 
       <Gaveta
         aberta={gavetaAberta}
