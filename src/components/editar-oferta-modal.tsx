@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { PreviewWhatsApp } from "@/components/preview-whatsapp";
 import { extrasMensagemOferta, formatarMensagemOferta, NOMES_LOJAS } from "@/lib/mensagem-oferta";
+import { aplicarPalavrasBloqueadas } from "@/lib/filtro-oferta";
 
 export interface OfertaEditavel {
   id: string;
@@ -52,6 +53,7 @@ export function EditarOfertaModal({
     imagem_url: oferta.imagem_url,
   });
   const [marca, setMarca] = useState<{ nome: string; template_mensagem: string } | null>(null);
+  const [filtro, setFiltro] = useState({ palavras_bloqueadas: "", substituto_palavras: "" });
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -70,10 +72,23 @@ export function EditarOfertaModal({
       .catch(() => {});
   }, [oferta.marca_id]);
 
+  useEffect(() => {
+    fetch("/api/config")
+      .then((r) => r.json())
+      .then((d: { config?: { palavras_bloqueadas?: string; substituto_palavras?: string } }) =>
+        setFiltro({
+          palavras_bloqueadas: d.config?.palavras_bloqueadas || "",
+          substituto_palavras: d.config?.substituto_palavras || "",
+        })
+      )
+      .catch(() => {});
+  }, []);
+
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) =>
     setF((p) => ({ ...p, [k]: e.target.value }));
 
-  const texto = formatarMensagemOferta(
+  // Mesmo filtro aplicado no envio, para a previa mostrar o que realmente sai.
+  const texto = aplicarPalavrasBloqueadas(formatarMensagemOferta(
     {
       ...f,
       preco: num(f.preco) || 0,
@@ -82,7 +97,7 @@ export function EditarOfertaModal({
     },
     marca?.template_mensagem || TEMPLATE_PADRAO,
     extrasMensagemOferta(marca || undefined)
-  );
+  ), filtro.palavras_bloqueadas, filtro.substituto_palavras);
 
   async function salvar(disparar: boolean) {
     const preco = num(f.preco);
