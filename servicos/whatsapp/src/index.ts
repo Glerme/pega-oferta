@@ -23,6 +23,7 @@ import fsSync from "node:fs";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   isJidGroup,
   S_WHATSAPP_NET,
@@ -130,6 +131,8 @@ interface MsgCache {
   jid: string;
   texto: string;
   timestampMs: number;
+  /** Baixa a foto da mensagem (so existe quando o grupo mandou imagem com legenda). */
+  baixarFoto?: () => Promise<string>;
 }
 
 const logger = pino({ level: "silent" });
@@ -237,6 +240,22 @@ function extrairTextoMsg(msg: { message?: Record<string, unknown> | null }): str
   ).trim();
 }
 
+/** Foto da mensagem em base64 ("" se nao tem, passa de 8MB ou o download falha). So baixa quando alguem pede. */
+function fotoDaMensagem(msg: Parameters<typeof downloadMediaMessage>[0], sock: WASocket): MsgCache["baixarFoto"] {
+  if (!msg.message?.imageMessage) return undefined;
+  return async () => {
+    try {
+      const buf = (await downloadMediaMessage(msg, "buffer", {}, {
+        logger,
+        reuploadRequest: sock.updateMediaMessage,
+      })) as Buffer;
+      return buf.length > 0 && buf.length <= 8 * 1024 * 1024 ? buf.toString("base64") : "";
+    } catch {
+      return "";
+    }
+  };
+}
+
 function extrairTimestampMs(raw: unknown): number {
   if (typeof raw === "number" && raw > 0) return raw > 1e12 ? raw : raw * 1000;
   if (typeof raw === "bigint") {
@@ -290,11 +309,14 @@ async function processarMensagemGrupoEspelhado(item: MsgCache, aoVivo = false) {
     /\b[A-Z]{3,}[0-9]{1,}[A-Z0-9]*\b/.test(texto);
 
   if (temLink) {
+    // A foto do grupo so entra na oferta se a pagina da loja nao entregar uma (a API decide)
+    const imagemBase64 = (await item.baixarFoto?.()) || "";
     const ok = await enviarEspelho(`${APP_URL}/api/v1/ofertas`, {
       method: "POST",
       headers: CABECALHOS_PAINEL,
       body: JSON.stringify({
         texto,
+        ...(imagemBase64 ? { imagem_base64: imagemBase64 } : {}),
         disparar: false,
         espelho_ao_vivo: aoVivo,
         origem_label: origemLabel,
@@ -658,6 +680,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
           jid,
           texto,
           timestampMs: extrairTimestampMs(msg.messageTimestamp),
+          baixarFoto: fotoDaMensagem(msg, s),
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
@@ -698,6 +721,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
           jid,
           texto,
           timestampMs: extrairTimestampMs(msg.messageTimestamp),
+          baixarFoto: fotoDaMensagem(msg, s),
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
