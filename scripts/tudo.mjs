@@ -79,7 +79,10 @@ if (producao && !fs.existsSync(path.join(raiz, ".next", "BUILD_ID"))) {
 console.log(
   `[tudo] Subindo pega-oferta ${producao ? "(PRODUCAO)" : "(desenvolvimento)"}: Web + WhatsApp QR + Coletor 20s + Piloto Automatico...`
 );
-subir("web", "npm", ["run", producao ? "start" : "dev"], raiz);
+// PEGA_HOST=0.0.0.0 no Docker: o proxy (Traefik/Caddy) chega ao container por outra interface, nao por 127.0.0.1.
+const hostWeb = process.env.PEGA_HOST || "127.0.0.1";
+if (producao) subir("web", "npx", ["next", "start", "-H", hostWeb], raiz);
+else subir("web", "npm", ["run", "dev"], raiz);
 
 if (fs.existsSync(path.join(waDir, "node_modules"))) {
   subir("whatsapp", "npm", ["start"], waDir, true);

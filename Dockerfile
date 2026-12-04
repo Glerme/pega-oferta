@@ -13,6 +13,7 @@ ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
 RUN npm run build
 
 ENV NODE_ENV=production
+ENV PEGA_HOST=0.0.0.0
 ENV WHATSAPP_DATA_DIR=/app/whatsapp-dados
 EXPOSE 3000
 CMD ["npm", "run", "tudo"]
