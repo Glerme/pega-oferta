@@ -7,6 +7,7 @@ import { Gaveta } from "@/components/ui/gaveta";
 function Formulario({ aoFechar }: { aoFechar: () => void }) {
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
+  const [falhaCarga, setFalhaCarga] = useState(false);
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const [palavras, setPalavras] = useState("");
   const [substituto, setSubstituto] = useState("");
@@ -21,7 +22,7 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
         setSubstituto(config.substituto_palavras ?? "");
         setBloquearSemImagem(!!config.bloquear_sem_imagem);
       })
-      .catch(() => setAviso({ ok: false, texto: "Não consegui carregar a configuração." }))
+      .catch(() => setFalhaCarga(true))
       .finally(() => setCarregando(false));
   }, []);
 
@@ -52,6 +53,13 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
   const ajuda = "mt-1.5 text-xs text-tinta-3";
 
   if (carregando) return <p className="text-sm text-tinta-3">Carregando...</p>;
+  // Sem o GET o formulário estaria vazio e Salvar apagaria o que já está salvo.
+  if (falhaCarga)
+    return (
+      <p role="alert" className="rounded-[10px] bg-erro-suave px-3 py-2 text-sm font-medium text-erro">
+        Não consegui carregar a configuração. Feche e abra de novo.
+      </p>
+    );
 
   return (
     <form onSubmit={salvar} className="space-y-5">
@@ -110,7 +118,7 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
       {aviso && (
         <p
           role={aviso.ok ? "status" : "alert"}
-          className={`rounded-[10px] px-3 py-2 text-sm font-medium ${aviso.ok ? "bg-sucesso-suave text-sucesso" : "bg-alerta-suave text-erro"}`}
+          className={`rounded-[10px] px-3 py-2 text-sm font-medium ${aviso.ok ? "bg-ok-suave text-ok" : "bg-erro-suave text-erro"}`}
         >
           {aviso.texto}
         </p>
