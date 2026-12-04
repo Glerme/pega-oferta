@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { EnderecoBloqueado, fetchConexao } from "@/lib/rede-segura";
 import { getDb, type Conexao } from "@/lib/db";
 
 export async function POST(req: Request) {
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, detalhe: "Preencha URL, instancia e apikey." });
       }
       const base = cnx.endpoint.replace(/\/+$/, "");
-      const res = await fetch(`${base}/instance/connectionState/${encodeURIComponent(cnx.instancia)}`, {
+      const res = await fetchConexao(`${base}/instance/connectionState/${encodeURIComponent(cnx.instancia)}`, {
         headers: { apikey: cnx.token },
       });
       const ok = res.ok;
@@ -75,7 +76,10 @@ export async function POST(req: Request) {
     }
 
     if (cnx.endpoint) {
-      const res = await fetch(cnx.endpoint, { method: "HEAD" }).catch(() => null);
+      const res = await fetchConexao(cnx.endpoint, { method: "HEAD" }).catch((e) => (e instanceof EnderecoBloqueado ? "bloqueado" as const : null));
+      if (res === "bloqueado") {
+        return NextResponse.json({ ok: false, detalhe: "Endereço local ou da rede interna bloqueado. Se a sua API roda na sua rede, coloque PEGA_PERMITIR_ENDPOINT_LOCAL=1 no .env e reinicie." });
+      }
       const ok = Boolean(res);
       db.prepare("UPDATE conexoes SET ultimo_status = ? WHERE id = ?").run(
         ok ? "conectada" : "erro",
@@ -92,7 +96,7 @@ export async function POST(req: Request) {
     db.prepare("UPDATE conexoes SET ultimo_status = 'erro' WHERE id = ?").run(cnx.id);
     return NextResponse.json({
       ok: false,
-      detalhe: err instanceof Error ? err.message : "Erro ao testar conexao.",
+      detalhe: err instanceof EnderecoBloqueado ? "Endereço local ou da rede interna bloqueado. Se a sua API roda na sua rede, coloque PEGA_PERMITIR_ENDPOINT_LOCAL=1 no .env e reinicie." : err instanceof Error ? err.message : "Erro ao testar conexao.",
     });
   }
 }

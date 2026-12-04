@@ -148,6 +148,9 @@ export default function FontesPage() {
   const [gavetaExtensao, setGavetaExtensao] = useState(false);
   const [abaBiblioteca, setAbaBiblioteca] = useState<"gratuitas" | "apis" | "ferramentas">("gratuitas");
   const [ativandoLote, setAtivandoLote] = useState(false);
+  const [terceirosLiberadas, setTerceirosLiberadas] = useState<boolean | null>(null);
+  const [cienteTerceiros, setCienteTerceiros] = useState(false);
+  const [salvandoTerceiros, setSalvandoTerceiros] = useState(false);
   const [nichoCatalogo, setNichoCatalogo] = useState<string>("todos");
 
   // Config Awin direto na interface (zero .env!)
@@ -234,11 +237,16 @@ export default function FontesPage() {
   ];
 
   const carregar = useCallback(async () => {
-    const [resF, resWa, resCfg] = await Promise.all([
+    const [resF, resWa, resCfg, resTermos] = await Promise.all([
       fetch("/api/fontes"),
       fetch("/api/whatsapp/baileys").catch(() => null),
       fetch("/api/config").catch(() => null),
+      fetch("/api/termos").catch(() => null),
     ]);
+    if (resTermos && resTermos.ok) {
+      const dt = (await resTermos.json()) as { fontes_terceiros?: boolean };
+      setTerceirosLiberadas(Boolean(dt.fontes_terceiros));
+    }
     const df = (await resF.json()) as { fontes: Fonte[] };
     setFontes(df.fontes || []);
 
@@ -267,6 +275,27 @@ export default function FontesPage() {
   useEffect(() => {
     carregar();
   }, [carregar]);
+
+  async function definirTerceiros(liberar: boolean) {
+    setSalvandoTerceiros(true);
+    try {
+      const res = await fetch("/api/termos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "fontes_terceiros", liberar, ciente: liberar ? cienteTerceiros : undefined }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { fontes_terceiros?: boolean; erro?: string };
+      if (res.ok) {
+        setTerceirosLiberadas(Boolean(d.fontes_terceiros));
+        setCienteTerceiros(false);
+        setAviso(liberar ? "Fontes de sites de terceiros ligadas." : "Fontes de sites de terceiros desligadas.");
+      } else {
+        setAviso(d.erro || "Não foi possível salvar.");
+      }
+    } finally {
+      setSalvandoTerceiros(false);
+    }
+  }
 
   async function alternarGrupoEspelho(jid: string) {
     const proximo = espelhados.includes(jid)
@@ -365,13 +394,20 @@ export default function FontesPage() {
     }
   }
 
+  /** "@canal" vira o link do canal; o resto vai como foi digitado (com https:// se faltar). */
+  function urlDaFonte(valor: string) {
+    const v = valor.trim();
+    if (/^@[A-Za-z][A-Za-z0-9_]{3,31}$/.test(v)) return `https://t.me/${v.slice(1)}`;
+    return /^https?:\/\//i.test(v) ? v : `https://${v}`;
+  }
+
   async function adicionarRss(e: React.FormEvent) {
     e.preventDefault();
     if (!rssNome.trim() || !rssUrl.trim()) return;
     await fetch("/api/fontes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nome: rssNome.trim(), tipo: "rss", url: rssUrl.trim(), intervalo_min: 15 }),
+      body: JSON.stringify({ nome: rssNome.trim(), tipo: "rss", url: urlDaFonte(rssUrl), intervalo_min: 15 }),
     });
     setRssNome("");
     setRssUrl("");
@@ -406,6 +442,53 @@ export default function FontesPage() {
           <Check className="h-4 w-4 shrink-0" />
           <span>{aviso}</span>
         </div>
+      )}
+
+      {/* FONTES DE SITES DE TERCEIROS: liga so com a confirmacao de responsabilidade (TERMOS.md, item 3) */}
+      {terceirosLiberadas !== null && (
+        <section className="caixa p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex min-w-0 max-w-[620px] items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rebaixo text-tinta">
+                <Shield className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-extrabold text-tinta">
+                  Fontes de sites de terceiros {terceirosLiberadas ? "· ligadas" : "· desligadas"}
+                </h2>
+                <p className="mt-1 text-sm text-tinta-2">
+                  As fontes por nicho e as fontes gerais leem ofertas públicas de agregadores, que não têm parceria com o pega-oferta.{" "}
+                  {terceirosLiberadas
+                    ? "Você confirmou que respeita os termos de uso desses sites. Se algum deles não permitir, desligue aqui."
+                    : "Enquanto estiverem desligadas, essas fontes não coletam nada, mesmo marcadas como ativas."}
+                </p>
+                {!terceirosLiberadas && (
+                  <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm text-tinta-2">
+                    <input
+                      type="checkbox"
+                      checked={cienteTerceiros}
+                      onChange={(e) => setCienteTerceiros(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                    />
+                    <span>
+                      Sou responsável por respeitar os termos de uso desses sites e não reproduzir conteúdo protegido deles (
+                      <Link href="/termos" className="font-semibold text-tinta underline">Termos, item 3</Link>
+                      ).
+                    </span>
+                  </label>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => definirTerceiros(!terceirosLiberadas)}
+              disabled={salvandoTerceiros || (!terceirosLiberadas && !cienteTerceiros)}
+              className={`${terceirosLiberadas ? "btn-secundario" : "btn-primario"} shrink-0 disabled:opacity-50`}
+            >
+              {salvandoTerceiros ? "Salvando..." : terceirosLiberadas ? "Desligar" : "Ligar"}
+            </button>
+          </div>
+        </section>
       )}
 
       {/* GUIA VISUAL: COMO AS GRANDES OPERAÇÕES FAZEM (RATARIA vs OFICIAL) */}
@@ -960,8 +1043,8 @@ export default function FontesPage() {
       <Gaveta
         aberta={gavetaRss}
         onFechar={() => setGavetaRss(false)}
-        titulo="Adicionar fonte RSS ou Site"
-        subtitulo="Cole a URL do feed XML/Atom para importar automaticamente."
+        titulo="Adicionar fonte RSS, Site ou Telegram"
+        subtitulo="Cole a URL do feed XML/Atom ou o link de um canal público do Telegram (t.me/nome)."
       >
         <form onSubmit={adicionarRss} className="space-y-4">
           <div>
@@ -975,15 +1058,18 @@ export default function FontesPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-tinta-2">URL do feed</label>
+            <label className="mb-1 block text-xs font-semibold text-tinta-2">URL do feed ou canal do Telegram</label>
             <input
               required
-              type="url"
               value={rssUrl}
               onChange={(e) => setRssUrl(e.target.value)}
-              placeholder="https://..."
+              placeholder="https://... ou https://t.me/nome-do-canal"
               className="campo font-mono text-xs"
             />
+            <p className="mt-1.5 text-[11px] leading-relaxed text-tinta-3">
+              Telegram: só canal público, lido pela prévia da web, sem login e sem número. Grupo e canal
+              privado não funcionam. Reaproveitar ofertas de canal de outra pessoa é responsabilidade sua (Termos de uso).
+            </p>
           </div>
           <button
             type="submit"

@@ -3,6 +3,7 @@
 import type React from "react";
 
 import Link from "next/link";
+import { aplicarTema, useTema } from "./tema";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AvatarLogo } from "@/components/ui/avatar-logo";
@@ -17,7 +18,10 @@ import {
   HeartHandshake,
   Sun,
   Moon,
+  ChevronDown,
   ChevronLeft,
+  SlidersHorizontal,
+  TrendingUp,
   Menu as MenuIcon,
   Users,
   GitBranch,
@@ -25,6 +29,7 @@ import {
   Crosshair,
   MessageCircle,
   Send,
+  Share2,
   UserCog,
   Megaphone,
   X,
@@ -50,7 +55,6 @@ interface SidebarProps {
   logoUrl?: string;
 }
 
-type TemaEscolha = "claro" | "escuro";
 
 function formatarNumeroWa(num?: string | null): string {
   if (!num) return "";
@@ -94,48 +98,12 @@ function useRecolhido() {
 }
 
 function BotaoTemaLua() {
-  const [escuro, setEscuro] = useState(false);
-
-  useEffect(() => {
-    try {
-      const salvo = localStorage.getItem("pega-oferta:tema");
-      const prefEscuro =
-        salvo === "escuro" ||
-        (salvo !== "claro" &&
-          typeof window !== "undefined" &&
-          window.matchMedia("(prefers-color-scheme: dark)").matches);
-      setEscuro(prefEscuro);
-      if (salvo === "claro" || salvo === "escuro") {
-        document.documentElement.setAttribute("data-tema", salvo);
-      }
-    } catch {
-      /* sem storage */
-    }
-  }, []);
-
-  function alternar() {
-    const proximo: TemaEscolha = escuro ? "claro" : "escuro";
-    const root = document.documentElement;
-    root.classList.add("trocando-tema");
-    root.setAttribute("data-tema", proximo);
-    void root.offsetHeight;
-    setEscuro(!escuro);
-    try {
-      localStorage.setItem("pega-oferta:tema", proximo);
-    } catch {
-      /* sem storage */
-    }
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        root.classList.remove("trocando-tema");
-      });
-    });
-  }
-
+  const tema = useTema();
+  const escuro = tema === "escuro";
   return (
     <button
       type="button"
-      onClick={alternar}
+      onClick={() => aplicarTema(escuro ? "claro" : "escuro")}
       aria-label={escuro ? "Mudar para tema claro" : "Mudar para tema escuro"}
       title={escuro ? "Tema claro" : "Tema escuro"}
       className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-tinta-2 transition hover:bg-rebaixo hover:text-tinta"
@@ -198,6 +166,138 @@ interface MenuItem {
   conta?: number;
   pendencia?: boolean;
   externo?: boolean;
+  /** Submenu: aparece embaixo do item, com uma linha guia. */
+  filhos?: Array<{ href: string; label: string; icon?: React.ComponentType<{ className?: string }>; novo?: boolean }>;
+}
+
+/** Um item do menu. Com filhos, vira um grupo que abre e fecha, com os filhos numa arvore. */
+function ItemMenu({
+  item,
+  mini,
+  pathname,
+  ativo,
+  pedagioPendente,
+}: {
+  item: MenuItem;
+  mini: boolean;
+  pathname: string;
+  ativo: boolean;
+  pedagioPendente: boolean;
+}) {
+  const Icon = item.icon;
+  const temFilhos = Boolean(item.filhos?.length) && !mini;
+  const [aberto, setAberto] = useState(ativo);
+  // Entrou numa pagina do grupo: abre sozinho
+  useEffect(() => {
+    if (ativo) setAberto(true);
+  }, [ativo]);
+  // Com filhos, quem acende e o filho; o pai so fica em destaque
+  const cartao = ativo && !temFilhos;
+
+  const link = (
+    <Link
+      href={item.href}
+      target={item.externo ? "_blank" : undefined}
+      title={mini ? item.label : undefined}
+      aria-current={cartao ? "page" : undefined}
+      className={`group relative flex min-h-[40px] flex-1 items-center gap-2.5 rounded-[12px] px-2 py-1.5 text-[13.5px] transition ${
+        mini ? "justify-center px-0" : ""
+      } ${
+        cartao
+          ? "bg-superficie font-bold text-tinta shadow-[var(--sombra)]"
+          : ativo
+            ? "font-bold text-tinta hover:bg-rebaixo/70"
+            : "font-medium text-tinta-2 hover:bg-rebaixo/70 hover:text-tinta"
+      }`}
+    >
+      {cartao && !mini && (
+        <span aria-hidden className="absolute left-0 top-1/2 h-5 w-[3.5px] -translate-y-1/2 rounded-r-full bg-fogo" />
+      )}
+      <span
+        className={`grid h-7 w-7 shrink-0 place-items-center rounded-[8px] transition group-hover:scale-105 ${
+          ativo && temFilhos ? "ring-2 ring-[color:var(--fogo)]/25" : ""
+        }`}
+        style={{ backgroundColor: item.corBg, color: item.corFg }}
+      >
+        <Icon className="h-[15px] w-[15px]" />
+      </span>
+
+      {!mini && <span className="flex-1 truncate">{item.label}</span>}
+
+      {!mini && item.href === "/pedagio" && pedagioPendente && <Cancela />}
+      {mini && item.href === "/pedagio" && pedagioPendente && (
+        <span className="pulso-pedagio absolute right-1 top-1 h-2 w-2 rounded-full bg-[#e3ad35]" />
+      )}
+
+      {!mini && item.conta !== undefined && item.conta > 0 && (
+        <span className="num grid min-w-[20px] place-items-center rounded-full bg-rebaixo px-1.5 py-0.5 text-[11px] font-bold leading-none text-tinta-2">
+          {item.conta}
+        </span>
+      )}
+    </Link>
+  );
+
+  if (!temFilhos) return link;
+
+  const filhos = item.filhos || [];
+  return (
+    <div>
+      <div className="flex items-center gap-0.5">
+        {link}
+        <button
+          type="button"
+          onClick={() => setAberto((a) => !a)}
+          aria-expanded={aberto}
+          aria-label={aberto ? `Fechar ${item.label}` : `Abrir ${item.label}`}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-tinta-3 transition hover:bg-rebaixo/70 hover:text-tinta"
+        >
+          <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${aberto ? "" : "-rotate-90"}`} />
+        </button>
+      </div>
+      {/* Altura animada: a grade vai de 0fr a 1fr */}
+      <div className={`grid transition-[grid-template-rows] duration-200 ease-out ${aberto ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+        <ul className="min-h-0 overflow-hidden" aria-label={item.label}>
+          {filhos.map((f, i) => {
+            const filhoAtivo = pathname === f.href;
+            const ultimo = i === filhos.length - 1;
+            const IconeFilho = f.icon;
+            return (
+              <li key={f.href} className="relative ml-[22px] pl-[16px] pt-1">
+                {/* Arvore: cotovelo arredondado ate o filho; a linha segue se tiver mais filhos */}
+                <span
+                  aria-hidden
+                  className={`absolute left-0 top-0 h-[calc(50%+2px)] w-[12px] rounded-bl-[9px] border-b-[1.5px] border-l-[1.5px] transition-colors ${
+                    filhoAtivo ? "border-fogo" : "border-linha-forte"
+                  }`}
+                />
+                {!ultimo && <span aria-hidden className="absolute bottom-0 left-0 top-0 border-l-[1.5px] border-linha-forte" />}
+                <Link
+                  href={f.href}
+                  tabIndex={aberto ? undefined : -1}
+                  aria-current={filhoAtivo ? "page" : undefined}
+                  className={`group flex h-9 items-center gap-2 rounded-[10px] px-2.5 text-[13px] transition ${
+                    filhoAtivo
+                      ? "bg-superficie font-bold text-tinta shadow-[var(--sombra)] ring-1 ring-linha"
+                      : "font-medium text-tinta-3 hover:bg-rebaixo/70 hover:text-tinta"
+                  }`}
+                >
+                  {IconeFilho && (
+                    <IconeFilho
+                      className={`h-[14px] w-[14px] shrink-0 transition-colors ${filhoAtivo ? "text-fogo" : "text-tinta-3 group-hover:text-tinta-2"}`}
+                    />
+                  )}
+                  <span className="truncate">{f.label}</span>
+                  {f.novo && !filhoAtivo && (
+                    <span className="ml-auto rounded-full bg-fogo-suave px-1.5 py-px text-[10px] font-bold text-fogo">novo</span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
 }
 
 export function Sidebar({
@@ -265,6 +365,10 @@ export function Sidebar({
           icon: Activity,
           corBg: "var(--sec-esteira-bg)",
           corFg: "var(--sec-esteira-fg)",
+          filhos: [
+            { href: "/fila", label: "Esteira dos grupos", icon: MessageCircle },
+            { href: "/fila/redes", label: "Regras das redes", icon: SlidersHorizontal },
+          ],
         },
       ],
     },
@@ -277,6 +381,20 @@ export function Sidebar({
           icon: GitBranch,
           corBg: "var(--sec-grupos-bg)",
           corFg: "var(--sec-grupos-fg)",
+        },
+        {
+          href: "/redes",
+          label: "Outras Redes",
+          icon: Share2,
+          corBg: "var(--sec-redes-bg)",
+          corFg: "var(--sec-redes-fg)",
+        },
+        {
+          href: "/rastreamento",
+          label: "Rastreamento",
+          icon: TrendingUp,
+          corBg: "var(--sec-rastreio-bg)",
+          corFg: "var(--sec-rastreio-fg)",
         },
         {
           href: "/cupons",
@@ -403,7 +521,6 @@ export function Sidebar({
             </span>
           )}
         </Link>
-        {!mini && <BotaoTemaLua />}
       </div>
 
       {/* Card da conta / operação */}
@@ -476,57 +593,16 @@ export function Sidebar({
               </p>
             )}
             <div className="space-y-1">
-              {grupo.itens.map((item) => {
-                const Icon = item.icon;
-                const ativo = !item.externo && isAtivo(item.href);
-
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    target={item.externo ? "_blank" : undefined}
-                    title={mini ? item.label : undefined}
-                    className={`group relative flex min-h-[40px] items-center gap-2.5 rounded-[12px] px-2 py-1.5 text-[13.5px] transition ${
-                      mini ? "justify-center px-0" : ""
-                    } ${
-                      ativo
-                        ? "bg-superficie font-bold text-tinta shadow-[var(--sombra)]"
-                        : "font-medium text-tinta-2 hover:bg-rebaixo/70 hover:text-tinta"
-                    }`}
-                  >
-                    {/* Barrinha laranja à esquerda no item ativo */}
-                    {ativo && !mini && (
-                      <span
-                        aria-hidden
-                        className="absolute left-0 top-1/2 h-5 w-[3.5px] -translate-y-1/2 rounded-r-full bg-fogo"
-                      />
-                    )}
-
-                    {/* Ícone dentro de quadradinho colorido */}
-                    <span
-                      className="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] transition"
-                      style={{ backgroundColor: item.corBg, color: item.corFg }}
-                    >
-                      <Icon className="h-[15px] w-[15px]" />
-                    </span>
-
-                    {!mini && <span className="flex-1 truncate">{item.label}</span>}
-
-                    {!mini && item.href === "/pedagio" && pedagioPendente && <Cancela />}
-                    {mini && item.href === "/pedagio" && pedagioPendente && (
-                      <span className="pulso-pedagio absolute right-1 top-1 h-2 w-2 rounded-full bg-[#e3ad35]" />
-                    )}
-
-                    {!mini && item.conta !== undefined && item.conta > 0 && (
-                      <span
-                        className="num grid min-w-[20px] place-items-center rounded-full bg-rebaixo px-1.5 py-0.5 text-[11px] font-bold leading-none text-tinta-2"
-                      >
-                        {item.conta}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
+              {grupo.itens.map((item) => (
+                <ItemMenu
+                  key={item.href}
+                  item={item}
+                  mini={mini}
+                  pathname={pathname}
+                  ativo={!item.externo && isAtivo(item.href)}
+                  pedagioPendente={pedagioPendente}
+                />
+              ))}
             </div>
           </div>
         ))}
@@ -538,9 +614,7 @@ export function Sidebar({
           mini ? "flex justify-center px-2" : "flex items-center justify-between"
         }`}
       >
-        {mini ? (
-          <BotaoTemaLua />
-        ) : (
+        {mini ? null : (
           <>
             <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-tinta-3">
               Projeto aberto

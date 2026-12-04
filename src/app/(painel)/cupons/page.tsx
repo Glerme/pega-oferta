@@ -258,9 +258,17 @@ export default function CuponsPage() {
           link_cupom: linkCupom.trim(),
         }),
       });
-      const d = (await res.json()) as { ok?: boolean; enviados?: number; total?: number; erro?: string };
+      const d = (await res.json()) as {
+        ok?: boolean;
+        enviados?: number;
+        total?: number;
+        erro?: string;
+        simulado?: boolean;
+      };
       setAviso(
-        d.ok
+        d.ok && d.simulado
+          ? `Modo teste: cupom ${cupomDisparo.codigo} só simulado, nada saiu nos grupos.`
+          : d.ok
           ? `Cupom ${cupomDisparo.codigo} enviado com arte para ${d.enviados}/${d.total} grupo(s)!`
           : d.erro || "Falha ao disparar cupom."
       );

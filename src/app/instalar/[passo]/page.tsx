@@ -9,7 +9,7 @@ import { ArrowRight, Check, QrCode, Radio, Save, Sparkles } from "lucide-react";
 const PASSOS = [
   { id: "whatsapp", nome: "WhatsApp" },
   { id: "afiliados", nome: "Afiliados" },
-  { id: "fontes", nome: "Fontes BR" },
+  { id: "fontes", nome: "Fontes" },
   { id: "pronto", nome: "Pronto" },
 ] as const;
 
@@ -43,18 +43,26 @@ export default function PassoOnboardingPage() {
   const [shopeeId, setShopeeId] = useState("");
   const [salvandoTags, setSalvandoTags] = useState(false);
   const [tagsSalvas, setTagsSalvas] = useState(false);
+  const [erroTags, setErroTags] = useState("");
 
   // Estado Fontes
   const [fontesAtivas, setFontesAtivas] = useState(0);
   const [urlsAtivas, setUrlsAtivas] = useState<string[]>([]);
   const [ativandoFontes, setAtivandoFontes] = useState(false);
+  const [terceirosLiberadas, setTerceirosLiberadas] = useState(false);
+  const [cienteTerceiros, setCienteTerceiros] = useState(false);
 
   const carregar = useCallback(async () => {
-    const [resWa, resMarcas, resFontes] = await Promise.all([
+    const [resWa, resMarcas, resFontes, resTermos] = await Promise.all([
       fetch("/api/whatsapp/baileys").catch(() => null),
       fetch("/api/marcas").catch(() => null),
       fetch("/api/fontes").catch(() => null),
+      fetch("/api/termos").catch(() => null),
     ]);
+    if (resTermos && resTermos.ok) {
+      const t = (await resTermos.json()) as { fontes_terceiros?: boolean };
+      setTerceirosLiberadas(Boolean(t.fontes_terceiros));
+    }
     if (resWa && resWa.ok) {
       const w = (await resWa.json()) as { estado?: string; numero?: string | null; qr?: string | null };
       setWaEstado(w.estado || "desconectado");
@@ -110,7 +118,7 @@ export default function PassoOnboardingPage() {
     if (!marcaId) return;
     setSalvandoTags(true);
     try {
-      await fetch(`/api/marcas/${marcaId}`, {
+      const res = await fetch(`/api/marcas/${marcaId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -119,18 +127,31 @@ export default function PassoOnboardingPage() {
           shopee_id: shopeeId.trim(),
         }),
       });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { erro?: string };
+        setErroTags(d.erro || "Não foi possível salvar as tags.");
+        setTagsSalvas(false);
+        return;
+      }
+      setErroTags("");
       setTagsSalvas(true);
     } finally {
       setSalvandoTags(false);
     }
   }
 
-  const pacoteAtivo = PACOTE_GRATUITO.every((f) => urlsAtivas.includes(chaveUrl(f.url)));
+  const pacoteAtivo = terceirosLiberadas && PACOTE_GRATUITO.every((f) => urlsAtivas.includes(chaveUrl(f.url)));
 
   async function ativarPacoteGratuito() {
-    if (pacoteAtivo) return;
+    if (pacoteAtivo || !cienteTerceiros) return;
     setAtivandoFontes(true);
     try {
+      // Fontes de sites de terceiros: liga so com a confirmacao de responsabilidade (TERMOS.md, item 3)
+      await fetch("/api/termos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "fontes_terceiros", liberar: true, ciente: true }),
+      }).catch(() => {});
       for (const f of PACOTE_GRATUITO.filter((p) => !urlsAtivas.includes(chaveUrl(p.url)))) {
         await fetch("/api/fontes", {
           method: "POST",
@@ -147,7 +168,7 @@ export default function PassoOnboardingPage() {
   const feito: Record<PassoId, boolean> = {
     whatsapp: waEstado === "conectado",
     afiliados: Boolean(amazonTag || mlTag || shopeeId || tagsSalvas),
-    fontes: fontesAtivas > 0,
+    fontes: fontesAtivas > 0 && terceirosLiberadas,
     pronto: false,
   };
 
@@ -294,6 +315,7 @@ export default function PassoOnboardingPage() {
                     className="campo font-mono text-sm"
                   />
                 </div>
+                {erroTags && <p className="text-sm font-semibold text-fogo">{erroTags}</p>}
                 <button
                   type="submit"
                   disabled={salvandoTags}
@@ -310,11 +332,27 @@ export default function PassoOnboardingPage() {
             <section className="caixa p-6 sm:p-8">
               <p className="sobrelinha">PASSO 4 DE 5 · CAPTAÇÃO</p>
               <h1 className="display mt-1 text-2xl font-extrabold text-tinta">
-                Ative fontes gratuitas do Brasil
+                Fontes de ofertas (opcional)
               </h1>
               <p className="mt-1.5 text-sm text-tinta-2">
-                Seu painel já vem com fontes de todos os nichos (Tech, Casa, Beleza, Moda, Fitness, Pet, Mercado e mais). Com 1 clique você garante também Promobit (Ofertas + Cupons) e Pechinchou. Só entra oferta com link oficial da loja (Amazon, Mercado Livre, Shopee, AliExpress) e a sua tag.
+                O pega-oferta pode ler ofertas públicas de agregadores (sites de terceiros), separadas por nicho. Elas vêm desligadas: só funcionam se você ligar. Só entra oferta com link oficial da loja (Amazon, Mercado Livre, Shopee, AliExpress) e a sua tag.
               </p>
+
+              {!pacoteAtivo && (
+                <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-[14px] border border-linha bg-fundo/70 p-4 text-sm text-tinta-2">
+                  <input
+                    type="checkbox"
+                    checked={cienteTerceiros}
+                    onChange={(e) => setCienteTerceiros(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                  />
+                  <span>
+                    Entendo que essas fontes são <strong className="text-tinta">sites de terceiros</strong>, sem parceria com o pega-oferta, e que sou responsável por respeitar os termos de uso deles (
+                    <a href="/termos" target="_blank" rel="noopener" className="font-semibold text-tinta underline">Termos, item 3</a>
+                    ).
+                  </span>
+                </label>
+              )}
 
               <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-linha bg-fundo/70 p-5">
                 <div className="flex items-center gap-3">
@@ -332,7 +370,7 @@ export default function PassoOnboardingPage() {
                 </div>
                 <button
                   type="button"
-                  disabled={ativandoFontes || pacoteAtivo}
+                  disabled={ativandoFontes || pacoteAtivo || !cienteTerceiros}
                   onClick={ativarPacoteGratuito}
                   className={`inline-flex h-10 items-center gap-2 rounded-[10px] px-4 text-xs font-semibold disabled:cursor-default ${
                     pacoteAtivo
@@ -342,7 +380,7 @@ export default function PassoOnboardingPage() {
                 >
                   {pacoteAtivo ? <Check className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
                   <span>
-                    {pacoteAtivo ? "Pacote ativo" : ativandoFontes ? "Ativando..." : "Ativar pacote gratuito BR"}
+                    {pacoteAtivo ? "Fontes ligadas" : ativandoFontes ? "Ligando..." : "Ligar fontes de terceiros"}
                   </span>
                 </button>
               </div>
@@ -364,7 +402,7 @@ export default function PassoOnboardingPage() {
                   {[
                     { id: "whatsapp" as PassoId, nome: "WhatsApp QR Code", falta: "conecte para espelhar e disparar" },
                     { id: "afiliados" as PassoId, nome: "Tags de Afiliado", falta: "sem tag o link sai sem comissão" },
-                    { id: "fontes" as PassoId, nome: "Fontes Gratuitas BR", falta: "ative para puxar ofertas no automático" },
+                    { id: "fontes" as PassoId, nome: "Fontes de ofertas", falta: "ligue para puxar ofertas no automático" },
                   ].map((item) => (
                     <li key={item.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
                       <div className="flex items-center gap-2.5">

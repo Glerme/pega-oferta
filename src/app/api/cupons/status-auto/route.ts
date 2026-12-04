@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDbV3, type Cupom } from "@/lib/db-v3";
+import { pareceCodigoCupom } from "@/lib/parser";
 
 export const dynamic = "force-dynamic";
 
@@ -17,9 +18,10 @@ export async function POST(req: Request) {
 
   // 1. Se veio codigo explicito ou encontrado no texto, atualiza esse cupom exato
   const codigoExplicito = (body.codigo || "").trim().toUpperCase();
+  const citado = texto.match(/(?:cupom|c[oó]digo)[:\s*`"'#-]+([A-Za-z0-9_-]{3,22})\b/i)?.[1] || "";
   const matchCod =
     codigoExplicito ||
-    texto.match(/(?:cupom|c[oó]digo)[:\s*`"'#-]+([A-Z0-9_-]{3,22})\b/i)?.[1]?.toUpperCase() ||
+    (pareceCodigoCupom(citado) ? citado.toUpperCase() : "") ||
     texto.match(/\b([A-Z]{2,}[0-9]{1,}[A-Z0-9]*)\b/)?.[1]?.toUpperCase() ||
     "";
 
@@ -33,8 +35,12 @@ export async function POST(req: Request) {
     }
   }
 
-  // 2. Se nao citou o codigo, tenta atualizar o cupom ativo mais recente da loja citada (ultimas 6h)
+  // 2. Nao citou o codigo: so mexe no cupom mais recente da loja quando a mensagem fala de CUPOM
+  //    e diz qual loja. "Esgotou" sobre um produto nao pode expirar um cupom qualquer.
   const loja = (body.loja || "").trim().toLowerCase();
+  if (!loja || !/\b(?:cupom|cupons|c[oó]digo)\b/i.test(texto)) {
+    return NextResponse.json({ ok: false, motivo: "Mensagem nao cita cupom e loja." });
+  }
   const seisHorasAtras = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
   const recente = loja
     ? (db

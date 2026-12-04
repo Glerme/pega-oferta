@@ -109,10 +109,12 @@ export default function CrmPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contato_id: c.id, oferta_id: oferta.id }),
       });
-      const d = (await res.json()) as { ok?: boolean; erro?: string };
+      const d = (await res.json()) as { ok?: boolean; erro?: string; simulado?: boolean };
       setAvisoEnvio(
         d.ok
-          ? `Alerta enviado no WhatsApp de ${c.nome}!`
+          ? d.simulado
+            ? `Modo teste: o alerta para ${c.nome} foi só simulado, nada saiu no WhatsApp.`
+            : `Alerta enviado no WhatsApp de ${c.nome}!`
           : d.erro || "Não foi possível enviar no WhatsApp agora."
       );
       await carregar();

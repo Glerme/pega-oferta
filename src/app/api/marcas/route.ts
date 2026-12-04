@@ -1,4 +1,4 @@
-import { normalizarTagMercadoLivre } from "@/lib/afiliado";
+import { erroTagMercadoLivre, normalizarTagMercadoLivre } from "@/lib/afiliado";
 import { NextResponse } from "next/server";
 import { getDb, gerarId, type Marca } from "@/lib/db";
 
@@ -15,6 +15,10 @@ export async function POST(req: Request) {
   const body = (await req.json()) as Partial<Marca>;
   if (!body.nome?.trim()) {
     return NextResponse.json({ erro: "Nome da marca obrigatorio." }, { status: 400 });
+  }
+  const erroMl = erroTagMercadoLivre(body.mercadolivre_tag);
+  if (body.mercadolivre_tag !== undefined && erroMl) {
+    return NextResponse.json({ erro: erroMl }, { status: 400 });
   }
 
   const id = gerarId("mrc");

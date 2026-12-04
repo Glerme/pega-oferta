@@ -1,4 +1,5 @@
 import { gerarId } from "./db";
+import { fetchSeguro } from "./rede-segura";
 import { getDbV3 } from "./db-v3";
 import { detectarLoja, USER_AGENT_MERCADOLIVRE } from "./afiliado";
 import { buscarImagemShopee } from "./shopee-api";
@@ -48,7 +49,7 @@ async function extrairMetadadosHtml(urlStr: string): Promise<MetadadosProduto> {
     const fetchHtml = (url: string, userAgent: string) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5000);
-      return fetch(url, {
+      return fetchSeguro(url, {
         redirect: "follow" as const,
         signal: controller.signal,
         headers: {
@@ -87,7 +88,7 @@ async function extrairMetadadosHtml(urlStr: string): Promise<MetadadosProduto> {
     if ((tituloGenerico(tituloNormalizado) || !temImagem) && uaRetry !== uaInicial) {
       try {
         const urlFinal = res.url;
-        const retry = await fetch(urlFinal, {
+        const retry = await fetchSeguro(urlFinal, {
           redirect: "manual",
           signal: AbortSignal.timeout(5000),
           headers: { "User-Agent": uaRetry, Accept: "text/html,application/xhtml+xml", "Accept-Language": "pt-BR,pt;q=0.9" },

@@ -166,13 +166,22 @@ export async function executarCicloAutomacao(forcar = false) {
   const temConexao = db.prepare("SELECT 1 FROM conexoes WHERE ativa = 1 LIMIT 1").get();
   if (cfg.disparar_aprovadas && temConexao) {
     const aprovadas = db
-      .prepare("SELECT id FROM ofertas WHERE status = 'aprovada' ORDER BY criado_em DESC LIMIT 3")
+      .prepare("SELECT id FROM ofertas WHERE status = 'aprovada' ORDER BY criado_em DESC LIMIT 20")
       .all() as unknown as Array<{ id: string }>;
     let viaConexao = 0;
     for (const o of aprovadas) {
+      if (viaConexao >= 3) break;
       const r = await dispararOferta(o.id);
-      if (!r.ok) break;
-      viaConexao++;
+      if (r.ok) {
+        viaConexao++;
+        continue;
+      }
+      // Link sem loja oficial ou sem a sua tag: essa oferta nunca vai sair, entao nao trava as outras
+      if (r.status === "erro" && /link oficial|SUA tag/i.test(r.detalhe)) {
+        db.prepare("UPDATE ofertas SET status = 'nova' WHERE id = ?").run(o.id);
+        continue;
+      }
+      break; // trava anti-ban ou conexao fora: tenta no proximo ciclo
     }
     enviosFeitos += viaConexao;
     notas.push(`Conexões: ${viaConexao}`);

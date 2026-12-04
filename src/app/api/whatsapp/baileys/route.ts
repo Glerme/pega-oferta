@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
+import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
+import { emModoTeste, MSG_MODO_TESTE } from "@/lib/disparador";
 
 const WA_URL = (process.env.WHATSAPP_URL || "http://127.0.0.1:4320").replace(/\/+$/, "");
-const WA_TOKEN = process.env.WHATSAPP_TOKEN || "";
+const ACOES = new Set(["conectar", "desconectar", "espelho", "enviar"]);
 
 function headers() {
-  return {
-    "Content-Type": "application/json",
-    ...(WA_TOKEN ? { "x-whatsapp-token": WA_TOKEN } : {}),
-  };
+  return { "Content-Type": "application/json", ...cabecalhosWhatsapp() };
 }
 
 export async function GET(req: Request) {
@@ -76,6 +75,13 @@ export async function POST(req: Request) {
     imagem_url?: string;
   };
   const acao = body.acao || "conectar";
+  if (!ACOES.has(acao)) {
+    return NextResponse.json({ erro: "Acao invalida." }, { status: 400 });
+  }
+
+  if (acao === "enviar" && emModoTeste()) {
+    return NextResponse.json({ ok: true, simulado: true, detalhe: MSG_MODO_TESTE });
+  }
 
   try {
     const res = await fetch(`${WA_URL}/${acao}`, {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb, getConfigOperacao } from "@/lib/db";
+import { inicioDoDiaISO } from "@/lib/disparador";
 
 export async function GET() {
   const db = getDb();
@@ -13,13 +14,11 @@ export async function GET() {
     `)
     .all();
 
-  const inicioHoje = new Date();
-  inicioHoje.setHours(0, 0, 0, 0);
   const hoje = db
     .prepare(
       "SELECT COUNT(*) as total FROM envios WHERE status IN ('enviado', 'simulado') AND criado_em >= ?"
     )
-    .get(inicioHoje.toISOString()) as { total: number };
+    .get(inicioDoDiaISO()) as { total: number };
 
   return NextResponse.json({
     envios,

@@ -1,5 +1,6 @@
 import { tickPilotoAutomatico } from "./lib/automacao";
 import { getDbGrupos, rodadaDeEnvios } from "./lib/grupos";
+import { religarLinksSemLoja } from "./lib/religar-links";
 
 // Prepara grupos/nichos e liga as fontes por nicho na primeira vez
 try {
@@ -11,6 +12,7 @@ try {
 const g = globalThis as typeof globalThis & {
   __pilotoTimer?: ReturnType<typeof setInterval>;
   __enviosTimer?: ReturnType<typeof setInterval>;
+  __linksTimer?: ReturnType<typeof setInterval>;
 };
 
 // Busca de ofertas: no ritmo que a pessoa configurou
@@ -29,4 +31,11 @@ if (!g.__enviosTimer) {
       })
       .catch(() => {});
   }, 20_000);
+}
+
+// Ofertas que cairam por link (encurtador novo, vitrine do ML): tenta de novo e devolve pra esteira
+if (!g.__linksTimer) {
+  g.__linksTimer = setInterval(() => {
+    religarLinksSemLoja().catch(() => {});
+  }, 60_000);
 }

@@ -115,7 +115,19 @@ export const NICHOS: Nicho[] = [
       "hot wheels", "carrinho de bebe", "mamadeira", "chupeta", "lenco umedecido", "berco", "cadeirinha",
       "fisher-price", "mega bloks",
     ],
-    fontes: [promobit("bebes-e-criancas", "Bebês e Crianças"), promobit("brinquedos-e-hobbies", "Brinquedos")],
+    fontes: [promobit("bebes-e-criancas", "Bebês e Crianças")],
+  },
+  {
+    id: "brinquedos",
+    nome: "Brinquedos",
+    palavras: [
+      "brinquedo", "lego", "boneca", "boneco", "barbie", "hot wheels", "nerf", "pelucia", "quebra-cabeca",
+      "quebra cabeca", "jogo de tabuleiro", "tabuleiro", "carrinho de controle", "pista de corrida",
+      "playmobil", "funko", "massinha", "play-doh", "slime", "beyblade", "pokemon", "patinete", "velotrol",
+      "triciclo", "fisher-price", "mega bloks", "hasbro", "mattel", "monopoly", "uno!", "cubo magico",
+      "dinossauro", "action figure", "miniatura", "kit de montar", "blocos de montar", "casinha de boneca",
+    ],
+    fontes: [promobit("brinquedos-e-hobbies", "Brinquedos e Hobbies")],
   },
   {
     id: "pet",

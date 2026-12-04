@@ -100,6 +100,17 @@ export default function OfertasPage() {
     if (data.contagem) setContagem(data.contagem);
   }, [statusFiltro, lojaFiltro, busca]);
 
+  // Bookmarklet: abre /ofertas?colar=<titulo + link> e ja deixa o texto pronto na gaveta
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const colar = params.get("colar");
+    if (colar) {
+      setTextoCola(colar.slice(0, 4000));
+      setGavetaAberta(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
+
   useEffect(() => {
     carregar();
     const id = window.setInterval(() => {

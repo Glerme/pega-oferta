@@ -1,10 +1,13 @@
 import { redirect } from "next/navigation";
+import { BarraTopo } from "@/components/layout/barra-topo";
 import { Sidebar } from "@/components/layout/sidebar";
 import { getConfigOperacao, getDb, type Conexao, type Fonte, type Marca, type Oferta } from "@/lib/db";
 import { tagValida } from "@/lib/afiliado";
 import { getDbV3, type CrmContato } from "@/lib/db-v3";
 import { getDbV4 } from "@/lib/db-v4";
 import { estaInstalado, usuarioAtual } from "@/lib/auth";
+import { termosAceitos } from "@/lib/termos";
+import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +22,10 @@ export default async function PainelLayout({
   }
   if (!(await usuarioAtual())) {
     redirect("/entrar");
+  }
+  // Termos novos (ou nunca aceitos): le e aceita antes de usar o painel
+  if (!termosAceitos()) {
+    redirect("/termos");
   }
   const db = getDb();
   const dbV3 = getDbV3();
@@ -63,7 +70,11 @@ export default async function PainelLayout({
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 500);
-    const r = await fetch("http://127.0.0.1:4320/status", { signal: ctrl.signal, cache: "no-store" });
+    const r = await fetch(`${(process.env.WHATSAPP_URL || "http://127.0.0.1:4320").replace(/\/+$/, "")}/status`, {
+      signal: ctrl.signal,
+      cache: "no-store",
+      headers: cabecalhosWhatsapp(),
+    });
     clearTimeout(t);
     if (r.ok) {
       const st = (await r.json()) as { estado?: string; numero?: string | null };
@@ -115,7 +126,8 @@ export default async function PainelLayout({
         logoUrl={config.logo_data_url}
       />
       <div className="conteudo-painel">
-        <main className="pagina-entra mx-auto w-full max-w-[1200px] px-4 pb-20 pt-7 sm:px-10 sm:pt-10">
+        <main className="pagina-entra mx-auto w-full max-w-[1200px] px-4 pb-20 pt-5 sm:px-10 sm:pt-7">
+          <BarraTopo ofertasPendentes={pendentes} />
           {children}
         </main>
       </div>

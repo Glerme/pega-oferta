@@ -246,6 +246,10 @@ export default function MarcasPage() {
         setAviso("Contas de afiliado e template salvos.");
         setGavetaEditar(false);
         await carregar();
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { erro?: string };
+        setAviso(d.erro || "Não foi possível salvar.");
+        setMsgExtracao({ tipo: "aviso", texto: d.erro || "Não foi possível salvar." });
       }
     } finally {
       setSalvando(false);

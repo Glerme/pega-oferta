@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
+import Link from "next/link";
 import {
   Check,
   CheckCircle2,
@@ -36,6 +37,7 @@ interface InstanciaBaileys {
   qr: string | null;
   numero: string | null;
   grupos_count?: number;
+  ultima_queda?: string;
 }
 
 interface StatusBaileys {
@@ -389,6 +391,11 @@ export default function ConexoesPage() {
                         ? ` · ${inst.grupos_count} grupo(s) em cache`
                         : ""}
                     </p>
+                    {inst.ultima_queda && (
+                      <p className={`mt-0.5 text-[11px] ${idx === 0 ? "text-white/70" : "text-tinta-3"}`}>
+                        {`Última queda: ${inst.ultima_queda}${inst.estado === "reconectando" ? " · voltando sozinho" : ""}`}
+                      </p>
+                    )}
                   </div>
 
                   <button
@@ -432,6 +439,18 @@ export default function ConexoesPage() {
           })}
         </div>
       </section>
+
+      {/* OUTRAS REDES: pagina propria */}
+      <Link
+        href="/redes"
+        className="caixa flex items-center justify-between gap-4 p-5 transition hover:bg-rebaixo"
+      >
+        <span>
+          <span className="display block text-base font-extrabold text-tinta">Instagram, X, Threads e outras redes</span>
+          <span className="text-xs text-tinta-3">Agora têm página própria: Outras Redes, no menu.</span>
+        </span>
+        <span className="shrink-0 text-sm font-semibold text-tinta">Abrir →</span>
+      </Link>
 
       {/* API & TOKENS PARA IAS, OPENBOT, N8N E MAKE */}
       <section className="caixa p-6">

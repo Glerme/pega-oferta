@@ -46,14 +46,33 @@ async function lerPagina() {
   }
 }
 
+/** Servidor fora desta maquina (VPS com dominio): pede permissao so para aquele endereco. */
+function pedirPermissaoServidor(servidor) {
+  let origem;
+  try {
+    origem = new URL(servidor).origin;
+  } catch {
+    return Promise.resolve(false);
+  }
+  if (/^http:\/\/(localhost|127\.0\.0\.1):3000$/.test(origem)) return Promise.resolve(true);
+  return chrome.permissions.request({ origins: [`${origem}/*`] });
+}
+
 async function enviar(disparar) {
   const status = document.getElementById("status");
-  const servidor = document.getElementById("servidor").value.replace(/\/+$/, "");
+  const servidor = document.getElementById("servidor").value.trim().replace(/\/+$/, "");
   const token = document.getElementById("token").value.trim();
+  // Precisa ser o primeiro passo do clique (o Chrome so mostra o pedido de permissao durante o clique)
+  const permitido = await pedirPermissaoServidor(servidor);
   await chrome.storage.local.set({ servidor, token });
+  if (!permitido) {
+    status.className = "status err";
+    status.textContent = "Sem permissao para acessar esse servidor.";
+    return;
+  }
   if (!token) {
     status.className = "status err";
-    status.textContent = "Cole o Token da API (crie em Conexões > API do Sistema & Tokens no painel do pega-oferta).";
+    status.textContent = "Cole o token de API do painel (Conexoes > Gerar token).";
     return;
   }
 
