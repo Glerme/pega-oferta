@@ -1,4 +1,5 @@
-import { getDb, getConfigOperacao, gerarId } from "@/lib/db";
+import { getDb, getConfigOperacao, gerarId, type Oferta } from "@/lib/db";
+import { formatarMoeda } from "@/lib/afiliado";
 import { getDbV3 } from "@/lib/db-v3";
 import { TEMPLATES_LANDING } from "@/lib/landing-templates";
 
@@ -68,25 +69,68 @@ export function getDestino(page: LandingPage, canal: "whatsapp" | "telegram") {
   return validarLink(canal === "whatsapp" ? page.whatsapp_link : page.telegram_link, canal);
 }
 
-export function renderLanding(html: string, page: LandingPage) {
+type OfertaLanding = { nome: string } & Pick<Oferta, "preco" | "preco_antigo" | "desconto_pct" | "imagem_url">;
+
+// Prova social leve: 1-2 ofertas reais já enviadas (mesmo status/ordem da /vitrine), com preço antigo maior que o atual.
+export function ofertasRecentesLanding(): OfertaLanding[] {
+  const db = getDb();
+  // nome_produto só existe após a migração v4, que a /lp não roda: só lê o esquema e cai para titulo.
+  const temNome = (db.prepare("PRAGMA table_info(ofertas)").all() as { name: string }[]).some((c) => c.name === "nome_produto");
+  return db.prepare(
+    `SELECT ${temNome ? "COALESCE(NULLIF(TRIM(nome_produto), ''), titulo)" : "titulo"} AS nome, preco, preco_antigo, desconto_pct, imagem_url FROM ofertas
+     WHERE status = 'enviada' AND exemplo = 0 AND preco > 0 AND preco_antigo > preco
+     ORDER BY criado_em DESC LIMIT 2`
+  ).all() as unknown as OfertaLanding[];
+}
+
+export function htmlOfertasLanding(ofertas: OfertaLanding[]) {
+  if (!ofertas.length) return "";
+  const cartoes = ofertas.map((o) => {
+    const desconto = o.desconto_pct || Math.round((1 - o.preco / o.preco_antigo!) * 100);
+    // Nunca data URI: só URL http(s) ou caminho local, carregada sem bloquear o CTA.
+    const img = /^(https?:\/\/|\/(?!\/))/i.test(o.imagem_url || "")
+      ? `<img src="${escapeHtml(o.imagem_url)}" alt="" width="56" height="56" loading="lazy" decoding="async">` : "";
+    return `<div class="po-of">${img}<div><b>${escapeHtml(o.nome)}</b>` +
+      `<s>${formatarMoeda(o.preco_antigo!)}</s><strong>${formatarMoeda(o.preco)}</strong><em>-${desconto}%</em></div></div>`;
+  }).join("");
+  return `<style>.po-ofertas{display:grid;gap:8px;margin-top:14px;text-align:left}.po-ofertas>p{font-size:12px;opacity:.75}` +
+    `.po-of{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid rgba(127,127,127,.3);border-radius:12px;background:rgba(127,127,127,.08)}` +
+    `.po-of img{width:56px;height:56px;border-radius:8px;object-fit:cover;flex-shrink:0;background:#fff}` +
+    `.po-of b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;line-height:1.3}` +
+    `.po-of s{font-size:12px;opacity:.65}.po-of strong{font-size:16px;margin:0 6px}` +
+    `.po-of em{font-style:normal;font-weight:800;font-size:12px;background:#facc15;color:#422006;padding:1px 6px;border-radius:99px}</style>` +
+    `<div class="po-ofertas"><p>Últimas ofertas enviadas no grupo</p>${cartoes}</div>`;
+}
+
+export function renderLanding(html: string, page: LandingPage, ofertas: OfertaLanding[] = ofertasRecentesLanding()) {
   const config = getConfigOperacao();
   const whatsapp = page.whatsapp_ativo ? "/lp/ir/whatsapp" : "";
   const telegram = page.telegram_ativo ? "/lp/ir/telegram" : "";
   const values: Record<string, string> = {
     nome: config.nome_vitrine?.trim() || "Promo Ninja",
     subtitulo: config.subtitulo_vitrine?.trim() || "Ofertas rápidas. Economia sempre.",
-    logo: config.logo_data_url || "/logos/promo-ninja.webp",
+    // Sempre a logo estática: a configurada (PNG base64) deixava a página com ~550 KB.
+    logo: "/logos/promo-ninja.webp",
     arroba: config.arroba_marca?.trim() || "@promoninja",
     whatsapp_link: whatsapp,
     telegram_link: telegram,
     vitrine_link: "/vitrine",
     ano: String(new Date().getFullYear()),
   };
+  // HTML já salvo não tem {{ofertas}}: entra logo após o container .btns do primeiro CTA do WhatsApp
+  // (sem div aninhada); sem esse container, logo após o próprio CTA (+ Telegram colado).
+  if (!html.includes("{{ofertas}}")) {
+    let feito = false;
+    html = html.replace(/<div class="[^"]*\bbtns\b[^"]*">(?:(?!<div)[\s\S])*?<\/div>/g, (bloco) =>
+      !feito && bloco.includes("{{#whatsapp}}") ? (feito = true, bloco + "{{ofertas}}") : bloco);
+    if (!feito) html = html.replace(/\{\{#whatsapp\}\}[\s\S]*?\{\{\/whatsapp\}\}(\s*\{\{#telegram\}\}[\s\S]*?\{\{\/telegram\}\})?/, "$&{{ofertas}}");
+  }
   let output = html.replace(/\{\{#(whatsapp|telegram)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_, channel: string, content: string) =>
     (channel === "whatsapp" ? page.whatsapp_ativo : page.telegram_ativo) ? content : "");
   output = output.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (match, key: string) =>
     Object.hasOwn(values, key) ? escapeHtml(values[key]!) : match);
-  return output;
+  const blocoOfertas = htmlOfertasLanding(ofertas);
+  return output.replaceAll("{{ofertas}}", () => blocoOfertas);
 }
 
 function escapeHtml(value: string) {
