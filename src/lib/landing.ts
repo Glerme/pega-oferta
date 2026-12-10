@@ -137,6 +137,20 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
+// Meta Pixel (dataset "Promo Ninja - LP"). Só a /lp pública chama isto: a prévia do editor não conta PageView.
+const META_PIXEL_ID = "29885800564444230";
+const META_PIXEL = `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');` +
+  `fbq('init','${META_PIXEL_ID}');fbq('track','PageView');` +
+  // Lead só no CTA do WhatsApp; espera ~180ms para o evento sair antes de navegar. Sem fbq ou com modificador/meio, clique normal.
+  `document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href="/lp/ir/whatsapp"]');` +
+  `if(!a||typeof fbq!=='function'||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;` +
+  `e.preventDefault();try{fbq('track','Lead',{content_name:'Promo Ninja WhatsApp'})}catch(x){}setTimeout(function(){location.href=a.href},180)});</script>` +
+  `<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=${META_PIXEL_ID}&amp;ev=PageView&amp;noscript=1"/></noscript>`;
+
+export function comMetaPixel(html: string) {
+  return html.includes("</head>") ? html.replace("</head>", () => META_PIXEL + "</head>") : META_PIXEL + html;
+}
+
 export function campanhasCascata() {
   return getDbV3().prepare("SELECT campanha_slug, campanha_nome FROM grupos_cascata GROUP BY campanha_slug ORDER BY campanha_nome").all();
 }

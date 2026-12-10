@@ -23,7 +23,7 @@ export async function resolve(spec, ctx, next) {
 }`),
 );
 
-const { renderLanding, htmlOfertasLanding, ofertasRecentesLanding } = await import("../src/lib/landing.ts");
+const { renderLanding, htmlOfertasLanding, ofertasRecentesLanding, comMetaPixel } = await import("../src/lib/landing.ts");
 const { TEMPLATES_LANDING } = await import("../src/lib/landing-templates.ts");
 const { salvarConfigOperacao, getDb } = await import("../src/lib/db.ts");
 
@@ -110,4 +110,13 @@ test("com nome_produto existente, usa o nome quando preenchido e cai para titulo
   db.prepare("UPDATE ofertas SET nome_produto = 'Tênis Nike Revolution' WHERE id = 'nova'").run();
   db.prepare("UPDATE ofertas SET nome_produto = '   ' WHERE id = 'meio'").run();
   assert.deepEqual(ofertasRecentesLanding().map((o) => o.nome), ["Tênis Nike Revolution", "meio"]);
+});
+
+test("Meta Pixel entra uma vez no <head>, com Lead só no CTA do WhatsApp", () => {
+  const out = comMetaPixel(renderLanding(salvo, { whatsapp_ativo: 1, telegram_ativo: 1 }, []));
+  const head = out.slice(0, out.indexOf("</head>"));
+  assert.equal(out.split("fbq('init','29885800564444230')").length, 2);
+  assert.ok(head.includes("fbq('track','PageView')") && head.includes("tr?id=29885800564444230&amp;ev=PageView"));
+  assert.ok(head.includes(`closest('a[href="/lp/ir/whatsapp"]')`) && !head.includes("/lp/ir/telegram"));
+  assert.ok(out.length < 9000, `HTML com ${out.length} bytes`);
 });
