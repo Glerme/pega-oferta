@@ -14,15 +14,16 @@ function esc(v: string) {
 }
 const reais = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-/** As ofertas que foram para o Instagram nos ultimos 7 dias, mais recentes primeiro. */
+/** As ofertas que foram para o Instagram nos ultimos 7 dias (stories da Esteira e posts de feed), mais recentes primeiro. */
 function ofertasDosStories(): Oferta[] {
   const desde = new Date(Date.now() - 7 * 86_400_000).toISOString();
   return getDb()
     .prepare(
       `SELECT o.* FROM ofertas o
        JOIN (SELECT e.oferta_id, MAX(e.criado_em) AS quando FROM envios e
-             JOIN grupos_auto g ON g.jid = e.destino AND g.instancia = 'instagram'
-             WHERE e.status IN ('enviado', 'simulado') AND e.criado_em >= ? GROUP BY e.oferta_id) s ON s.oferta_id = o.id
+             LEFT JOIN grupos_auto g ON g.jid = e.destino
+             WHERE (g.instancia = 'instagram' OR e.conexao_id = 'feed') AND e.status IN ('enviado', 'simulado') AND e.criado_em >= ?
+             GROUP BY e.oferta_id) s ON s.oferta_id = o.id
        WHERE o.url_afiliado != '' ORDER BY s.quando DESC LIMIT 40`
     )
     .all(desde) as unknown as Oferta[];

@@ -110,13 +110,17 @@ export async function mandarFeed(p: {
   const o = r.ofertas[0];
   const titulo = p.titulo || "";
   const destino = `${PREFIXO_BUFFER}${p.canal_id}`;
-  // Um post = uma linha no historico, com a primeira oferta (o carrossel diz quantas no detalhe)
-  const registrar = (status: string, detalhe: string) =>
-    getDb()
-      .prepare(
-        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'buffer', ?, ?, ?, ?, ?)"
-      )
-      .run(gerarId("env"), o.id, destino, status, n > 1 ? `Carrossel com ${n} ofertas. ${detalhe}` : detalhe, legenda, new Date().toISOString());
+  // Aceito (ou simulado): uma linha por oferta, para todas aparecerem na /bio. Erro: so a primeira.
+  // conexao_id "feed": a /bio aceita sem o canal estar na Esteira, e o limite da Esteira nao conta
+  const registrar = (status: string, detalhe: string) => {
+    const inserir = getDb().prepare(
+      "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, 'feed', 'buffer', ?, ?, ?, ?, ?)"
+    );
+    const quando = new Date().toISOString();
+    for (const x of status === "erro" ? [o] : r.ofertas) {
+      inserir.run(gerarId("env"), x.id, destino, status, n > 1 ? `Carrossel com ${n} ofertas. ${detalhe}` : detalhe, legenda, quando);
+    }
+  };
 
   if (getConfigOperacao().modo_teste) {
     registrar("simulado", MSG_MODO_TESTE);
@@ -136,7 +140,7 @@ export async function mandarFeed(p: {
   }
   // So o post de 1 produto mostra o ACHADO 0N; o carrossel usa o contador 1/N
   if (res.ok && n === 1) numeroAchado(o.id, true);
-  else recentes.delete(chave);
+  if (!res.ok) recentes.delete(chave);
   registrar(res.ok ? "enviado" : "erro", res.detalhe);
   return res;
 }
@@ -209,7 +213,8 @@ export async function aprovarRascunho(canalId?: string): Promise<{ ok: boolean; 
     legenda: legendaSugerida(ofertas.ofertas, r.titulo),
     envio: { modo: "fila" },
   });
-  if (res.ok) gravarRascunho({ ...r, status: "enviado", detalhe: res.detalhe });
+  // Modo teste so simula: o rascunho continua pendente para aprovar de verdade depois
+  if (res.ok && !res.simulado) gravarRascunho({ ...r, status: "enviado", detalhe: res.detalhe });
   return res;
 }
 

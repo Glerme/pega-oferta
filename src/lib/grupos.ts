@@ -663,7 +663,7 @@ function redeLiberada(jid: string): boolean {
   if (regras.limite_dia <= 0) return true;
   const hoje = (
     getDbGrupos()
-      .prepare("SELECT COUNT(*) AS n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo'")
+      .prepare("SELECT COUNT(*) AS n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo' AND conexao_id IS NOT 'feed'")
       .get(jid, inicioDoDiaISO()) as { n: number }
   ).n;
   return hoje < regras.limite_dia;
@@ -762,7 +762,7 @@ export function resumoDosGrupos(): ResumoGrupo[] {
     jid: g.jid,
     postadas_hoje: (
       db
-        .prepare("SELECT COUNT(*) as n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo'")
+        .prepare("SELECT COUNT(*) as n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo' AND conexao_id IS NOT 'feed'")
         .get(g.jid, inicioHoje) as { n: number }
     ).n,
     na_fila: (

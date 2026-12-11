@@ -261,3 +261,45 @@ test("capa, slide 1/N e CTA saem 1080x1350", async () => {
     assert.deepEqual([m.width, m.height], [1080, 1350]);
   }
 });
+
+test("carrossel aceito: todas as ofertas vao para a /bio (sem o canal na Esteira) e nao gastam o limite da Esteira", async () => {
+  const { checarTravas } = await import("../src/lib/disparador.ts");
+  // Cria as tabelas da Esteira (vazia: o canal ig1 nao esta nela)
+  (await import("../src/lib/grupos.ts")).listarGrupos();
+  const ids = ["Bio Alfa Produto", "Bio Beta Produto", "Bio Gama Produto"].map((titulo) => novaOferta({ titulo }));
+  posts = [];
+  assert.equal((await mandar(ids)).ok, true);
+  const linhas = db.prepare("SELECT oferta_id, status FROM envios WHERE oferta_id IN (?, ?, ?)").all(...ids);
+  assert.deepEqual(linhas.map((l) => [l.oferta_id, l.status]).sort(), ids.map((id) => [id, "enviado"]).sort());
+  const { GET } = await import("../src/app/bio/route.ts");
+  const html = await (await GET(new Request("http://x/bio", { headers: { "user-agent": "Googlebot" } }))).text();
+  for (const t of ["Bio Alfa Produto", "Bio Beta Produto", "Bio Gama Produto"]) assert.match(html, new RegExp(t));
+  salvarConfigOperacao({ limite_diario: 1, intervalo_segundos: 3600, horario_inicio: "00:00", horario_fim: "23:59" });
+  assert.equal(checarTravas("x", ""), null);
+  salvarConfigOperacao({ limite_diario: 80, intervalo_segundos: 45 });
+});
+
+test("recusado pelo Buffer: so uma linha de erro, nada na /bio", async () => {
+  const ids = [novaOferta({ titulo: "Bio Recusada Um" }), novaOferta({ titulo: "Bio Recusada Dois" })];
+  recusar = true;
+  assert.equal((await mandar(ids)).ok, false);
+  recusar = false;
+  assert.deepEqual(db.prepare("SELECT oferta_id, status FROM envios WHERE oferta_id IN (?, ?)").all(...ids).map((l) => [l.oferta_id, l.status]), [[ids[0], "erro"]]);
+});
+
+test("aprovar o rascunho em modo teste so simula e o rascunho continua pendente", async () => {
+  db.prepare("DELETE FROM configuracoes WHERE chave = 'feed_rascunho_carrossel'").run();
+  db.prepare("UPDATE ofertas SET status = 'descartada'").run();
+  novaOferta({ desconto_pct: 50 });
+  novaOferta({ desconto_pct: 40 });
+  posts = [];
+  salvarConfigOperacao({ modo_teste: true });
+  const r = await aprovarRascunho();
+  salvarConfigOperacao({ modo_teste: false });
+  assert.deepEqual([r.ok, r.simulado], [true, true]);
+  assert.equal(posts.length, 0);
+  assert.equal(rascunhoDoDia().status, "pendente");
+  assert.equal((await aprovarRascunho()).ok, true);
+  assert.equal(posts.length, 1);
+  assert.equal(rascunhoDoDia().status, "enviado");
+});
