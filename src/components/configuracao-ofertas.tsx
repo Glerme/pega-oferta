@@ -12,6 +12,7 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
   const [palavras, setPalavras] = useState("");
   const [substituto, setSubstituto] = useState("");
   const [bloquearSemImagem, setBloquearSemImagem] = useState(false);
+  const [linkGrupo, setLinkGrupo] = useState("");
 
   // Monta só com a gaveta aberta, então recarrega a cada abertura.
   useEffect(() => {
@@ -21,6 +22,7 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
         setPalavras(config.palavras_bloqueadas ?? "");
         setSubstituto(config.substituto_palavras ?? "");
         setBloquearSemImagem(!!config.bloquear_sem_imagem);
+        setLinkGrupo(config.link_grupo ?? "");
       })
       .catch(() => setFalhaCarga(true))
       .finally(() => setCarregando(false));
@@ -38,9 +40,17 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
           palavras_bloqueadas: palavras,
           substituto_palavras: substituto,
           bloquear_sem_imagem: bloquearSemImagem,
+          link_grupo: linkGrupo,
         }),
       });
       if (!r.ok) throw new Error();
+      const { config } = (await r.json()) as { config: { link_grupo: string } };
+      // O servidor so guarda link https: o resto ele ignora
+      if (config.link_grupo !== linkGrupo.trim()) {
+        setLinkGrupo(config.link_grupo);
+        setAviso({ ok: false, texto: "Link do grupo inválido: use um link que comece com https://. O resto foi salvo." });
+        return;
+      }
       setAviso({ ok: true, texto: "Configuração salva." });
     } catch {
       setAviso({ ok: false, texto: "Não foi possível salvar. Tente de novo." });
@@ -112,6 +122,24 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
         </label>
         <p id="cfg-sem-imagem-ajuda" className={ajuda}>
           Evita mensagens sem prévia no WhatsApp.
+        </p>
+      </div>
+
+      <div>
+        <label htmlFor="cfg-link-grupo" className={rotulo}>
+          Link do grupo
+        </label>
+        <input
+          id="cfg-link-grupo"
+          type="url"
+          value={linkGrupo}
+          onChange={(e) => setLinkGrupo(e.target.value)}
+          placeholder="https://chat.whatsapp.com/..."
+          aria-describedby="cfg-link-grupo-ajuda"
+          className="campo"
+        />
+        <p id="cfg-link-grupo-ajuda" className={ajuda}>
+          Convite do seu grupo. Vai no story “Entrar no grupo grátis” (Redes → Arte do story) para colar no adesivo de link.
         </p>
       </div>
 

@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { getConfigOperacao, getDb, type Oferta } from "./db";
 import { limparArtesOrfas } from "./fotos";
 import { fetchSeguro } from "./rede-segura";
-import { diaBrasil, numerarAchado, TEMAS_INICIAIS, validarTemas, type ContadorAchados, type TemaArte, type Temas } from "./arte-temas";
+import { diaBrasil, escolherTema, numerarAchado, TEMAS_INICIAIS, validarTemas, type ContadorAchados, type TemaArte, type Temas } from "./arte-temas";
 
 export type PosicaoLogo = "esquerda" | "centro" | "direita";
 /**
@@ -227,6 +227,42 @@ export async function logoPronto(logo: string, altura: number): Promise<string> 
   }
 }
 
+/**
+ * Area onde o dono cola o adesivo de link no Instagram (story em modo lembrete): faixa com 15% do destaque,
+ * sem texto. Se o adesivo nao cobrir tudo, a sobra parece halo, nao instrucao. Tamanho na proporcao do adesivo de cada arte.
+ */
+export function zonaSticker(fundo: string, destaque: string, largura: number, altura: number, extra: Record<string, unknown> = {}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        width: largura,
+        height: altura,
+        borderRadius: Math.round(altura * 0.3),
+        flexShrink: 0,
+        backgroundColor: fundo,
+        backgroundImage: `linear-gradient(${destaque}26, ${destaque}26)`,
+        border: `3px solid ${destaque}80`,
+        ...extra,
+      }}
+    />
+  );
+}
+
+/** Seta para cima em SVG (a Instrument Sans latin nao tem o glifo), para a dica embaixo da zona. */
+export function setaCima(cor: string, tamanho = 30) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M5 11l7-7 7 7"/></svg>`;
+  return <img src={`data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`} style={{ width: tamanho, height: tamanho, marginRight: 12 }} alt="" />;
+}
+
+/** Story fixo "Entrar no grupo gratis" no tema padrao, com a area do adesivo de link (sai em modo lembrete). */
+export async function gerarArteGrupo(): Promise<Buffer> {
+  const { gerarArteAchado } = await import("./arte-achado");
+  const tema = escolherTema(lerTemas());
+  const png = await gerarArteAchado({ ofertas: [], formato: "story", modelo: modeloComIdentidade(), tema, categoria: "", numero: 0, grupo: true });
+  return sharp(png).flatten({ background: tema.paleta.fundo }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
+}
+
 export type DadosArte = Pick<Oferta, "titulo" | "loja" | "preco" | "preco_antigo" | "desconto_pct" | "cupom" | "imagem_url"> & { id?: string };
 
 /**
@@ -236,8 +272,10 @@ export type DadosArte = Pick<Oferta, "titulo" | "loja" | "preco" | "preco_antigo
 export async function gerarArteStory(
   oferta: DadosArte,
   modelo: ModeloArte = lerModeloArte(),
-  opcoes: { tema?: TemaArte } = {}
+  /** sticker: reserva a area do adesivo de link no lugar da chamada (story em modo lembrete). */
+  opcoes: { tema?: TemaArte; sticker?: boolean; categoria?: string } = {}
 ): Promise<Buffer> {
+  const sticker = Boolean(opcoes.sticker);
   if (modelo.layout === "achado") {
     const { gerarArteAchado } = await import("./arte-achado");
     const temas = lerTemas();
@@ -247,8 +285,9 @@ export async function gerarArteStory(
       formato: "story",
       modelo,
       tema,
-      categoria: "",
+      categoria: (opcoes.categoria || "").slice(0, 24),
       numero: numeroAchado(oferta.id, false),
+      sticker,
     });
     return sharp(png).flatten({ background: tema.paleta.fundo }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
   }
@@ -341,6 +380,9 @@ export async function gerarArteStory(
         {oferta.cupom ? <div style={{ marginTop: 8, fontSize: 44 }}>{`cupom ${oferta.cupom}`}</div> : null}
       </div>
 
+      {sticker ? (
+        <div style={{ marginTop: 36, display: "flex", justifyContent: "center", flexShrink: 0 }}>{zonaSticker(cor.fundo, modelo.cor, 440, 150)}</div>
+      ) : (
       <div
         style={{
           marginTop: 36,
@@ -357,6 +399,7 @@ export async function gerarArteStory(
         <div style={{ fontSize: 54, fontWeight: 700 }}>{modelo.chamada}</div>
         {modelo.subchamada ? <div style={{ marginTop: 10, fontSize: 40, color: cor.chamadaApagado }}>{modelo.subchamada}</div> : null}
       </div>
+      )}
     </div>
   );
 
@@ -422,6 +465,9 @@ export async function gerarArteStory(
           {reais(oferta.preco)}
         </div>
         {oferta.cupom ? <div style={{ marginTop: 6, fontSize: 42 }}>{`cupom ${oferta.cupom}`}</div> : null}
+        {sticker ? (
+          <div style={{ marginTop: 40, display: "flex", justifyContent: "center" }}>{zonaSticker(escuro ? "#141210" : modelo.cor, "#ffffff", 440, 150)}</div>
+        ) : (
         <div
           style={{
             marginTop: 40,
@@ -437,6 +483,7 @@ export async function gerarArteStory(
           <div style={{ fontSize: 50, fontWeight: 700 }}>{modelo.chamada}</div>
           {modelo.subchamada ? <div style={{ marginTop: 4, fontSize: 34, color: "#57524b" }}>{modelo.subchamada}</div> : null}
         </div>
+        )}
       </div>
     </div>
   );
@@ -502,10 +549,14 @@ export async function gerarArteStory(
           </div>
         </div>
       </div>
+      {sticker ? (
+        <div style={{ display: "flex", justifyContent: "center", flexShrink: 0 }}>{zonaSticker(cor.fundo, modelo.cor, 440, 150)}</div>
+      ) : (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0 }}>
-        <div style={{ fontSize: 54, fontWeight: 700, borderBottom: `8px solid ${modelo.cor}`, paddingBottom: 8 }}>{modelo.chamada}</div>
-        {modelo.subchamada ? <div style={{ marginTop: 14, fontSize: 38, color: cor.apagado }}>{modelo.subchamada}</div> : null}
-      </div>
+          <div style={{ fontSize: 54, fontWeight: 700, borderBottom: `8px solid ${modelo.cor}`, paddingBottom: 8 }}>{modelo.chamada}</div>
+          {modelo.subchamada ? <div style={{ marginTop: 14, fontSize: 38, color: cor.apagado }}>{modelo.subchamada}</div> : null}
+        </div>
+      )}
     </div>
   );
 

@@ -16,7 +16,7 @@ import fs from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 const raiz = ${JSON.stringify(path.resolve(import.meta.dirname, ".."))};
 export async function resolve(spec, ctx, next) {
-  if (spec.endsWith("/arte-story")) return { url: "data:text/javascript,export const gerarArteStory=()=>{},lerModeloArte=()=>({layout:'cartao'}),numeroAchado=()=>1", shortCircuit: true }; // JSX, fora do escopo
+  if (spec.endsWith("/arte-story")) return { url: "data:text/javascript,export const gerarArteStory=()=>{},gerarArteGrupo=()=>{},modeloComIdentidade=()=>({layout:'cartao'}),lerModeloArte=()=>({layout:'cartao'}),numeroAchado=()=>1", shortCircuit: true }; // JSX, fora do escopo
   let alvo = spec.startsWith("@/") ? raiz + "/src/" + spec.slice(2) : spec.startsWith(".") && ctx.parentURL?.startsWith("file:") ? new URL(spec, ctx.parentURL).pathname : null;
   if (alvo) for (const c of [alvo, alvo + ".ts"]) if (fs.existsSync(c) && fs.statSync(c).isFile()) return next(pathToFileURL(c).href, ctx);
   return next(spec, ctx);

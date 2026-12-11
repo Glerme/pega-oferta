@@ -86,6 +86,10 @@ export function AbaArte({
   const [gerando, setGerando] = useState(false);
   const [barras, setBarras] = useState(true);
   const [formato, setFormato] = useState<"story" | "feed">("story");
+  // Qual story a previa mostra: automatico, com a area do adesivo de link ou o fixo do grupo
+  const [tipo, setTipo] = useState<"auto" | "sticker" | "grupo">("auto");
+  const canaisInstagram = estado.canais.filter((c) => c.rede === "instagram" && !c.bloqueado);
+  const [canalGrupo, setCanalGrupo] = useState("");
   const [temas, setTemas] = useState<Temas | null>(null);
   const [temasSalvos, setTemasSalvos] = useState<Temas | null>(null);
   const [editando, setEditando] = useState("");
@@ -137,7 +141,13 @@ export function AbaArte({
         const r = await fetch("/api/buffer/previa", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ modelo, oferta_id: exemplo?.id, ...(achado && temaEditado ? { tema: temaEditado, formato } : {}) }),
+          body: JSON.stringify({
+            modelo,
+            oferta_id: exemplo?.id,
+            sticker: tipo === "sticker",
+            grupo: tipo === "grupo",
+            ...(achado && temaEditado ? { tema: temaEditado, formato: tipo === "auto" ? formato : "story" } : {}),
+          }),
         });
         if (!r.ok) return;
         const url = URL.createObjectURL(await r.blob());
@@ -149,7 +159,7 @@ export function AbaArte({
       }
     }, 500);
     return () => clearTimeout(t);
-  }, [modelo, exemplo?.id, achado, temaEditado, formato]);
+  }, [modelo, exemplo?.id, achado, temaEditado, formato, tipo]);
 
   function escolherLogo(arquivo: File | undefined) {
     if (!arquivo) return;
@@ -356,7 +366,8 @@ export function AbaArte({
             <input value={modelo.subchamada} onChange={(e) => mudar("subchamada", e.target.value)} className="campo mt-1.5 w-full text-sm" maxLength={40} />
           </label>
           <p className="text-xs leading-relaxed text-tinta-3 sm:col-span-3">
-            O Instagram não deixa nenhuma API pôr o adesivo de link no story. Por isso a arte chama para o seu grupo, e o link fica na bio.
+            O Instagram não deixa nenhuma API pôr o adesivo de link no story. No envio automático a arte chama para o seu grupo e o link fica na bio.
+            No envio “com link sticker” a arte deixa a área do adesivo livre e o Buffer avisa no seu celular para você colar o link.
           </p>
         </div>
 
@@ -454,7 +465,27 @@ export function AbaArte({
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
-          {achado && (
+          <div role="radiogroup" aria-label="Story da prévia" className="mt-3 flex justify-center gap-1 rounded-[12px] bg-rebaixo p-1">
+            {(
+              [
+                ["auto", "Automático"],
+                ["sticker", "Link sticker"],
+                ["grupo", "Grupo"],
+              ] as const
+            ).map(([t, nome]) => (
+              <button
+                key={t}
+                type="button"
+                role="radio"
+                aria-checked={tipo === t}
+                onClick={() => setTipo(t)}
+                className={`h-8 flex-1 rounded-[9px] text-xs font-semibold transition ${tipo === t ? "bg-superficie text-tinta shadow-sm" : "text-tinta-3 hover:text-tinta"}`}
+              >
+                {nome}
+              </button>
+            ))}
+          </div>
+          {achado && tipo === "auto" && (
             <div role="radiogroup" aria-label="Formato da prévia" className="mt-3 flex justify-center gap-1 rounded-[12px] bg-rebaixo p-1">
               {(
                 [
@@ -473,6 +504,41 @@ export function AbaArte({
                   {nome}
                 </button>
               ))}
+            </div>
+          )}
+          {tipo === "grupo" && (
+            <div className="mt-3 rounded-[12px] border border-linha p-3">
+              <p className="text-xs text-tinta-2">
+                Story “Entrar no grupo grátis” no tema padrão. Vai como lembrete, com o link do grupo (Ofertas → Configuração de ofertas) no texto para colar no adesivo.
+              </p>
+              {canaisInstagram.length > 1 && (
+                <select
+                  value={canalGrupo || canaisInstagram[0].id}
+                  onChange={(e) => setCanalGrupo(e.target.value)}
+                  className="campo mt-2 w-full text-sm"
+                  aria-label="Canal do Instagram"
+                >
+                  {canaisInstagram.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                className={`${botaoForte} mt-2 w-full`}
+                disabled={!!ocupado || canaisInstagram.length === 0}
+                onClick={() =>
+                  acao(
+                    "story_grupo",
+                    { canal_id: canalGrupo || canaisInstagram[0]?.id },
+                    "Story do grupo enviado: o Buffer vai avisar no seu celular para você colar o link no adesivo."
+                  )
+                }
+              >
+                {ocupado.startsWith("story_grupo") ? "Mandando..." : canaisInstagram.length ? "Mandar ao Buffer" : "Conecte um Instagram no Buffer"}
+              </button>
             </div>
           )}
           <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 text-xs text-tinta-3">

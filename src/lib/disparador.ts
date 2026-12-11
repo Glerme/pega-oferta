@@ -14,6 +14,7 @@ import { linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
 import { credenciaisShopee } from "./shopee-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
 import { PREFIXO_BUFFER, publicarOfertaNoBuffer } from "./buffer";
+import type { TemaArte } from "./arte-temas";
 
 export interface ResultadoDisparo {
   ok: boolean;
@@ -101,7 +102,7 @@ export function dentroDaJanela(inicio: string, fim: string): boolean {
 
 function contarEnviosHoje(): number {
   const row = getDb()
-    .prepare("SELECT COUNT(*) as total FROM envios WHERE status IN ('enviado', 'simulado') AND criado_em >= ?")
+    .prepare("SELECT COUNT(*) as total FROM envios WHERE status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo'")
     .get(inicioDoDiaISO()) as { total: number };
   return row.total;
 }
@@ -120,7 +121,7 @@ export function midiaOfertaWhatsApp(oferta: Oferta) {
 function segundosParaProximoEnvio(intervaloSeg: number): number {
   if (!(intervaloSeg > 0)) return 0;
   const row = getDb()
-    .prepare("SELECT MAX(criado_em) as ultimo FROM envios WHERE status IN ('enviado', 'simulado')")
+    .prepare("SELECT MAX(criado_em) as ultimo FROM envios WHERE status IN ('enviado', 'simulado') AND oferta_id != 'story_grupo'")
     .get() as { ultimo: string | null };
   const ultimo = row?.ultimo ? Date.parse(row.ultimo) : 0;
   if (!ultimo) return 0;
@@ -462,7 +463,14 @@ export interface ResultadoDisparoGrupos {
 export async function dispararOfertaEmGrupos(
   ofertaId: string,
   destinosBrutos: string[],
-  opcoes: { instancia?: string; mensagemCustom?: string; ignorarTravas?: boolean } = {}
+  /** lembrete e achado: so para story do Instagram pelo Buffer (ver publicarOfertaNoBuffer). */
+  opcoes: {
+    instancia?: string;
+    mensagemCustom?: string;
+    ignorarTravas?: boolean;
+    lembrete?: boolean;
+    achado?: { tema: TemaArte; categoria: string };
+  } = {}
 ): Promise<ResultadoDisparoGrupos | null> {
   const db = getDb();
   const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(ofertaId) as Oferta | undefined;
@@ -547,7 +555,10 @@ export async function dispararOfertaEmGrupos(
     // Outras redes (Buffer): a rede do canal fica salva no destino da esteira (campo instancia)
     if (viaBuffer) {
       const rede = (db.prepare("SELECT instancia FROM grupos_auto WHERE jid = ?").get(destino) as { instancia: string } | undefined)?.instancia || "";
-      const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, textoCanal, filtrarMensagem);
+      const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, textoCanal, filtrarMensagem, {
+        lembrete: opcoes.lembrete,
+        achado: opcoes.achado,
+      });
       if (r.ok) usados++;
       else enviosGrupoRecentes.delete(chave);
       resultados.push({ destino, ok: r.ok, erro: r.ok ? undefined : r.detalhe });

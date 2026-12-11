@@ -5,6 +5,7 @@ import {
   listarCanaisBuffer,
   mascararChave,
   nomeDestinoBuffer,
+  publicarStoryGrupoNoBuffer,
   removerContaBuffer,
   renomearContaBuffer,
   salvarContaBuffer,
@@ -193,6 +194,11 @@ export async function POST(req: Request) {
       case "desligar":
         removerGrupo(`${PREFIXO_BUFFER}${String(body.canal_id || "")}`);
         break;
+      case "story_grupo": {
+        const r = await publicarStoryGrupoNoBuffer(String(body.canal_id || ""));
+        if (!r.ok) return NextResponse.json({ erro: r.detalhe }, { status: 400 });
+        break;
+      }
       case "salvar_modelo": {
         const r = validarModelo(body.modelo);
         if ("erro" in r) return NextResponse.json({ erro: r.erro }, { status: 400 });

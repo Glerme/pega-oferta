@@ -26,7 +26,7 @@ export function resolve(especificador, contexto, proximo) {
     }
   }
   // O pacote next nao tem "exports": no ESM puro "next/og" precisa do .js
-  if (/^next\/[\w/-]+$/.test(especificador)) return proximo(`${especificador}.js`, contexto);
+  if (/^next\/[\w/-]+$/.test(especificador) && !contexto.parentURL?.includes("/node_modules/")) return proximo(`${especificador}.js`, contexto);
   return proximo(especificador, contexto);
 }
 

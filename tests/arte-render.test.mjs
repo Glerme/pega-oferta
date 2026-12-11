@@ -47,3 +47,18 @@ test("sem logo e @ no modelo, a arte baixada usa os de Configuracoes", async () 
   salvar.run("logo_data_url", "javascript:alert(1)");
   assert.equal(modeloComIdentidade().logo, "");
 });
+
+test("modo lembrete: story com a area do adesivo de link e story fixo do grupo, ambos JPEG 1080x1920", async () => {
+  const sharp = (await import("sharp")).default;
+  const { MODELO_PADRAO, gerarArteGrupo } = await import("../src/lib/arte-story.tsx");
+  for (const layout of ["achado", "cartao", "vitrine", "etiqueta"]) {
+    const modelo = { ...MODELO_PADRAO, layout };
+    const normal = await gerarArteStory({ ...oferta, id: "s1" }, modelo);
+    const comSticker = await gerarArteStory({ ...oferta, id: "s1" }, modelo, { sticker: true });
+    const m = await sharp(comSticker).metadata();
+    assert.deepEqual([m.format, m.width, m.height], ["jpeg", 1080, 1920], layout);
+    assert.notDeepEqual(comSticker, normal, `${layout}: a area do adesivo muda a arte`);
+  }
+  const grupo = await sharp(await gerarArteGrupo()).metadata();
+  assert.deepEqual([grupo.format, grupo.width, grupo.height], ["jpeg", 1080, 1920]);
+});

@@ -3,8 +3,9 @@
  * Instagram vira story com a arte do pega; X, Threads, Bluesky, Mastodon, Facebook e LinkedIn
  * viram post com texto, link e foto. Cada canal do Buffer e um destino da esteira: "buffer:<id>".
  */
-import { getDb, type Oferta } from "./db";
-import { gerarArteStory, lerModeloArte, numeroAchado } from "./arte-story";
+import { gerarId, getConfigOperacao, getDb, type Oferta } from "./db";
+import { gerarArteGrupo, gerarArteStory, lerModeloArte, modeloComIdentidade, numeroAchado } from "./arte-story";
+import type { TemaArte } from "./arte-temas";
 import { textoParaRede } from "./texto-redes";
 
 const API = "https://api.buffer.com";
@@ -255,40 +256,121 @@ const CRIAR_POST = `mutation($input: CreatePostInput!) {
   }
 }`;
 
-/** Publica a oferta agora no canal do Buffer. A rede vem da esteira (salva quando o canal foi ligado). */
+/**
+ * Modo lembrete: a API do Instagram nao poe adesivo de link, entao o Buffer so avisa no celular
+ * e o dono posta a arte pronta e cola o link (que vai no texto do post) no adesivo.
+ * customScheduled daqui a 1 min: foi o modo testado com a API real (o shareNow nao).
+ */
+export function comoLembrete(input: Record<string, unknown>, agora = Date.now()) {
+  input.schedulingType = "notification";
+  input.mode = "customScheduled";
+  input.dueAt = new Date(agora + 60_000).toISOString();
+}
+
+/** Cria o post e traduz a resposta do Buffer. */
+async function criarPost(conta: ContaBuffer, input: Record<string, unknown>): Promise<{ ok: boolean; detalhe: string }> {
+  const d = await graphql<ResultadoPost>(conta.chave, CRIAR_POST, { input });
+  const post = d.createPost?.post;
+  if (!post) return { ok: false, detalhe: d.createPost?.message || "O Buffer não aceitou o post." };
+  if (post.status === "error") return { ok: false, detalhe: "O Buffer aceitou, mas a rede recusou o post." };
+  return { ok: true, detalhe: "" };
+}
+
+const AVISO_LEMBRETE = "o Buffer vai avisar no seu celular: poste a arte e cole o link no adesivo.";
+
+/**
+ * Publica a oferta agora no canal do Buffer. A rede vem da esteira (salva quando o canal foi ligado).
+ * lembrete: story do Instagram com a area do adesivo de link, avisado no celular em vez de publicado sozinho.
+ */
 export async function publicarOfertaNoBuffer(
   canalId: string,
   rede: string,
   oferta: Oferta,
   mensagem: string,
-  filtrarMensagem: (texto: string) => string
+  filtrarMensagem: (texto: string) => string,
+  /** achado: envio pelo modal de Arte de Ofertas, que publica a mesma arte da previa (Achado, tema e categoria). */
+  opcoes: { lembrete?: boolean; achado?: { tema: TemaArte; categoria: string } } = {}
 ): Promise<{ ok: boolean; detalhe: string }> {
   try {
     if (!(rede in REDES_BUFFER)) return { ok: false, detalhe: `O pega ainda não publica em ${rede} pelo Buffer.` };
     const conta = await contaDoCanal(canalId);
+    const lembrete = rede === "instagram" && Boolean(opcoes.lembrete);
+    let achado = false;
 
     const input: Record<string, unknown> = { channelId: canalId, schedulingType: "automatic", mode: "shareNow" };
     if (rede === "instagram") {
-      // Story: o texto nao aparece, vai so para o historico do Buffer
       const titulo = filtrarMensagem(oferta.titulo);
       // O numero do "ACHADO 0N" so e gasto depois que o post der certo (la embaixo)
-      const arte = await gerarArteStory({ ...oferta, titulo, cupom: filtrarMensagem(oferta.cupom) });
-      input.text = titulo.slice(0, 200);
+      // A previa do modal usa o Achado com o logo e o @ de Configuracoes (modeloComIdentidade)
+      const modelo = opcoes.achado ? { ...modeloComIdentidade(), layout: "achado" as const } : lerModeloArte();
+      achado = modelo.layout === "achado";
+      const arte = await gerarArteStory({ ...oferta, titulo, cupom: filtrarMensagem(oferta.cupom) }, modelo, {
+        tema: opcoes.achado?.tema,
+        categoria: opcoes.achado?.categoria,
+        sticker: lembrete,
+      });
+      // Story automatico: o texto nao aparece, vai so para o historico do Buffer.
+      // Lembrete: o texto e o link, para copiar e colar no adesivo.
+      input.text = lembrete ? oferta.url_afiliado : titulo.slice(0, 200);
       input.assets = [{ image: { id: await subirImagem(conta, arte) } }];
       input.metadata = { instagram: { type: "story", shouldShareToFeed: false } };
+      if (lembrete) comoLembrete(input);
     } else {
       input.text = filtrarMensagem(textoParaRede(rede, oferta, mensagem));
       if (/^https:\/\//i.test(oferta.imagem_url || "")) input.assets = [{ image: { url: oferta.imagem_url } }];
       if (rede === "facebook") input.metadata = { facebook: { type: "post" } };
     }
 
-    const d = await graphql<ResultadoPost>(conta.chave, CRIAR_POST, { input });
-    const post = d.createPost?.post;
-    if (!post) return { ok: false, detalhe: d.createPost?.message || "O Buffer não aceitou o post." };
-    if (post.status === "error") return { ok: false, detalhe: "O Buffer aceitou, mas a rede recusou o post." };
-    if (rede === "instagram" && lerModeloArte().layout === "achado") numeroAchado(oferta.id, true);
-    return { ok: true, detalhe: `Publicado pelo Buffer (${REDES_BUFFER[rede]}).` };
+    const r = await criarPost(conta, input);
+    if (!r.ok) return r;
+    if (achado) numeroAchado(oferta.id, true);
+    return { ok: true, detalhe: lembrete ? `Lembrete criado no Buffer: ${AVISO_LEMBRETE}` : `Publicado pelo Buffer (${REDES_BUFFER[rede]}).` };
   } catch (e) {
     return { ok: false, detalhe: e instanceof Error ? e.message : "Falha ao falar com o Buffer." };
   }
+}
+
+const STORY_GRUPO = "story_grupo";
+/** Trava contra dois cliques seguidos virarem dois lembretes (mesma janela do disparador). */
+const storyGrupoRecente = new Map<string, number>();
+
+/**
+ * Story fixo "Entrar no grupo gratis" em modo lembrete, com o link do grupo (Configuracao de ofertas) no texto.
+ * Fica em envios (oferta_id "story_grupo") como os outros posts do Buffer.
+ */
+export async function publicarStoryGrupoNoBuffer(canalId: string): Promise<{ ok: boolean; detalhe: string }> {
+  const { link_grupo: link, modo_teste } = getConfigOperacao();
+  if (modo_teste) return { ok: false, detalhe: "Modo teste ligado: nada foi ao Buffer." };
+  if (!link) return { ok: false, detalhe: "Salve o link do grupo em Ofertas → Configuração de ofertas." };
+  if (Date.now() - (storyGrupoRecente.get(canalId) || 0) < 8000) {
+    return { ok: false, detalhe: "Esse story do grupo acabou de ser enviado. Espere alguns segundos." };
+  }
+  storyGrupoRecente.set(canalId, Date.now());
+  let r: { ok: boolean; detalhe: string };
+  try {
+    const canal = (await canaisBuffer()).find((c) => c.id === canalId);
+    if (canal?.rede !== "instagram") {
+      storyGrupoRecente.delete(canalId);
+      return { ok: false, detalhe: "Escolha um canal do Instagram." };
+    }
+    const conta = await contaDoCanal(canalId);
+    const input: Record<string, unknown> = {
+      channelId: canalId,
+      text: link,
+      assets: [{ image: { id: await subirImagem(conta, await gerarArteGrupo()) } }],
+      metadata: { instagram: { type: "story", shouldShareToFeed: false } },
+    };
+    comoLembrete(input);
+    r = await criarPost(conta, input);
+    if (r.ok) r = { ok: true, detalhe: `Story do grupo enviado: ${AVISO_LEMBRETE}` };
+  } catch (e) {
+    r = { ok: false, detalhe: e instanceof Error ? e.message : "Falha ao falar com o Buffer." };
+  }
+  if (!r.ok) storyGrupoRecente.delete(canalId);
+  getDb()
+    .prepare(
+      "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'buffer', ?, ?, ?, ?, ?)"
+    )
+    .run(gerarId("env"), STORY_GRUPO, `${PREFIXO_BUFFER}${canalId}`, r.ok ? "enviado" : "erro", r.detalhe, link, new Date().toISOString());
+  return r;
 }

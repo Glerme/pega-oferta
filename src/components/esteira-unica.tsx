@@ -69,7 +69,7 @@ async function acao(corpo: Record<string, unknown>) {
 }
 
 export function EsteiraUnica(props: {
-  grupos: Array<{ jid: string; nome: string; modo: string; por_ciclo: number; intervalo_envio_min: number }>;
+  grupos: Array<{ jid: string; nome: string; instancia: string; modo: string; por_ciclo: number; intervalo_envio_min: number }>;
   aoMudar: () => Promise<void>;
   aoAvisar: (texto: string, tipo?: "ok" | "alerta") => void;
 }) {
@@ -92,11 +92,19 @@ export function EsteiraUnica(props: {
     return () => window.clearInterval(id);
   }, [carregar]);
 
-  async function enviar(c: Cartao) {
+  // Story do Instagram pelo Buffer: da para mandar como lembrete, com o adesivo de link
+  const storyInstagram = (jid: string) => jid.startsWith("buffer:") && grupos.some((g) => g.jid === jid && g.instancia === "instagram");
+
+  async function enviar(c: Cartao, lembrete = false) {
     setOcupado(`${c.jid}:${c.oferta_id}`);
-    const r = (await acao({ acao: "enviar", jid: c.jid, oferta_id: c.oferta_id })) as { enviadas?: number; detalhe?: string };
+    const r = (await acao({ acao: "enviar", jid: c.jid, oferta_id: c.oferta_id, lembrete })) as {
+      enviadas?: number;
+      detalhe?: string;
+      simulado?: boolean;
+    };
     setOcupado(null);
-    if (r.enviadas) aoAvisar(`Enviada para ${c.grupo}.`);
+    if (r.enviadas && r.simulado) aoAvisar(`Modo teste: só simulado para ${c.grupo}, nada foi enviado de verdade.`);
+    else if (r.enviadas) aoAvisar(lembrete ? `Lembrete criado para ${c.grupo}: o Buffer vai avisar no seu celular para colar o link no adesivo.` : `Enviada para ${c.grupo}.`);
     else aoAvisar(r.detalhe || "Não deu para enviar agora.", "alerta");
     await Promise.all([carregar(), aoMudar()]);
   }
@@ -277,6 +285,17 @@ export function EsteiraUnica(props: {
                               >
                                 {ocupado === chave ? "Enviando..." : "Enviar agora"}
                               </button>
+                              {storyInstagram(c.jid) && (
+                                <button
+                                  type="button"
+                                  disabled={ocupado !== null}
+                                  onClick={() => enviar(c, true)}
+                                  title="O Buffer avisa no seu celular; você posta a arte e cola o link no adesivo"
+                                  className="h-9 rounded-full border border-linha-forte px-3 text-xs font-semibold text-tinta hover:border-tinta-3 disabled:opacity-50"
+                                >
+                                  Com link sticker
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={ocupado !== null}

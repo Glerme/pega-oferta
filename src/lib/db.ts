@@ -101,6 +101,8 @@ export interface ConfigOperacao {
   arroba_marca: string;
   logo_data_url: string;
   awin_api_token: string;
+  /** Link de convite do grupo (vai no story "Entrar no grupo gratis"). */
+  link_grupo: string;
 }
 
 const DEFAULT_CONFIG: ConfigOperacao = {
@@ -119,6 +121,7 @@ const DEFAULT_CONFIG: ConfigOperacao = {
   arroba_marca: "@pegaoferta",
   logo_data_url: "",
   awin_api_token: "",
+  link_grupo: "",
 };
 
 let dbInstance: DatabaseSync | null = null;
@@ -274,6 +277,7 @@ export function getConfigOperacao(): ConfigOperacao {
     arroba_marca: map.get("arroba_marca") ?? DEFAULT_CONFIG.arroba_marca,
     logo_data_url: map.get("logo_data_url") ?? DEFAULT_CONFIG.logo_data_url,
     awin_api_token: map.get("awin_api_token") ?? DEFAULT_CONFIG.awin_api_token,
+    link_grupo: map.get("link_grupo") ?? DEFAULT_CONFIG.link_grupo,
   };
 }
 
@@ -290,6 +294,18 @@ function horarioValido(v: unknown, atual: string): string {
   const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return atual;
   return `${m[1].padStart(2, "0")}:${m[2]}`;
+}
+
+/** Link https (ou vazio, para tirar); qualquer outra coisa mantem o salvo. */
+function linkValido(v: unknown, atual: string): string {
+  if (typeof v !== "string") return atual;
+  const t = v.trim();
+  if (!t) return "";
+  try {
+    return new URL(t).protocol === "https:" && t.length <= 300 ? t : atual;
+  } catch {
+    return atual;
+  }
 }
 
 export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOperacao {
@@ -314,6 +330,7 @@ export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOp
     arroba_marca: texto("arroba_marca"),
     logo_data_url: texto("logo_data_url"),
     awin_api_token: texto("awin_api_token"),
+    link_grupo: linkValido(p.link_grupo, atual.link_grupo),
   };
   const stmt = db.prepare(
     "INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"

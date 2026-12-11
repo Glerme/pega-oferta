@@ -1,5 +1,5 @@
 import { getDb, type Oferta } from "@/lib/db";
-import { gerarArteStory, lerModeloArte, numeroAchado, validarModelo } from "@/lib/arte-story";
+import { gerarArteGrupo, gerarArteStory, lerModeloArte, numeroAchado, validarModelo } from "@/lib/arte-story";
 import { gerarArteAchado } from "@/lib/arte-achado";
 import { validarTemas } from "@/lib/arte-temas";
 
@@ -18,9 +18,26 @@ const EXEMPLO = {
 /**
  * Previa da arte do story com o modelo da tela (salvo ou nao), numa oferta real da fila.
  * No layout Achado, usa o tema que a tela esta editando (salvo ou nao) e o formato pedido, em PNG.
+ * sticker: story com a area do adesivo de link (modo lembrete). grupo: story fixo "Entrar no grupo gratis" (tema padrao salvo).
  */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { modelo?: unknown; oferta_id?: string; tema?: unknown; formato?: string };
+  const body = (await req.json().catch(() => ({}))) as {
+    modelo?: unknown;
+    oferta_id?: string;
+    tema?: unknown;
+    formato?: string;
+    sticker?: boolean;
+    grupo?: boolean;
+  };
+  if (body.grupo) {
+    try {
+      const jpeg = await gerarArteGrupo();
+      return new Response(new Uint8Array(jpeg), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" } });
+    } catch (e) {
+      return Response.json({ erro: e instanceof Error ? e.message : "Falha ao gerar a arte." }, { status: 500 });
+    }
+  }
+  const sticker = body.sticker === true;
   const r = body.modelo === undefined ? { modelo: lerModeloArte() } : validarModelo(body.modelo);
   if ("erro" in r) return Response.json({ erro: r.erro }, { status: 400 });
 
@@ -46,6 +63,7 @@ export async function POST(req: Request) {
         tema: t.temas.temas[0],
         categoria: "",
         numero: numeroAchado(oferta?.id, false),
+        sticker: sticker && body.formato !== "feed",
       });
       return new Response(new Uint8Array(png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
     } catch (e) {
@@ -54,7 +72,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const jpeg = await gerarArteStory(oferta || EXEMPLO, r.modelo);
+    const jpeg = await gerarArteStory(oferta || EXEMPLO, r.modelo, { sticker });
     return new Response(new Uint8Array(jpeg), {
       headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
     });
