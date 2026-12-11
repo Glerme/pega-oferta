@@ -97,6 +97,8 @@ interface ModeloArte {
 - **Contador:** `configuracoes.arte_achados_dia` = `{ dia, ids }`, com o dia no fuso de São Paulo. A mesma oferta mantém o seu número; cada oferta nova pega o próximo; o contador zera a cada dia. Só o download e o Buffer reservam número; a prévia apenas mostra qual seria.
 - **Categoria:** digitada no modal de Ofertas. No Buffer o story sai sem categoria, só com "ACHADO 0N".
 - **Render:** `src/lib/arte-achado.tsx` (satori, com a Instrument Sans estática do `@fontsource/instrument-sans`; a versão variável vem só em woff2, que o satori não lê). Story 1080x1920, post 1080x1350 e post de 3 achados 1080x1350. O conteúdo do story fica dentro da área que o Instagram não cobre (~250px no topo e embaixo).
-- **Rotas:** `GET /api/arte?ids=&formato=&tema=&categoria=&baixar=1`, `GET/PUT /api/arte/temas`, `POST /api/arte/fundos` e `GET /api/arte/fundos/<arquivo>` (exige login). A rota `/api/buffer/previa` passou a aceitar `tema` e `formato`.
+- **Rotas:** `GET /api/arte?ids=&formato=&tema=&categoria=` (prévia, sem gravar nada) e `POST /api/arte` (download, que reserva o número do achado), `GET/PUT /api/arte/temas`, `POST /api/arte/fundos` e `GET /api/arte/fundos/<arquivo>` (exige login). A rota `/api/buffer/previa` passou a aceitar `tema` e `formato`.
 - **Telas:** Redes → Arte do story: o layout Achado mostra o editor de temas no lugar de tema/cor, e a prévia ganhou a escolha Story/Post. O editor também aparece sem o Buffer conectado. Em Ofertas, o botão "Arte" abre o modal com o PNG do servidor, e cada card ganhou a marcação "3 achados". O `gerador-card.tsx` (canvas) foi removido.
+- **Logo e @ no download:** se o modelo não tiver logo ou @, a arte baixada em Ofertas usa os de Configurações, como fazia o card antigo.
+- **Buffer:** o número do achado só é gasto depois que o post é aceito.
 - Foi adicionada uma dependência: `@fontsource/instrument-sans`, que só traz fontes.

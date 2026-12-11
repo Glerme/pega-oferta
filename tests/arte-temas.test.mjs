@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 process.env.PEGA_DADOS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "artes-"));
-const { validarTemas, escolherTema, corSobre, numerarAchado, diaBrasil, TEMAS_INICIAIS, PALETAS_PRONTAS } = await import("../src/lib/arte-temas.ts");
+const { validarTemas, escolherTema, novoIdTema, corSobre, numerarAchado, diaBrasil, TEMAS_INICIAIS, PALETAS_PRONTAS } = await import("../src/lib/arte-temas.ts");
 const { salvarArteBase64, pastaArtes } = await import("../src/lib/fotos.ts");
 
 const paleta = { ...PALETAS_PRONTAS[0].paleta };
@@ -70,4 +70,17 @@ test("arte de fundo: imagem vai para dados/artes, outra coisa e recusada", () =>
   assert.match(nome, /^[a-f0-9]{40}\.png$/);
   assert.ok(fs.existsSync(path.join(pastaArtes(), nome)));
   assert.equal(salvarArteBase64(Buffer.from("<svg onload=x>" + "x".repeat(30)).toString("base64")), "");
+});
+
+test("id de tema novo passa na validacao e nao repete", () => {
+  const ids = new Set(Array.from({ length: 50 }, () => novoIdTema()));
+  assert.equal(ids.size, 50);
+  const temas = [...ids].map((id) => tema(id));
+  assert.ok("temas" in validarTemas({ temas: temas.slice(0, 30) }));
+});
+
+test("arte de fundo acima de 8 MB e cabecalho de imagem com outro conteudo sao recusados", () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8 * 1024 * 1024 + 1, 1)]);
+  assert.equal(salvarArteBase64(png.toString("base64")), "");
+  assert.equal(salvarArteBase64(`data:image/png;base64,${Buffer.from("<script>alert(1)</script>" + "x".repeat(30)).toString("base64")}`), "");
 });

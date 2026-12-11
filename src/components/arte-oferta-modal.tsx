@@ -17,6 +17,8 @@ export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () =
   const [categoriaUsada, setCategoriaUsada] = useState("");
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
+  const [baixando, setBaixando] = useState(false);
+  const [erroBaixar, setErroBaixar] = useState("");
 
   useEffect(() => {
     const fechar = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -41,8 +43,33 @@ export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () =
   }, [categoria]);
 
   const qs = new URLSearchParams({ ids: ids.join(","), formato, tema, categoria: categoriaUsada }).toString();
-  useEffect(() => setCarregando(true), [qs]);
+  useEffect(() => {
+    setCarregando(true);
+    setErro("");
+  }, [qs]);
   const tamanho = formato === "feed" ? "1080×1350" : "1080×1920";
+
+  // POST: so o download reserva o numero do achado
+  async function baixar() {
+    setBaixando(true);
+    setErroBaixar("");
+    try {
+      const r = await fetch("/api/arte", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: ids.join(","), formato, tema, categoria: categoriaUsada }),
+      }).catch(() => null);
+      if (!r?.ok) return setErroBaixar("Não deu para gerar a arte. Tente de novo.");
+      const url = URL.createObjectURL(await r.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "")?.[1] || "arte.png";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } finally {
+      setBaixando(false);
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
@@ -138,15 +165,20 @@ export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () =
             </div>
           </div>
 
-          <a
-            href={`/api/arte?${qs}&baixar=1`}
-            download
-            aria-disabled={!tema}
-            className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte"
+          <button
+            type="button"
+            onClick={baixar}
+            disabled={!tema || baixando}
+            className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
           >
             <Download className="h-4 w-4" />
-            <span>{`Baixar PNG (${tamanho})`}</span>
-          </a>
+            <span>{baixando ? "Gerando..." : `Baixar PNG (${tamanho})`}</span>
+          </button>
+          {erroBaixar && (
+            <p role="alert" className="mt-2 text-xs text-erro">
+              {erroBaixar}
+            </p>
+          )}
         </div>
       </div>
     </div>

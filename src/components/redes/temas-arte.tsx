@@ -1,7 +1,7 @@
 "use client";
 
 import { ImagePlus, Plus, Star, Trash2 } from "lucide-react";
-import { CAMPOS_PALETA, PALETAS_PRONTAS, type Paleta, type TemaArte, type Temas } from "@/lib/arte-temas";
+import { CAMPOS_PALETA, novoIdTema, PALETAS_PRONTAS, type Paleta, type TemaArte, type Temas } from "@/lib/arte-temas";
 import { botao, botaoForte } from "./comum";
 
 function Bolinhas({ paleta }: { paleta: Paleta }) {
@@ -44,7 +44,7 @@ export function EditorTemas({
   }
 
   function criar() {
-    const id = crypto.randomUUID().slice(0, 8);
+    const id = novoIdTema();
     setTemas({ ...temas, temas: [...temas.temas, { ...tema, id, nome: `${tema.nome} (cópia)`.slice(0, 40) }] });
     setEditando(id);
   }
@@ -64,9 +64,9 @@ export function EditorTemas({
       leitor.onload = () => ok(String(leitor.result || ""));
       leitor.readAsDataURL(arquivo);
     });
-    const r = await fetch("/api/arte/fundos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imagem: base64 }) });
-    const d = (await r.json().catch(() => ({}))) as { arquivo?: string; erro?: string };
-    if (!r.ok || !d.arquivo) return avisar(d.erro || "Não deu para enviar a arte.");
+    const r = await fetch("/api/arte/fundos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imagem: base64 }) }).catch(() => null);
+    const d = (await r?.json().catch(() => ({}))) as { arquivo?: string; erro?: string } | undefined;
+    if (!r?.ok || !d?.arquivo) return avisar(d?.erro || "Não deu para enviar a arte. Confira a conexão e tente de novo.");
     mudarTema({ fundo_arte: d.arquivo });
   }
 
@@ -164,7 +164,12 @@ export function EditorTemas({
           <span className="flex gap-2">
             <label className={`${botao} cursor-pointer`}>
               <ImagePlus className="h-3.5 w-3.5" /> {tema.fundo_arte ? "Trocar" : "Enviar arte"}
-              <input type="file" aria-describedby="fundo-regra" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => enviarFundo(e.target.files?.[0])} />
+              <input type="file" aria-describedby="fundo-regra" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => {
+                  enviarFundo(e.target.files?.[0]);
+                  // Zera para o mesmo arquivo poder ser escolhido de novo depois de "Tirar"
+                  e.target.value = "";
+                }}
+              />
             </label>
             {tema.fundo_arte && (
               <button type="button" className={botao} onClick={() => mudarTema({ fundo_arte: "" })}>

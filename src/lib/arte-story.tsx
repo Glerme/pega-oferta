@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ImageResponse } from "next/og";
 import sharp from "sharp";
-import { getDb, type Oferta } from "./db";
+import { getConfigOperacao, getDb, type Oferta } from "./db";
 import { fetchSeguro } from "./rede-segura";
 import { diaBrasil, numerarAchado, TEMAS_INICIAIS, validarTemas, type ContadorAchados, type TemaArte, type Temas } from "./arte-temas";
 
@@ -94,6 +94,18 @@ export function lerModeloArte(): ModeloArte {
   } catch {
     return { ...MODELO_PADRAO };
   }
+}
+
+/**
+ * Modelo para as artes baixadas em Ofertas: sem logo ou @ no modelo, usa os de Configuracoes
+ * (o card antigo de Ofertas usava esses, entao quem so preencheu la continua com logo e @).
+ */
+export function modeloComIdentidade(): ModeloArte {
+  const modelo = lerModeloArte();
+  const config = getConfigOperacao();
+  const logo = modelo.logo || (RE_LOGO.test(config.logo_data_url || "") ? config.logo_data_url : "");
+  const arroba = modelo.arroba || (config.arroba_marca?.trim() ? `@${config.arroba_marca.trim().replace(/^@*/, "")}` : "");
+  return { ...modelo, logo, arroba };
 }
 
 export function salvarModeloArte(modelo: ModeloArte) {
@@ -216,12 +228,12 @@ export type DadosArte = Pick<Oferta, "titulo" | "loja" | "preco" | "preco_antigo
 
 /**
  * Gera a arte do story em JPEG, pronta para o Instagram. No layout Achado usa o tema padrao
- * (ou o pedido) e numera a oferta no dia; reservar=true so quando a arte e publicada.
+ * (ou o pedido) e mostra o numero que a oferta teria hoje, sem gastar: quem publica reserva com numeroAchado.
  */
 export async function gerarArteStory(
   oferta: DadosArte,
   modelo: ModeloArte = lerModeloArte(),
-  opcoes: { tema?: TemaArte; reservar?: boolean } = {}
+  opcoes: { tema?: TemaArte } = {}
 ): Promise<Buffer> {
   if (modelo.layout === "achado") {
     const { gerarArteAchado } = await import("./arte-achado");
@@ -233,7 +245,7 @@ export async function gerarArteStory(
       modelo,
       tema,
       categoria: "",
-      numero: numeroAchado(oferta.id, !!opcoes.reservar),
+      numero: numeroAchado(oferta.id, false),
     });
     return sharp(png).flatten({ background: tema.paleta.fundo }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
   }

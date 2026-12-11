@@ -80,6 +80,11 @@ export function validarTemas(bruto: unknown): { temas: Temas } | { erro: string 
   return { temas: { padrao, temas } };
 }
 
+/** Id de tema novo. Sem crypto.randomUUID: ele nao existe no painel aberto por http com IP (contexto nao seguro). */
+export function novoIdTema(): string {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.slice(0, 40);
+}
+
 /** Tema pedido, ou o padrao se o id nao existe. */
 export function escolherTema(temas: Temas, id?: string | null): TemaArte {
   return temas.temas.find((t) => t.id === id) || temas.temas.find((t) => t.id === temas.padrao) || temas.temas[0];
