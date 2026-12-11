@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { registrar } from "./carregador-tsx.mjs";
+
+process.env.PEGA_DADOS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "buffer-lembrete-"));
+await registrar();
+const { getDb, getConfigOperacao, salvarConfigOperacao } = await import("../src/lib/db.ts");
+const { publicarOfertaNoBuffer, publicarStoryGrupoNoBuffer } = await import("../src/lib/buffer.ts");
+const { salvarModeloArte, MODELO_PADRAO, numeroAchado } = await import("../src/lib/arte-story.tsx");
+
+const gravar = getDb().prepare("INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor");
+gravar.run("buffer_contas", JSON.stringify([{ id: "conta_1", nome: "C", chave: "x".repeat(30), org: "org1", criado_em: "" }]));
+salvarModeloArte({ ...MODELO_PADRAO, layout: "achado" });
+
+// Buffer de mentira: guarda o input de cada createPost e responde ok ou erro
+let posts = [];
+let recusar = false;
+globalThis.fetch = async (url, init) => {
+  if (String(url).startsWith("https://uploads.buffer.com")) return Response.json({ id: "img1" });
+  const { query, variables } = JSON.parse(init.body);
+  if (query.includes("channels")) {
+    return Response.json({ data: { channels: [{ id: "ig1", name: "perfil", service: "instagram", type: "business", isLocked: false, isDisconnected: false }] } });
+  }
+  posts.push(variables.input);
+  return Response.json({ data: { createPost: recusar ? { message: "recusado" } : { post: { id: "p1", status: "scheduled" } } } });
+};
+
+const oferta = { id: "of1", titulo: "Fone", loja: "amazon", preco: 99.9, preco_antigo: 0, desconto_pct: 0, cupom: "", imagem_url: "", url_afiliado: "https://amzn.to/abc" };
+const igual = (t) => t;
+
+test("story automatico continua publicando na hora, com o titulo no texto", async () => {
+  posts = [];
+  const r = await publicarOfertaNoBuffer("ig1", "instagram", oferta, "", igual);
+  assert.equal(r.ok, true);
+  assert.equal(posts[0].schedulingType, "automatic");
+  assert.equal(posts[0].mode, "shareNow");
+  assert.equal(posts[0].text, "Fone");
+  assert.equal(posts[0].metadata.instagram.type, "story");
+});
+
+test("com link sticker vira lembrete no celular com o link de afiliado no texto", async () => {
+  posts = [];
+  const r = await publicarOfertaNoBuffer("ig1", "instagram", { ...oferta, id: "of2" }, "", igual, { lembrete: true });
+  assert.equal(r.ok, true);
+  assert.match(r.detalhe, /Lembrete/);
+  const p = posts[0];
+  assert.equal(p.schedulingType, "notification");
+  assert.equal(p.mode, "customScheduled");
+  assert.ok(Date.parse(p.dueAt) > Date.now());
+  assert.equal(p.text, "https://amzn.to/abc");
+  assert.deepEqual(p.metadata, { instagram: { type: "story", shouldShareToFeed: false } });
+});
+
+test("o ACHADO 0N so e gasto quando o Buffer aceita o post", async () => {
+  recusar = true;
+  const r = await publicarOfertaNoBuffer("ig1", "instagram", { ...oferta, id: "of3" }, "", igual, { lembrete: true });
+  recusar = false;
+  assert.equal(r.ok, false);
+  // of1 e of2 ja gastaram 1 e 2; of3 foi recusada e continua sem numero proprio
+  assert.equal(numeroAchado("of2", false), 2);
+  assert.equal(numeroAchado("of3", false), 3);
+  await publicarOfertaNoBuffer("ig1", "instagram", { ...oferta, id: "of4" }, "", igual, { lembrete: true });
+  assert.equal(numeroAchado("of4", false), 3);
+});
+
+test("story do grupo: pede o link salvo, respeita o modo teste e vai como lembrete com o link", async () => {
+  posts = [];
+  assert.match((await publicarStoryGrupoNoBuffer("ig1")).detalhe, /link do grupo/);
+  salvarConfigOperacao({ link_grupo: "https://chat.whatsapp.com/xyz" });
+  salvarConfigOperacao({ modo_teste: true });
+  assert.equal((await publicarStoryGrupoNoBuffer("ig1")).ok, false);
+  salvarConfigOperacao({ modo_teste: false });
+  const r = await publicarStoryGrupoNoBuffer("ig1");
+  assert.equal(r.ok, true);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].schedulingType, "notification");
+  assert.equal(posts[0].text, "https://chat.whatsapp.com/xyz");
+});
+
+test("link do grupo so aceita https; vazio tira", () => {
+  salvarConfigOperacao({ link_grupo: "javascript:alert(1)" });
+  assert.equal(getConfigOperacao().link_grupo, "https://chat.whatsapp.com/xyz");
+  salvarConfigOperacao({ link_grupo: "http://inseguro.com" });
+  assert.equal(getConfigOperacao().link_grupo, "https://chat.whatsapp.com/xyz");
+  salvarConfigOperacao({ link_grupo: "" });
+  assert.equal(getConfigOperacao().link_grupo, "");
+});

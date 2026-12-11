@@ -40,6 +40,7 @@ export async function POST(req: Request) {
     instancia?: string;
     oferta_id?: string;
     quantidade?: number;
+    lembrete?: boolean;
   };
   const jid = String(body.jid || "").trim();
   if (!jid) return NextResponse.json({ ok: false, erro: "Grupo sem identificador." }, { status: 400 });
@@ -48,6 +49,7 @@ export async function POST(req: Request) {
     const r = await enviarDoGrupo(jid, {
       ofertaId: body.oferta_id || undefined,
       quantidade: body.quantidade !== undefined ? Number(body.quantidade) : undefined,
+      lembrete: body.lembrete === true,
     });
     return NextResponse.json({ ok: r.enviadas > 0, ...r });
   }

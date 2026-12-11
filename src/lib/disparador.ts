@@ -14,6 +14,7 @@ import { linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
 import { credenciaisShopee } from "./shopee-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
 import { PREFIXO_BUFFER, publicarOfertaNoBuffer } from "./buffer";
+import type { TemaArte } from "./arte-temas";
 
 export interface ResultadoDisparo {
   ok: boolean;
@@ -462,7 +463,8 @@ export interface ResultadoDisparoGrupos {
 export async function dispararOfertaEmGrupos(
   ofertaId: string,
   destinosBrutos: string[],
-  opcoes: { instancia?: string; mensagemCustom?: string; ignorarTravas?: boolean } = {}
+  /** lembrete e tema: so para story do Instagram pelo Buffer (ver publicarOfertaNoBuffer). */
+  opcoes: { instancia?: string; mensagemCustom?: string; ignorarTravas?: boolean; lembrete?: boolean; tema?: TemaArte } = {}
 ): Promise<ResultadoDisparoGrupos | null> {
   const db = getDb();
   const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(ofertaId) as Oferta | undefined;
@@ -547,7 +549,10 @@ export async function dispararOfertaEmGrupos(
     // Outras redes (Buffer): a rede do canal fica salva no destino da esteira (campo instancia)
     if (viaBuffer) {
       const rede = (db.prepare("SELECT instancia FROM grupos_auto WHERE jid = ?").get(destino) as { instancia: string } | undefined)?.instancia || "";
-      const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, textoCanal, filtrarMensagem);
+      const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, textoCanal, filtrarMensagem, {
+        lembrete: opcoes.lembrete,
+        tema: opcoes.tema,
+      });
       if (r.ok) usados++;
       else enviosGrupoRecentes.delete(chave);
       resultados.push({ destino, ok: r.ok, erro: r.ok ? undefined : r.detalhe });

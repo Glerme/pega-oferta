@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { getConfigOperacao, getDb, type Oferta } from "./db";
 import { limparArtesOrfas } from "./fotos";
 import { fetchSeguro } from "./rede-segura";
-import { diaBrasil, numerarAchado, TEMAS_INICIAIS, validarTemas, type ContadorAchados, type TemaArte, type Temas } from "./arte-temas";
+import { diaBrasil, escolherTema, numerarAchado, TEMAS_INICIAIS, validarTemas, type ContadorAchados, type TemaArte, type Temas } from "./arte-temas";
 
 export type PosicaoLogo = "esquerda" | "centro" | "direita";
 /**
@@ -227,6 +227,41 @@ export async function logoPronto(logo: string, altura: number): Promise<string> 
   }
 }
 
+/**
+ * Area livre e tracejada onde o dono cola o adesivo de link no Instagram (story em modo lembrete).
+ * Do tamanho de um adesivo grande, para ele cobrir a marcacao.
+ */
+export function zonaSticker(cor: string, texto: string) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 760,
+        height: 150,
+        border: `5px dashed ${cor}`,
+        borderRadius: 32,
+        flexShrink: 0,
+        fontSize: 26,
+        fontWeight: 700,
+        letterSpacing: 3,
+        color: texto,
+      }}
+    >
+      COLE O LINK AQUI
+    </div>
+  );
+}
+
+/** Story fixo "Entrar no grupo gratis" no tema padrao, com a area do adesivo de link (sai em modo lembrete). */
+export async function gerarArteGrupo(): Promise<Buffer> {
+  const { gerarArteAchado } = await import("./arte-achado");
+  const tema = escolherTema(lerTemas());
+  const png = await gerarArteAchado({ ofertas: [], formato: "story", modelo: modeloComIdentidade(), tema, categoria: "", numero: 0, grupo: true });
+  return sharp(png).flatten({ background: tema.paleta.fundo }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
+}
+
 export type DadosArte = Pick<Oferta, "titulo" | "loja" | "preco" | "preco_antigo" | "desconto_pct" | "cupom" | "imagem_url"> & { id?: string };
 
 /**
@@ -236,8 +271,10 @@ export type DadosArte = Pick<Oferta, "titulo" | "loja" | "preco" | "preco_antigo
 export async function gerarArteStory(
   oferta: DadosArte,
   modelo: ModeloArte = lerModeloArte(),
-  opcoes: { tema?: TemaArte } = {}
+  /** sticker: reserva a area do adesivo de link no lugar da chamada (story em modo lembrete). */
+  opcoes: { tema?: TemaArte; sticker?: boolean } = {}
 ): Promise<Buffer> {
+  const sticker = Boolean(opcoes.sticker);
   if (modelo.layout === "achado") {
     const { gerarArteAchado } = await import("./arte-achado");
     const temas = lerTemas();
@@ -249,6 +286,7 @@ export async function gerarArteStory(
       tema,
       categoria: "",
       numero: numeroAchado(oferta.id, false),
+      sticker,
     });
     return sharp(png).flatten({ background: tema.paleta.fundo }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
   }
@@ -341,6 +379,9 @@ export async function gerarArteStory(
         {oferta.cupom ? <div style={{ marginTop: 8, fontSize: 44 }}>{`cupom ${oferta.cupom}`}</div> : null}
       </div>
 
+      {sticker ? (
+        <div style={{ marginTop: 36, display: "flex", justifyContent: "center", flexShrink: 0 }}>{zonaSticker(modelo.cor, cor.apagado)}</div>
+      ) : (
       <div
         style={{
           marginTop: 36,
@@ -357,6 +398,7 @@ export async function gerarArteStory(
         <div style={{ fontSize: 54, fontWeight: 700 }}>{modelo.chamada}</div>
         {modelo.subchamada ? <div style={{ marginTop: 10, fontSize: 40, color: cor.chamadaApagado }}>{modelo.subchamada}</div> : null}
       </div>
+      )}
     </div>
   );
 
@@ -422,6 +464,9 @@ export async function gerarArteStory(
           {reais(oferta.preco)}
         </div>
         {oferta.cupom ? <div style={{ marginTop: 6, fontSize: 42 }}>{`cupom ${oferta.cupom}`}</div> : null}
+        {sticker ? (
+          <div style={{ marginTop: 40, display: "flex", justifyContent: "center" }}>{zonaSticker("#ffffff", "rgba(255,255,255,0.85)")}</div>
+        ) : (
         <div
           style={{
             marginTop: 40,
@@ -437,6 +482,7 @@ export async function gerarArteStory(
           <div style={{ fontSize: 50, fontWeight: 700 }}>{modelo.chamada}</div>
           {modelo.subchamada ? <div style={{ marginTop: 4, fontSize: 34, color: "#57524b" }}>{modelo.subchamada}</div> : null}
         </div>
+        )}
       </div>
     </div>
   );
@@ -502,10 +548,14 @@ export async function gerarArteStory(
           </div>
         </div>
       </div>
+      {sticker ? (
+        <div style={{ display: "flex", justifyContent: "center", flexShrink: 0 }}>{zonaSticker(modelo.cor, cor.apagado)}</div>
+      ) : (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0 }}>
-        <div style={{ fontSize: 54, fontWeight: 700, borderBottom: `8px solid ${modelo.cor}`, paddingBottom: 8 }}>{modelo.chamada}</div>
-        {modelo.subchamada ? <div style={{ marginTop: 14, fontSize: 38, color: cor.apagado }}>{modelo.subchamada}</div> : null}
-      </div>
+          <div style={{ fontSize: 54, fontWeight: 700, borderBottom: `8px solid ${modelo.cor}`, paddingBottom: 8 }}>{modelo.chamada}</div>
+          {modelo.subchamada ? <div style={{ marginTop: 14, fontSize: 38, color: cor.apagado }}>{modelo.subchamada}</div> : null}
+        </div>
+      )}
     </div>
   );
 

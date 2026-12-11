@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { ImageResponse } from "next/og";
 import sharp from "sharp";
 import { corSobre, RE_ARQUIVO_ARTE, type TemaArte } from "./arte-temas";
-import { fontesInstrument, fotoDoProduto, logoPronto, LOJAS, reais, type DadosArte, type ModeloArte } from "./arte-story";
+import { fontesInstrument, fotoDoProduto, logoPronto, LOJAS, reais, zonaSticker, type DadosArte, type ModeloArte } from "./arte-story";
 import { pastaArtes } from "./fotos";
 
 export type FormatoArte = "story" | "feed";
@@ -70,6 +70,10 @@ export async function gerarArteAchado(p: {
   categoria: string;
   /** Numero do "ACHADO 0N" (so no layout de 1 produto). */
   numero: number;
+  /** Story de 1 produto: area do adesivo de link no lugar da chamada (modo lembrete). */
+  sticker?: boolean;
+  /** Story fixo "Entrar no grupo gratis" (sem ofertas). */
+  grupo?: boolean;
 }): Promise<Buffer> {
   const tres = p.ofertas.length === 3;
   const formato: FormatoArte = tres ? "feed" : p.formato;
@@ -149,10 +153,41 @@ export async function gerarArteAchado(p: {
 
   let conteudo: ReactNode;
   const o = p.ofertas[0];
-  const antigo = precoAntigo(o);
+  const antigo = o ? precoAntigo(o) : null;
   const achado = `${categoria ? `${categoria} / ` : ""}ACHADO ${dois(p.numero)}`;
 
-  if (tres) {
+  if (p.grupo) {
+    const beneficios = ["Achados verificados todo dia", "Cupons antes de todo mundo", "Alerta quando o preço despenca"];
+    conteudo = (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%", height: "100%", padding: "228px 76px 250px" }}>
+        {logo ? <img src={logo} style={{ width: 200, height: 200, borderRadius: 100, objectFit: "cover", flexShrink: 0 }} alt="" /> : null}
+        {p.modelo.nome_perfil || p.modelo.arroba ? (
+          <div style={{ fontSize: 30, fontWeight: 700, letterSpacing: 3, color: c.texto_2, marginTop: logo ? 26 : 0, flexShrink: 0 }}>
+            {(p.modelo.nome_perfil || p.modelo.arroba).toUpperCase()}
+          </div>
+        ) : null}
+        <div style={{ display: "flex", marginTop: 56 }}>{botao("GRUPO VIP GRÁTIS", 28, 999, "14px 40px")}</div>
+        <div style={{ fontSize: 104, fontWeight: 700, lineHeight: 1, letterSpacing: -3, color: c.texto, marginTop: 44, textAlign: "center", flexShrink: 0 }}>
+          Entrar no grupo grátis
+        </div>
+        <div style={{ fontSize: 56, fontWeight: 700, color: c.destaque, marginTop: 28, flexShrink: 0 }}>Receba antes de esgotar</div>
+        <div style={{ display: "flex", flexDirection: "column", width: "100%", marginTop: 64, flexShrink: 0 }}>
+          {beneficios.map((b) => (
+            <div key={b} style={{ display: "flex", alignItems: "center", padding: "26px 0", borderTop: `2px solid ${linhaFina}` }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 56, height: 56, borderRadius: 28, background: c.destaque, marginRight: 28, flexShrink: 0 }}>
+                {/* Visto desenhado: a fonte nao tem o simbolo */}
+                <div style={{ width: 14, height: 26, borderRight: `6px solid ${sobreDestaque}`, borderBottom: `6px solid ${sobreDestaque}`, transform: "rotate(45deg)", marginTop: -6 }} />
+              </div>
+              <div style={{ fontSize: 40, fontWeight: 600, color: c.texto }}>{b}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{ flexGrow: 1 }} />
+        {zonaSticker(c.destaque, c.texto_2)}
+        <div style={{ fontSize: 24, color: c.texto_2, marginTop: 28, flexShrink: 0 }}>Grupo gratuito • Saia quando quiser</div>
+      </div>
+    );
+  } else if (tres) {
     const lojas = [...new Set(p.ofertas.map((x) => nomeLoja(x.loja)).filter(Boolean))];
     const maior = Math.max(...p.ofertas.map((x) => x.preco));
     conteudo = (
@@ -249,7 +284,7 @@ export async function gerarArteAchado(p: {
         {o.desconto_pct ? <div style={{ fontSize: 32, color: c.texto_2, marginTop: 12, flexShrink: 0 }}>{`${o.desconto_pct}% OFF`}</div> : null}
         <div style={{ display: "flex", marginTop: 40 }}>{foto(0, 928, 480, 40, 30)}</div>
         <div style={{ display: "flex", justifyContent: "center", marginTop: 32, flexShrink: 0 }}>
-          {botao(p.modelo.chamada, 32, 999, "20px 80px")}
+          {p.sticker ? zonaSticker(c.destaque, c.texto_2) : botao(p.modelo.chamada, 32, 999, "20px 80px")}
         </div>
         <div style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${linhaFina}`, marginTop: 44, paddingTop: 40, flexShrink: 0 }}>
           {rotulo(`OFERTA ${naLoja(o.loja)}`, 26)}

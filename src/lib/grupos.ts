@@ -594,7 +594,8 @@ const RE_ESPERA_INTERVALO = /^Intervalo de \d+s entre envios/;
 
 async function enviarUma(
   g: GrupoAuto,
-  ofertaId: string
+  ofertaId: string,
+  lembrete = false
 ): Promise<{ ok: boolean; parar: boolean; detalhe: string; esperando?: boolean }> {
   const db = getDbGrupos();
   const agora = new Date().toISOString();
@@ -610,7 +611,7 @@ async function enviarUma(
 
   // Mesmo caminho no modo teste e no de verdade: confere link e tag, aplica as travas e,
   // no modo teste, so registra como simulado.
-  const r = await dispararOfertaEmGrupos(ofertaId, [g.jid], { instancia: g.instancia || undefined });
+  const r = await dispararOfertaEmGrupos(ofertaId, [g.jid], { instancia: g.instancia || undefined, lembrete });
   if (!r) {
     marcar("descartada", "Oferta apagada");
     return { ok: false, parar: false, detalhe: "Oferta nao encontrada." };
@@ -671,7 +672,8 @@ function redeLiberada(jid: string): boolean {
 /** Manda agora: uma oferta especifica ou as proximas N da fila do grupo. */
 export async function enviarDoGrupo(
   jid: string,
-  opcoes: { ofertaId?: string; quantidade?: number } = {}
+  /** lembrete: story do Instagram com adesivo de link, avisado no celular (so no envio manual). */
+  opcoes: { ofertaId?: string; quantidade?: number; lembrete?: boolean } = {}
 ): Promise<{ enviadas: number; detalhe: string }> {
   const db = getDbGrupos();
   const g = grupoPorJid(jid);
@@ -699,7 +701,7 @@ export async function enviarDoGrupo(
   let esperando = false;
   let detalhe = ids.length ? "" : "A fila desse grupo está vazia.";
   for (const id of ids) {
-    const r = await enviarUma(g, id);
+    const r = await enviarUma(g, id, opcoes.lembrete);
     if (r.ok) enviadas++;
     detalhe = r.detalhe;
     if (r.parar) {

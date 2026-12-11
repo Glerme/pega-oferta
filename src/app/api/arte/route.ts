@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * PNG da arte "Achado" de 1 oferta (story ou feed) ou de 3 ofertas (feed "3 achados de hoje").
- * GET ?ids=a,b,c &formato=story|feed &tema=<id> &categoria=<texto>: previa, nao grava nada.
+ * GET ?ids=a,b,c &formato=story|feed &tema=<id> &categoria=<texto> &sticker=1: previa, nao grava nada.
+ * sticker=1: story de 1 oferta com a area do adesivo de link (modo lembrete).
  */
 export async function GET(req: Request) {
   return arte(new URL(req.url).searchParams, false);
@@ -17,7 +18,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const q = new URLSearchParams();
-  for (const k of ["ids", "formato", "tema", "categoria"]) if (typeof b[k] === "string") q.set(k, b[k] as string);
+  for (const k of ["ids", "formato", "tema", "categoria", "sticker"]) if (typeof b[k] === "string") q.set(k, b[k] as string);
   return arte(q, true);
 }
 
@@ -37,6 +38,7 @@ async function arte(q: URLSearchParams, baixar: boolean) {
       tema: escolherTema(lerTemas(), q.get("tema")),
       categoria: (q.get("categoria") || "").slice(0, 24),
       numero: ids.length === 1 ? numeroAchado(ids[0], baixar) : 1,
+      sticker: q.get("sticker") === "1",
     });
     const nome = ids.length === 3 ? "3-achados.png" : `achado-${formato}-${ids[0].slice(0, 8)}.png`;
     return new Response(new Uint8Array(png), {
