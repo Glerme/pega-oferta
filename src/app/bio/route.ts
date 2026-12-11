@@ -14,18 +14,27 @@ function esc(v: string) {
 }
 const reais = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-/** As ofertas que foram para o Instagram nos ultimos 7 dias, mais recentes primeiro. */
+/** As ofertas que foram para o Instagram nos ultimos 7 dias (stories da Esteira e posts de feed ja publicados), mais recentes primeiro. */
 function ofertasDosStories(): Oferta[] {
   const desde = new Date(Date.now() - 7 * 86_400_000).toISOString();
   return getDb()
     .prepare(
       `SELECT o.* FROM ofertas o
-       JOIN (SELECT e.oferta_id, MAX(e.criado_em) AS quando FROM envios e
-             JOIN grupos_auto g ON g.jid = e.destino AND g.instancia = 'instagram'
-             WHERE e.status IN ('enviado', 'simulado') AND e.criado_em >= ? GROUP BY e.oferta_id) s ON s.oferta_id = o.id
+       JOIN (SELECT e.oferta_id, MAX(e.quando) AS quando FROM (
+               -- Feed: vale a hora em que o post sai (agendado pode sair depois de 7 dias do envio)
+               SELECT e.*, CASE WHEN e.conexao_id = 'feed' THEN COALESCE(NULLIF(e.publicar_em, ''), e.criado_em) ELSE e.criado_em END AS quando
+               FROM envios e
+             ) e
+             LEFT JOIN grupos_auto g ON g.jid = e.destino
+             WHERE e.quando >= ? AND (
+               (g.instancia = 'instagram' AND e.conexao_id IS NOT 'feed' AND e.status IN ('enviado', 'simulado'))
+               -- Feed: so o que ja saiu de verdade (sem simulado, fila ou agendado para depois)
+               OR (e.conexao_id = 'feed' AND e.status = 'enviado' AND e.quando <= ?)
+             )
+             GROUP BY e.oferta_id) s ON s.oferta_id = o.id
        WHERE o.url_afiliado != '' ORDER BY s.quando DESC LIMIT 40`
     )
-    .all(desde) as unknown as Oferta[];
+    .all(desde, new Date().toISOString()) as unknown as Oferta[];
 }
 
 /** Link de cada oferta na bio: o guardado, ou um novo com a identificacao da bio (no maximo 8 novos por visita). */

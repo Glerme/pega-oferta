@@ -16,7 +16,7 @@ export async function GET() {
 
   const hoje = db
     .prepare(
-      "SELECT COUNT(*) as total FROM envios WHERE status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo'"
+      "SELECT COUNT(*) as total FROM envios WHERE status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo' AND conexao_id IS NOT 'feed'"
     )
     .get(inicioDoDiaISO()) as { total: number };
 

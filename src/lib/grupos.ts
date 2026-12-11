@@ -451,7 +451,8 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
     )
     .all(jid) as unknown as OfertaTriagem[];
   const jaEnviada = db.prepare(
-    "SELECT 1 FROM envios WHERE oferta_id = ? AND destino = ? AND status IN ('enviado', 'simulado') LIMIT 1"
+    // Feed e story sao independentes: post de feed nao conta como ja enviada
+    "SELECT 1 FROM envios WHERE oferta_id = ? AND destino = ? AND status IN ('enviado', 'simulado') AND conexao_id IS NOT 'feed' LIMIT 1"
   );
   const ins = db.prepare(
     "INSERT OR IGNORE INTO grupo_esteira (jid, oferta_id, status, motivo, manual, criado_em, atualizado_em) VALUES (?, ?, ?, ?, 0, ?, ?)"
@@ -461,7 +462,7 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
   // Mesmo produto (mesmo titulo, outra oferta) ja saiu neste canal nos ultimos dias?
   const repetido = db.prepare(
     `SELECT 1 FROM envios e JOIN ofertas o2 ON o2.id = e.oferta_id
-     WHERE e.destino = ? AND e.status IN ('enviado', 'simulado') AND e.criado_em >= ? AND o2.titulo = ? AND e.oferta_id != ? LIMIT 1`
+     WHERE e.destino = ? AND e.status IN ('enviado', 'simulado') AND e.conexao_id IS NOT 'feed' AND e.criado_em >= ? AND o2.titulo = ? AND e.oferta_id != ? LIMIT 1`
   );
   const desdeRepetir = regras?.nao_repetir_dias ? new Date(Date.now() - regras.nao_repetir_dias * 86_400_000).toISOString() : "";
   let fila = 0;
@@ -663,7 +664,7 @@ function redeLiberada(jid: string): boolean {
   if (regras.limite_dia <= 0) return true;
   const hoje = (
     getDbGrupos()
-      .prepare("SELECT COUNT(*) AS n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo'")
+      .prepare("SELECT COUNT(*) AS n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo' AND conexao_id IS NOT 'feed'")
       .get(jid, inicioDoDiaISO()) as { n: number }
   ).n;
   return hoje < regras.limite_dia;
@@ -762,7 +763,7 @@ export function resumoDosGrupos(): ResumoGrupo[] {
     jid: g.jid,
     postadas_hoje: (
       db
-        .prepare("SELECT COUNT(*) as n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo'")
+        .prepare("SELECT COUNT(*) as n FROM envios WHERE destino = ? AND status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo' AND conexao_id IS NOT 'feed'")
         .get(g.jid, inicioHoje) as { n: number }
     ).n,
     na_fila: (

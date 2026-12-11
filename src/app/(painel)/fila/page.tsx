@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
 import { ComoFunciona, type GrupoCadastrado } from "@/components/central-grupos";
 import { EsteiraUnica } from "@/components/esteira-unica";
+import { RascunhoCarrossel } from "@/components/rascunho-carrossel";
 import {
   ArrowRight,
   Check,
@@ -429,6 +430,8 @@ export default function FilaPage() {
           { titulo: "São enviadas", texto: "Com o envio automático ligado, saem sozinhas. Você vê tudo em Enviadas." },
         ]}
       />
+
+      <RascunhoCarrossel />
 
       {!classico && <EsteiraUnica grupos={grupos} aoMudar={carregar} aoAvisar={avisar} />}
 

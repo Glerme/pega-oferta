@@ -47,6 +47,9 @@ const DOIS_DESTINOS = "Links na bio • Grupo grátis na bio";
 const ICONE_LINK =
   '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>';
 
+const ICONE_SETA = '<path d="M5 12h14M13 5l7 7-7 7"/>';
+const ICONE_RAIO = '<path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/>';
+
 /** Icone em SVG (a Instrument Sans latin nao tem esses glifos). */
 function icone(caminho: string, cor: string, tamanho: number, estilo: Record<string, unknown> = {}) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${caminho}</svg>`;
@@ -85,8 +88,14 @@ export async function gerarArteAchado(p: {
   sticker?: boolean;
   /** Story fixo "Entrar no grupo gratis" (sem ofertas). */
   grupo?: boolean;
+  /** Carrossel do feed: slide de 1 oferta com o contador 1/N no lugar do "ACHADO 0N". */
+  carrossel?: { indice: number; total: number };
+  /** Capa do carrossel (sem ofertas): titulo do lote e quantas ofertas vem depois. */
+  capa?: { titulo: string; total: number };
+  /** Slide final de CTA do carrossel (sem ofertas). */
+  cta?: { total: number };
 }): Promise<Buffer> {
-  const tres = p.ofertas.length === 3;
+  const tres = p.ofertas.length === 3 && !p.carrossel;
   const formato: FormatoArte = tres ? "feed" : p.formato;
   const { width, height } = TAMANHOS[formato];
   const c = p.tema.paleta;
@@ -167,7 +176,135 @@ export async function gerarArteAchado(p: {
   const antigo = o ? precoAntigo(o) : null;
   const achado = `${categoria ? `${categoria} / ` : ""}ACHADO ${dois(p.numero)}`;
 
-  if (p.grupo) {
+  // Barra do carrossel: um segmento por slide (capa, ofertas e CTA), no maximo 10
+  const progresso = (total: number, ativo: "primeiro" | "ultimo") => {
+    const n = Math.min(total + 2, 10);
+    return (
+      <div style={{ display: "flex", width: "100%", marginTop: ativo === "primeiro" ? 32 : 0, flexShrink: 0 }}>
+        {Array.from({ length: n }, (_, i) => (
+          <div
+            key={i}
+            style={{
+              flexGrow: 1,
+              height: 6,
+              borderRadius: 3,
+              marginRight: i < n - 1 ? 10 : 0,
+              background: i === (ativo === "primeiro" ? 0 : n - 1) ? c.destaque : linhaFina,
+            }}
+          />
+        ))}
+      </div>
+    );
+  };
+  const arraste = (texto: string, tamanho: number) => (
+    <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+      <div style={{ fontSize: tamanho, fontWeight: 700, color: c.destaque }}>{texto}</div>
+      {icone(ICONE_SETA, c.destaque, tamanho, { marginLeft: 10 })}
+    </div>
+  );
+
+  if (p.capa) {
+    // padding 152/72: tudo cabe nos recortes 1:1 e 3:4 do grid do perfil
+    const palavras = p.capa.titulo.trim().toUpperCase().split(/\s+/).filter(Boolean);
+    // Quebra no espaco mais perto do meio do texto
+    const meio = palavras.join(" ").length / 2;
+    let corte = 0;
+    let melhor = Infinity;
+    for (let i = 1, pos = 0; i < palavras.length; i++) {
+      pos += palavras[i - 1].length + (i > 1 ? 1 : 0);
+      if (Math.abs(pos - meio) < melhor) [melhor, corte] = [Math.abs(pos - meio), i];
+    }
+    const linhas = corte ? [palavras.slice(0, corte).join(" "), palavras.slice(corte).join(" ")] : [palavras.join(" ")];
+    const chars = palavras.join(" ").length;
+    const tamanho = chars <= 16 ? 124 : chars <= 24 ? 104 : 86;
+    conteudo = (
+      <div style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", padding: "152px 72px 152px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
+          {perfil(68, p.modelo.nome_perfil) || <div style={{ display: "flex" }} />}
+          <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: 2, color: c.texto_2, border: `2px solid ${linhaFina}`, borderRadius: 999, padding: "10px 24px" }}>
+            {dataHoje()}
+          </div>
+        </div>
+        {progresso(p.capa.total, "primeiro")}
+        <div style={{ flexGrow: 1 }} />
+        <div style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
+          <div style={{ fontSize: 26, fontWeight: 700, letterSpacing: 4, color: c.destaque }}>{categoria || "SELEÇÃO DE HOJE"}</div>
+          {linhas.map((l, i) => (
+            <div
+              key={i}
+              style={{ fontSize: tamanho, fontWeight: 700, lineHeight: 0.98, letterSpacing: -4, color: i ? c.destaque : c.texto, marginTop: i ? 6 : 22 }}
+            >
+              {l}
+            </div>
+          ))}
+          <div style={{ display: "flex", alignItems: "center", marginTop: 44 }}>
+            {botao(`${p.capa.total} OFERTAS`, 34, 999, "16px 38px")}
+            <div style={{ fontSize: 28, fontWeight: 600, color: c.texto_2, marginLeft: 24 }}>Preços conferidos hoje</div>
+          </div>
+        </div>
+        <div style={{ flexGrow: 1 }} />
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: `2px solid ${linhaFina}`, paddingTop: 28, flexShrink: 0 }}>
+          <div style={{ fontSize: 25, fontWeight: 600, color: c.texto_2 }}>{DOIS_DESTINOS}</div>
+          {arraste("Arraste para ver", 28)}
+        </div>
+      </div>
+    );
+  } else if (p.cta) {
+    const destinos: Array<[string, string, string]> = [
+      [ICONE_LINK, "Links das ofertas na bio", "Todos os achados deste post em um só lugar"],
+      [ICONE_RAIO, "Grupo grátis na bio", "Cupons testados todo dia, antes de esgotar"],
+    ];
+    conteudo = (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%", height: "100%", padding: "64px 72px 52px" }}>
+        {progresso(p.cta.total, "ultimo")}
+        <div style={{ flexGrow: 1 }} />
+        {logo ? <img src={logo} style={{ width: 132, height: 132, borderRadius: 66, objectFit: "cover", flexShrink: 0 }} alt="" /> : null}
+        <div style={{ fontSize: 26, fontWeight: 700, letterSpacing: 4, color: c.destaque, marginTop: logo ? 28 : 0, flexShrink: 0 }}>GOSTOU DOS ACHADOS?</div>
+        <div style={{ fontSize: 96, fontWeight: 700, letterSpacing: -3, lineHeight: 1, color: c.texto, marginTop: 18, flexShrink: 0 }}>Tudo no link</div>
+        <div style={{ fontSize: 96, fontWeight: 700, letterSpacing: -3, lineHeight: 1, color: c.destaque, marginTop: 4, flexShrink: 0 }}>da bio</div>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            width: 936,
+            marginTop: 46,
+            padding: "38px 46px",
+            borderRadius: 34,
+            border: `3px solid ${c.destaque}`,
+            backgroundColor: c.fundo,
+            flexShrink: 0,
+          }}
+        >
+          {destinos.map(([ic, titulo, sub], i) => (
+            <div
+              key={titulo}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                ...(i === 0 ? { borderBottom: `2px solid ${linhaFina}`, paddingBottom: 28, marginBottom: 28 } : {}),
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 60, height: 60, borderRadius: 30, background: c.destaque, marginRight: 26, flexShrink: 0 }}>
+                {icone(ic, sobreDestaque, 28)}
+              </div>
+              <div style={{ display: "flex", flexDirection: "column" }}>
+                <div style={{ fontSize: 36, fontWeight: 700, color: c.texto }}>{titulo}</div>
+                <div style={{ fontSize: 24, color: c.texto_2, marginTop: 4 }}>{sub}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: "flex", marginTop: 36, flexShrink: 0 }}>
+          {botao(p.modelo.arroba ? `Acesse a bio • ${p.modelo.arroba}` : "Acesse o link da bio", 30, 999, "18px 44px")}
+        </div>
+        <div style={{ flexGrow: 1 }} />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%", borderTop: `2px solid ${linhaFina}`, paddingTop: 24, flexShrink: 0 }}>
+          <div style={{ fontSize: 25, fontWeight: 700, color: c.texto }}>{DOIS_DESTINOS}</div>
+          <div style={{ fontSize: 21, color: c.texto_2, marginTop: 8 }}>Publicidade • Link de afiliado • Preço e estoque podem mudar.</div>
+        </div>
+      </div>
+    );
+  } else if (p.grupo) {
     // O adesivo ja diz "Entrar no grupo gratis": o titulo fica com o motivo
     const itens = ["Cupons testados todo dia", "Achados antes de esgotar", "100% grátis e sem spam"];
     const dica = (
@@ -278,7 +415,31 @@ export async function gerarArteAchado(p: {
     conteudo = (
       <div style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", padding: "64px 64px 52px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
-          {botao(selo, 24, 10, "10px 18px")}
+          {p.carrossel ? (
+            // Contador no topo esquerdo: o Instagram poe o dele no canto direito
+            <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+              {botao(`${p.carrossel.indice}/${p.carrossel.total}`, 26, 10, "10px 20px")}
+              {o.desconto_pct ? (
+                <div
+                  style={{
+                    marginLeft: 14,
+                    fontSize: 24,
+                    fontWeight: 700,
+                    color: c.texto,
+                    border: `2px solid ${c.destaque}`,
+                    backgroundColor: c.fundo,
+                    backgroundImage: `linear-gradient(${c.destaque}1a, ${c.destaque}1a)`,
+                    borderRadius: 10,
+                    padding: "8px 18px",
+                  }}
+                >
+                  {`${o.desconto_pct}% OFF`}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            botao(selo, 24, 10, "10px 18px")
+          )}
           {logo ? <img src={logo} style={{ width: 72, height: 72, borderRadius: 36, objectFit: "cover" }} alt="" /> : null}
         </div>
         <div style={{ display: "flex", marginTop: 34 }}>
@@ -321,7 +482,10 @@ export async function gerarArteAchado(p: {
         </div>
         <div style={{ flexGrow: 1 }} />
         <div style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${linhaFina}`, paddingTop: 24, flexShrink: 0 }}>
-          <div style={{ fontSize: 26, fontWeight: 700, color: c.texto }}>{DOIS_DESTINOS + (p.modelo.arroba ? ` (${p.modelo.arroba})` : "")}</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ fontSize: 26, fontWeight: 700, color: c.texto }}>{DOIS_DESTINOS + (!p.carrossel && p.modelo.arroba ? ` (${p.modelo.arroba})` : "")}</div>
+            {p.carrossel ? arraste("Arraste", 26) : null}
+          </div>
           <div style={{ fontSize: 22, color: c.texto_2, marginTop: 10 }}>Publicidade • Link de afiliado • Preço e estoque podem mudar.</div>
         </div>
       </div>
