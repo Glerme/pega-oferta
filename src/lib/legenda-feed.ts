@@ -39,9 +39,9 @@ export function lerHashtags(texto: string): string[] {
   ];
 }
 
-/** #publi primeiro, 3 a 5 do nicho das ofertas e a lista fixa do dono (Configuracao de ofertas), sem repetir. */
+/** #publi primeiro, 3 a 5 do nicho (3 gerais e as do nicho das ofertas) e a lista fixa do dono (Configuracao de ofertas), sem repetir. */
 export function hashtagsFeed(titulos: string[], fixas: string): string {
-  const doNicho = ["#achados", "#ofertas", ...titulos.flatMap((t) => classificarNichos(t).flatMap((n) => HASHTAGS_NICHO[n] || []))];
+  const doNicho = ["#achados", "#ofertas", "#promocao", ...titulos.flatMap((t) => classificarNichos(t).flatMap((n) => HASHTAGS_NICHO[n] || []))];
   return [...new Set(["#publi", ...doNicho.slice(0, 5), ...lerHashtags(fixas)])].join(" ");
 }
 

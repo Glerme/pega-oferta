@@ -57,7 +57,7 @@ test("legenda do post: modelo do PO, #publi primeiro, nicho e lista fixa sem rep
   const l = legendaPost({ titulo: "🔥 *Fone Bluetooth JBL*", preco: 99.9, desconto_pct: 40, cupom: "PEGA10" }, "#Promo, achados #minha-loja");
   assert.equal(
     l,
-    "🔥 Fone Bluetooth JBL\n💰 R$ 99,90 (−40%) · 🏷️ cupom PEGA10\n👉 Link na bio · Grupo grátis na bio\n\n#publi #achados #ofertas #tecnologia #eletronicos #promo #minhaloja"
+    "🔥 Fone Bluetooth JBL\n💰 R$ 99,90 (−40%) · 🏷️ cupom PEGA10\n👉 Link na bio · Grupo grátis na bio\n\n#publi #achados #ofertas #promocao #tecnologia #eletronicos #promo #minhaloja"
   );
   assert.equal(conferirLegenda(l), "");
   assert.equal(legendaPost({ titulo: "Coisa", preco: 10, desconto_pct: null, cupom: "" }, "").split("\n")[1], "💰 R$ 10,00");
