@@ -292,7 +292,7 @@ export default function OutrasRedesPage() {
         {(
           [
             ["canais", "Canais", estado.canais.length, false],
-            ["arte", "Arte do story", null, modeloMudou],
+            ["arte", "Artes e temas", null, modeloMudou],
             ["textos", "Textos", null, false],
             ["posts", "Posts", estado.resumo.total, estado.resumo.erros_24h > 0],
             ["contas", "Contas Buffer", estado.contas.length, contasComErro > 0],

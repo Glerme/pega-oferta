@@ -142,7 +142,7 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
           className="campo"
         />
         <p id="cfg-link-grupo-ajuda" className={ajuda}>
-          Convite do seu grupo. Vai no story “Entrar no grupo grátis” (Redes → Arte do story) para colar no adesivo de link.
+          Convite do seu grupo. Vai no story “Entrar no grupo grátis” (Redes → Artes e temas) para colar no adesivo de link.
         </p>
       </div>
 
