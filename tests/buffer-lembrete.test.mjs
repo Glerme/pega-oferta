@@ -171,3 +171,27 @@ test("envio pelo modal de Arte usa o Achado da previa e gasta o numero mesmo com
   assert.equal(numeroAchado(novaOferta(), false), antes + 1);
   salvarModeloArte({ ...MODELO_PADRAO, layout: "achado" });
 });
+
+test("story do grupo nao gasta o limite do dia nem o intervalo da Esteira", async () => {
+  const { checarTravas } = await import("../src/lib/disparador.ts");
+  const { resumoDosGrupos } = await import("../src/lib/grupos.ts");
+  db.prepare("DELETE FROM envios").run();
+  const inserir = db.prepare(
+    "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'buffer', 'buffer:ig1', 'enviado', '', '', ?)"
+  );
+  inserir.run("env_sg", "story_grupo", new Date().toISOString());
+  salvarConfigOperacao({ limite_diario: 1, intervalo_segundos: 3600 });
+  assert.equal(checarTravas("ofz", ""), null);
+  assert.equal(resumoDosGrupos().find((g) => g.jid === "buffer:ig1").postadas_hoje, 0);
+  // Um envio de oferta de verdade continua contando
+  inserir.run("env_of", "ofz", new Date().toISOString());
+  assert.equal(checarTravas("ofz", "").status, "bloqueado");
+  assert.equal(resumoDosGrupos().find((g) => g.jid === "buffer:ig1").postadas_hoje, 1);
+  salvarConfigOperacao({ limite_diario: 1000, intervalo_segundos: 0 });
+});
+
+test("story do grupo aparece com titulo no historico de posts do Buffer", async () => {
+  const { GET } = await import("../src/app/api/buffer/posts/route.ts");
+  const { itens } = await (await GET(new Request("http://x/api/buffer/posts"))).json();
+  assert.equal(itens.find((i) => i.id === "env_sg").titulo, "Story do grupo");
+});

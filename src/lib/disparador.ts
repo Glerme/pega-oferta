@@ -102,7 +102,7 @@ export function dentroDaJanela(inicio: string, fim: string): boolean {
 
 function contarEnviosHoje(): number {
   const row = getDb()
-    .prepare("SELECT COUNT(*) as total FROM envios WHERE status IN ('enviado', 'simulado') AND criado_em >= ?")
+    .prepare("SELECT COUNT(*) as total FROM envios WHERE status IN ('enviado', 'simulado') AND criado_em >= ? AND oferta_id != 'story_grupo'")
     .get(inicioDoDiaISO()) as { total: number };
   return row.total;
 }
@@ -121,7 +121,7 @@ export function midiaOfertaWhatsApp(oferta: Oferta) {
 function segundosParaProximoEnvio(intervaloSeg: number): number {
   if (!(intervaloSeg > 0)) return 0;
   const row = getDb()
-    .prepare("SELECT MAX(criado_em) as ultimo FROM envios WHERE status IN ('enviado', 'simulado')")
+    .prepare("SELECT MAX(criado_em) as ultimo FROM envios WHERE status IN ('enviado', 'simulado') AND oferta_id != 'story_grupo'")
     .get() as { ultimo: string | null };
   const ultimo = row?.ultimo ? Date.parse(row.ultimo) : 0;
   if (!ultimo) return 0;

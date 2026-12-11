@@ -35,7 +35,7 @@ export async function GET(req: Request) {
   const itens = db
     .prepare(
       `SELECT e.id, e.destino, e.status, e.detalhe, e.criado_em,
-              COALESCE(o.titulo, '') AS titulo, COALESCE(o.imagem_url, '') AS imagem_url,
+              COALESCE(o.titulo, CASE e.oferta_id WHEN 'story_grupo' THEN 'Story do grupo' ELSE '' END) AS titulo, COALESCE(o.imagem_url, '') AS imagem_url,
               COALESCE(o.preco, 0) AS preco, COALESCE(o.loja, '') AS loja
        ${de} WHERE ${onde} ORDER BY e.criado_em DESC LIMIT ? OFFSET ?`
     )
