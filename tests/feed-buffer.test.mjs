@@ -71,6 +71,11 @@ test("legenda editada: pede #publi como primeira hashtag e recusa link", () => {
   assert.match(conferirLegenda("Oferta sem hashtag"), /#publi/);
   assert.match(conferirLegenda("#publi compre em https://amzn.to/x"), /link/);
   assert.match(conferirLegenda("#publi www.loja.com"), /link/);
+  assert.match(conferirLegenda("#publi compre em amzn.to/abc"), /link/);
+  assert.match(conferirLegenda("#publi bit.ly/x"), /link/);
+  assert.match(conferirLegenda("#publi mercadolivre.com.br/p/MLB123"), /link/);
+  // Preco, versao e fracao nao sao link
+  assert.equal(conferirLegenda("#publi R$ 32,00 · v2.0 · 1/2 kg · 4.5/5 estrelas"), "");
   assert.match(conferirLegenda("   "), /legenda/);
   assert.equal(conferirLegenda("Oferta #Publi #achados"), "");
 });

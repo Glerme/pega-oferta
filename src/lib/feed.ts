@@ -20,7 +20,8 @@ export function conferirLegenda(texto: string): string {
   const t = texto.trim();
   if (!t) return "Escreva a legenda.";
   if (t.length > MAX_LEGENDA) return "A legenda passa de 2.200 caracteres, o limite do Instagram.";
-  if (/https?:\/\/|www\./i.test(t)) return "Tire o link da legenda: no Instagram ele não é clicável. O post já manda para a bio.";
+  // Tambem link sem protocolo: "amzn.to/abc", "bit.ly/x"
+  if (/https?:\/\/|www\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/i.test(t)) return "Tire o link da legenda: no Instagram ele não é clicável. O post já manda para a bio.";
   if (/#[\p{L}\p{N}_]+/u.exec(t)?.[0].toLowerCase() !== "#publi") return "O #publi precisa ser a primeira hashtag (post de afiliado é publicidade).";
   return "";
 }
