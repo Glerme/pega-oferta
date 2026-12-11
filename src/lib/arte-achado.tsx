@@ -42,6 +42,17 @@ const nomeLoja = (loja: string) => (LOJAS[loja] || loja || "").toUpperCase();
 const naLoja = (loja: string) => `${loja === "mercadolivre" || loja === "aliexpress" ? "NO" : "NA"} ${nomeLoja(loja)}`;
 const precoAntigo = (o: DadosArte) => (o.preco_antigo && o.preco_antigo > o.preco ? o.preco_antigo : null);
 
+/** Os dois destinos do feed: link na legenda nao e clicavel, entao tudo aponta para a bio. */
+const DOIS_DESTINOS = "Links na bio • Grupo grátis na bio";
+const ICONE_LINK =
+  '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>';
+
+/** Icone em SVG (a Instrument Sans latin nao tem esses glifos). */
+function icone(caminho: string, cor: string, tamanho: number, estilo: Record<string, unknown> = {}) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${caminho}</svg>`;
+  return <img src={`data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`} style={{ width: tamanho, height: tamanho, ...estilo }} alt="" />;
+}
+
 function Linhas({ texto, tamanho, linhas, cor, peso = 700 }: { texto: string; tamanho: number; linhas: number; cor: string; peso?: number }) {
   return (
     <div
@@ -263,7 +274,6 @@ export async function gerarArteAchado(p: {
       </div>
     );
   } else if (formato === "feed") {
-    const apoio = [antigo ? `De ${reais(antigo)}` : "", o.cupom ? `Use o cupom ${o.cupom}` : ""].filter(Boolean).join(" • ");
     const selo = [achado, o.desconto_pct ? `${o.desconto_pct}% OFF` : ""].filter(Boolean).join(" • ");
     conteudo = (
       <div style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", padding: "64px 64px 52px" }}>
@@ -274,20 +284,44 @@ export async function gerarArteAchado(p: {
         <div style={{ display: "flex", marginTop: 34 }}>
           <Linhas texto={o.titulo} tamanho={62} linhas={2} cor={c.texto} />
         </div>
-        <div style={{ display: "flex", marginTop: 34 }}>{foto(0, 952, 520, 34, 40)}</div>
-        <div style={{ display: "flex", flexDirection: "column", marginTop: 34, flexShrink: 0 }}>
+        <div style={{ display: "flex", marginTop: 34 }}>{foto(0, 952, 520, 34, 36)}</div>
+        <div style={{ display: "flex", flexDirection: "column", marginTop: 32, flexShrink: 0 }}>
           {rotulo(`OFERTA ${naLoja(o.loja)}`, 26)}
-          {apoio ? <div style={{ fontSize: 28, color: c.texto_2, marginTop: 10 }}>{apoio}</div> : null}
+          {antigo || o.cupom ? (
+            <div style={{ display: "flex", alignItems: "center", marginTop: 10 }}>
+              {antigo ? (
+                <div style={{ fontSize: 28, color: c.texto_2, textDecoration: "line-through", marginRight: o.cupom ? 18 : 0 }}>{`De ${reais(antigo)}`}</div>
+              ) : null}
+              {o.cupom ? (
+                <div style={{ fontSize: 22, fontWeight: 700, color: c.destaque, border: `2px solid ${c.destaque}`, borderRadius: 8, padding: "4px 14px" }}>
+                  {`CUPOM ${o.cupom}`}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, flexShrink: 0 }}>
-          <div style={{ fontSize: 96, fontWeight: 700, letterSpacing: -3, color: c.texto }}>{reais(o.preco)}</div>
-          {botao(o.cupom ? `Cupom: ${o.cupom}` : p.modelo.chamada, 28, 16, "20px 34px")}
+          <div style={{ fontSize: 96, fontWeight: 700, letterSpacing: -3, lineHeight: 1.02, color: c.texto }}>{reais(o.preco)}</div>
+          {/* Selo contornado, nao botao: imagem do feed nao e clicavel */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              backgroundColor: c.fundo,
+              backgroundImage: `linear-gradient(${c.destaque}24, ${c.destaque}24)`,
+              border: `2px solid ${c.destaque}`,
+              borderRadius: 999,
+              padding: "14px 26px",
+              flexShrink: 0,
+            }}
+          >
+            {icone(ICONE_LINK, c.destaque, 24)}
+            <div style={{ fontSize: 26, fontWeight: 700, color: c.texto, marginLeft: 12 }}>Link na bio</div>
+          </div>
         </div>
         <div style={{ flexGrow: 1 }} />
-        <div style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${linhaFina}`, paddingTop: 26, flexShrink: 0 }}>
-          <div style={{ fontSize: 26, fontWeight: 700, color: c.texto }}>
-            {[p.modelo.chamada, p.modelo.subchamada].filter(Boolean).join(" • ") + (p.modelo.arroba ? ` (${p.modelo.arroba})` : "")}
-          </div>
+        <div style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${linhaFina}`, paddingTop: 24, flexShrink: 0 }}>
+          <div style={{ fontSize: 26, fontWeight: 700, color: c.texto }}>{DOIS_DESTINOS + (p.modelo.arroba ? ` (${p.modelo.arroba})` : "")}</div>
           <div style={{ fontSize: 22, color: c.texto_2, marginTop: 10 }}>Publicidade • Link de afiliado • Preço e estoque podem mudar.</div>
         </div>
       </div>

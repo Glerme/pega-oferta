@@ -374,3 +374,76 @@ export async function publicarStoryGrupoNoBuffer(canalId: string): Promise<{ ok:
     .run(gerarId("env"), STORY_GRUPO, `${PREFIXO_BUFFER}${canalId}`, r.ok ? "enviado" : "erro", r.detalhe, link, new Date().toISOString());
   return r;
 }
+
+/** Como o post de feed entra no Buffer: fila (padrao), na hora ou numa data. */
+export type EnvioFeed = { modo: "fila" | "agora" | "agendar"; quando?: string };
+
+/** Confere o envio vindo da tela. Agendar pede data futura (ate 1 ano). */
+export function lerEnvioFeed(bruto: unknown, agora = Date.now()): EnvioFeed | { erro: string } {
+  const b = (bruto && typeof bruto === "object" ? bruto : {}) as { modo?: unknown; quando?: unknown };
+  if (b.modo === undefined || b.modo === "fila") return { modo: "fila" };
+  if (b.modo === "agora") return { modo: "agora" };
+  if (b.modo !== "agendar") return { erro: "Escolha fila, agora ou agendar." };
+  const quando = Date.parse(String(b.quando || ""));
+  if (!Number.isFinite(quando)) return { erro: "Escolha a data e a hora do post." };
+  if (quando < agora + 60_000) return { erro: "Agende para daqui a pelo menos 1 minuto." };
+  if (quando > agora + 365 * 86_400_000) return { erro: "Agende para no máximo daqui a 1 ano." };
+  return { modo: "agendar", quando: new Date(quando).toISOString() };
+}
+
+/** Canais do Instagram que recebem post de feed (o pessoal so por lembrete). */
+export async function canaisFeedBuffer(): Promise<CanalBuffer[]> {
+  if (!bufferConfigurado()) return [];
+  return (await canaisBuffer()).filter((c) => c.rede === "instagram" && !c.bloqueado);
+}
+
+/**
+ * Post de feed do Instagram: 1 imagem ou carrossel (ate 10), legenda pronta e o modo de envio.
+ * Canal so_lembrete (Instagram pessoal): o Buffer so avisa no celular e o dono posta.
+ */
+export async function publicarFeedNoBuffer(
+  canalId: string,
+  imagens: Buffer[],
+  texto: string,
+  envio: EnvioFeed
+): Promise<{ ok: boolean; detalhe: string }> {
+  try {
+    const canal = (await canaisFeedBuffer()).find((c) => c.id === canalId);
+    if (!canal) return { ok: false, detalhe: "Escolha um canal do Instagram conectado no Buffer." };
+    if (imagens.length < 1 || imagens.length > 10) return { ok: false, detalhe: "O Instagram aceita de 1 a 10 imagens por post." };
+    const conta = await contaDoCanal(canalId);
+    const ids: string[] = [];
+    // Em ordem: a ordem dos assets e a ordem dos slides
+    for (const img of imagens) ids.push(await subirImagem(conta, img));
+    const input: Record<string, unknown> = {
+      channelId: canalId,
+      text: texto,
+      assets: ids.map((id) => ({ image: { id } })),
+      // Carrossel e "post" com varias imagens: a API recusa o tipo "carousel" no Instagram
+      metadata: { instagram: { type: "post", shouldShareToFeed: true } },
+      schedulingType: "automatic",
+      mode: { fila: "addToQueue", agora: "shareNow", agendar: "customScheduled" }[envio.modo],
+    };
+    if (envio.modo === "agendar") input.dueAt = envio.quando;
+    if (canal.so_lembrete) {
+      if (envio.modo === "agora") comoLembrete(input);
+      else input.schedulingType = "notification";
+    }
+    const r = await criarPost(conta, input);
+    if (!r.ok) return r;
+    const quando =
+      envio.modo === "agendar"
+        ? `agendado para ${new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(new Date(envio.quando!))}`
+        : envio.modo === "fila"
+          ? "na fila do Buffer"
+          : "publicado agora";
+    return {
+      ok: true,
+      detalhe: canal.so_lembrete
+        ? `Lembrete criado (${quando}): o Buffer vai avisar no seu celular para você postar.`
+        : `Post do feed ${quando} (Instagram · ${canal.nome}).`,
+    };
+  } catch (e) {
+    return { ok: false, detalhe: e instanceof Error ? e.message : "Falha ao falar com o Buffer." };
+  }
+}

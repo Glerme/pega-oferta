@@ -103,6 +103,8 @@ export interface ConfigOperacao {
   awin_api_token: string;
   /** Link de convite do grupo (vai no story "Entrar no grupo gratis"). */
   link_grupo: string;
+  /** Hashtags fixas da legenda dos posts de feed (depois do #publi e das do nicho). */
+  hashtags_feed: string;
 }
 
 const DEFAULT_CONFIG: ConfigOperacao = {
@@ -122,6 +124,7 @@ const DEFAULT_CONFIG: ConfigOperacao = {
   logo_data_url: "",
   awin_api_token: "",
   link_grupo: "",
+  hashtags_feed: "",
 };
 
 let dbInstance: DatabaseSync | null = null;
@@ -278,6 +281,7 @@ export function getConfigOperacao(): ConfigOperacao {
     logo_data_url: map.get("logo_data_url") ?? DEFAULT_CONFIG.logo_data_url,
     awin_api_token: map.get("awin_api_token") ?? DEFAULT_CONFIG.awin_api_token,
     link_grupo: map.get("link_grupo") ?? DEFAULT_CONFIG.link_grupo,
+    hashtags_feed: map.get("hashtags_feed") ?? DEFAULT_CONFIG.hashtags_feed,
   };
 }
 
@@ -331,6 +335,7 @@ export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOp
     logo_data_url: texto("logo_data_url"),
     awin_api_token: texto("awin_api_token"),
     link_grupo: linkValido(p.link_grupo, atual.link_grupo),
+    hashtags_feed: typeof p.hashtags_feed === "string" ? p.hashtags_feed.slice(0, 500) : atual.hashtags_feed,
   };
   const stmt = db.prepare(
     "INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"

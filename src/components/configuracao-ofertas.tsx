@@ -13,6 +13,7 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
   const [substituto, setSubstituto] = useState("");
   const [bloquearSemImagem, setBloquearSemImagem] = useState(false);
   const [linkGrupo, setLinkGrupo] = useState("");
+  const [hashtags, setHashtags] = useState("");
 
   // Monta só com a gaveta aberta, então recarrega a cada abertura.
   useEffect(() => {
@@ -23,6 +24,7 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
         setSubstituto(config.substituto_palavras ?? "");
         setBloquearSemImagem(!!config.bloquear_sem_imagem);
         setLinkGrupo(config.link_grupo ?? "");
+        setHashtags(config.hashtags_feed ?? "");
       })
       .catch(() => setFalhaCarga(true))
       .finally(() => setCarregando(false));
@@ -41,6 +43,7 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
           substituto_palavras: substituto,
           bloquear_sem_imagem: bloquearSemImagem,
           link_grupo: linkGrupo,
+          hashtags_feed: hashtags,
         }),
       });
       if (!r.ok) throw new Error();
@@ -140,6 +143,25 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
         />
         <p id="cfg-link-grupo-ajuda" className={ajuda}>
           Convite do seu grupo. Vai no story “Entrar no grupo grátis” (Redes → Arte do story) para colar no adesivo de link.
+        </p>
+      </div>
+
+      <div>
+        <label htmlFor="cfg-hashtags" className={rotulo}>
+          Hashtags dos posts de feed
+        </label>
+        <input
+          id="cfg-hashtags"
+          type="text"
+          value={hashtags}
+          onChange={(e) => setHashtags(e.target.value)}
+          maxLength={500}
+          placeholder="#promocao #cupom #suamarca"
+          aria-describedby="cfg-hashtags-ajuda"
+          className="campo"
+        />
+        <p id="cfg-hashtags-ajuda" className={ajuda}>
+          Entram em toda legenda de post e carrossel, depois do #publi (obrigatório) e das hashtags do nicho da oferta.
         </p>
       </div>
 
