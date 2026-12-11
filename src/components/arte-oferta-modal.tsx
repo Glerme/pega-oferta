@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { Download, Send, X } from "lucide-react";
 import type { Temas } from "@/lib/arte-temas";
+import { FeedBuffer } from "@/components/feed-buffer";
 
 /**
  * Arte "Achado" de 1 oferta (story ou post) ou de 3 ofertas (post "3 achados de hoje"),
- * gerada no servidor com o tema escolhido, para baixar em PNG ou mandar o story ao Buffer (Instagram).
+ * gerada no servidor com o tema escolhido, para baixar em PNG ou mandar o story ou o post de feed ao Buffer (Instagram).
  */
 export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () => void }) {
   const tres = ids.length === 3;
@@ -27,6 +28,8 @@ export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () =
   const [avisoBuffer, setAvisoBuffer] = useState<{ ok: boolean; texto: string } | null>(null);
   const comBuffer = !tres && formato === "story" && instagram.length > 0;
   const sticker = !tres && formato === "story" && lembrete;
+  // Post de 1 produto no feed: download e "Mandar ao Buffer" lado a lado
+  const feed = !tres && formato === "feed";
 
   useEffect(() => {
     const fechar = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -113,6 +116,18 @@ export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () =
       setMandando(false);
     }
   }
+
+  const botaoBaixar = (
+    <button
+      type="button"
+      onClick={baixar}
+      disabled={!tema || baixando}
+      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
+    >
+      <Download className="h-4 w-4" />
+      <span>{baixando ? "Gerando..." : feed ? "Baixar PNG" : `Baixar PNG (${tamanho})`}</span>
+    </button>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
@@ -208,15 +223,13 @@ export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () =
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={baixar}
-            disabled={!tema || baixando}
-            className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
-          >
-            <Download className="h-4 w-4" />
-            <span>{baixando ? "Gerando..." : `Baixar PNG (${tamanho})`}</span>
-          </button>
+          {feed ? (
+            <FeedBuffer ids={ids} tema={tema} categoria={categoriaUsada}>
+              {botaoBaixar}
+            </FeedBuffer>
+          ) : (
+            <div className="mt-6">{botaoBaixar}</div>
+          )}
           {erroBaixar && (
             <p role="alert" className="mt-2 text-xs text-erro">
               {erroBaixar}
