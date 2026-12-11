@@ -271,7 +271,7 @@ export async function publicarOfertaNoBuffer(
     if (rede === "instagram") {
       // Story: o texto nao aparece, vai so para o historico do Buffer
       const titulo = filtrarMensagem(oferta.titulo);
-      const arte = await gerarArteStory({ ...oferta, titulo, cupom: filtrarMensagem(oferta.cupom) });
+      const arte = await gerarArteStory({ ...oferta, titulo, cupom: filtrarMensagem(oferta.cupom) }, undefined, { reservar: true });
       input.text = titulo.slice(0, 200);
       input.assets = [{ image: { id: await subirImagem(conta, arte) } }];
       input.metadata = { instagram: { type: "story", shouldShareToFeed: false } };

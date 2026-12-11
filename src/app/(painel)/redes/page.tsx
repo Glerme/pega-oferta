@@ -196,6 +196,17 @@ export default function OutrasRedesPage() {
             </div>
           </div>
         </section>
+
+        {/* A arte (temas e download em Ofertas) funciona sem o Buffer */}
+        <section aria-labelledby="arte-sem-buffer" className="space-y-3">
+          <div>
+            <h2 id="arte-sem-buffer" className="text-lg font-extrabold tracking-tight text-tinta">
+              Arte dos stories e posts
+            </h2>
+            <p className="text-sm text-tinta-2">Monte o modelo e os temas aqui e baixe as artes em Ofertas. Com o Buffer ligado, o story sai sozinho com o tema padrão.</p>
+          </div>
+          <AbaArte estado={estado} modelo={modelo} setModelo={setModelo} acao={acao} ocupado={ocupado} avisar={(texto) => setAviso({ ok: false, texto })} />
+        </section>
       </div>
     );
   }

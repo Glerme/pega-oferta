@@ -9,11 +9,15 @@ import { ImageResponse } from "next/og";
 import sharp from "sharp";
 import { getDb, type Oferta } from "./db";
 import { fetchSeguro } from "./rede-segura";
+import { diaBrasil, numerarAchado, TEMAS_INICIAIS, validarTemas, type ContadorAchados, type TemaArte, type Temas } from "./arte-temas";
 
 export type PosicaoLogo = "esquerda" | "centro" | "direita";
-/** Cartao: foto num cartao branco. Vitrine: foto grande e faixa colorida com o preco. Etiqueta: preco numa etiqueta inclinada. */
-export type LayoutArte = "cartao" | "vitrine" | "etiqueta";
-export const LAYOUTS_ARTE: LayoutArte[] = ["cartao", "vitrine", "etiqueta"];
+/**
+ * Achado: perfil, "ACHADO 0N", foto no cartao e preco grande, nas cores do tema padrao.
+ * Cartao: foto num cartao branco. Vitrine: foto grande e faixa colorida com o preco. Etiqueta: preco numa etiqueta inclinada.
+ */
+export type LayoutArte = "achado" | "cartao" | "vitrine" | "etiqueta";
+export const LAYOUTS_ARTE: LayoutArte[] = ["achado", "cartao", "vitrine", "etiqueta"];
 
 export interface ModeloArte {
   layout: LayoutArte;
@@ -27,6 +31,8 @@ export interface ModeloArte {
   logo_altura: number;
   /** "@perfil" no topo, no lugar de "OFERTA". */
   arroba: string;
+  /** Nome do perfil no topo do layout Achado ("PROMO NINJA"). */
+  nome_perfil: string;
   chamada: string;
   subchamada: string;
 }
@@ -39,6 +45,7 @@ export const MODELO_PADRAO: ModeloArte = {
   logo_posicao: "centro",
   logo_altura: 110,
   arroba: "",
+  nome_perfil: "",
   chamada: "ENTRE NO NOSSO GRUPO",
   subchamada: "link na bio",
 };
@@ -71,6 +78,7 @@ export function validarModelo(bruto: unknown): { modelo: ModeloArte } | { erro: 
       logo_posicao: posicao,
       logo_altura: Number.isFinite(altura) ? Math.min(200, Math.max(50, altura)) : MODELO_PADRAO.logo_altura,
       arroba: arroba ? `@${arroba}` : "",
+      nome_perfil: texto(b.nome_perfil, "", 40),
       chamada: texto(b.chamada, MODELO_PADRAO.chamada, 28) || MODELO_PADRAO.chamada,
       subchamada: texto(b.subchamada, MODELO_PADRAO.subchamada, 40),
     },
@@ -94,13 +102,58 @@ export function salvarModeloArte(modelo: ModeloArte) {
     .run(CHAVE, JSON.stringify(modelo));
 }
 
-const LOJAS: Record<string, string> = {
+const CHAVE_TEMAS = "arte_temas";
+const CHAVE_CONTADOR = "arte_achados_dia";
+
+function lerConfig(chave: string): unknown {
+  const row = getDb().prepare("SELECT valor FROM configuracoes WHERE chave = ?").get(chave) as { valor: string } | undefined;
+  try {
+    return row ? JSON.parse(row.valor) : null;
+  } catch {
+    return null;
+  }
+}
+
+function gravarConfig(chave: string, valor: unknown) {
+  getDb()
+    .prepare("INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor")
+    .run(chave, JSON.stringify(valor));
+}
+
+export function lerTemas(): Temas {
+  const r = validarTemas(lerConfig(CHAVE_TEMAS));
+  return "temas" in r ? r.temas : structuredClone(TEMAS_INICIAIS);
+}
+
+export function salvarTemas(temas: Temas) {
+  gravarConfig(CHAVE_TEMAS, temas);
+}
+
+/** Numero do "ACHADO 0N" da oferta hoje. Reservar so quando a arte sai de verdade (download, Buffer). */
+export function numeroAchado(ofertaId: string | undefined, reservar: boolean): number {
+  const r = numerarAchado(lerConfig(CHAVE_CONTADOR) as ContadorAchados | null, ofertaId, reservar, diaBrasil());
+  if (reservar && ofertaId) gravarConfig(CHAVE_CONTADOR, r.contador);
+  return r.numero;
+}
+
+export const LOJAS: Record<string, string> = {
   amazon: "Amazon",
   mercadolivre: "Mercado Livre",
   shopee: "Shopee",
   aliexpress: "AliExpress",
   magalu: "Magalu",
 };
+
+let fontesSans: { r: Buffer; s: Buffer; b: Buffer } | null = null;
+/** Instrument Sans (a fonte do painel) para o layout Achado. */
+export function fontesInstrument() {
+  if (!fontesSans) {
+    const pasta = path.join(process.cwd(), "node_modules/@fontsource/instrument-sans/files");
+    const ler = (peso: number) => fs.readFileSync(path.join(pasta, `instrument-sans-latin-${peso}-normal.woff`));
+    fontesSans = { r: ler(400), s: ler(600), b: ler(700) };
+  }
+  return fontesSans;
+}
 
 let fontes: { r: Buffer; b: Buffer } | null = null;
 function fontesPlex() {
@@ -115,7 +168,7 @@ function fontesPlex() {
 }
 
 /** Foto do produto como PNG em data URI (o satori nao le WebP/AVIF). Vazio se nao der para baixar. */
-async function fotoDoProduto(url: string): Promise<string> {
+export async function fotoDoProduto(url: string): Promise<string> {
   if (!/^https:\/\//i.test(url || "")) return "";
   try {
     const res = await fetchSeguro(url, { signal: AbortSignal.timeout(12_000), headers: { Accept: "image/*" } });
@@ -132,7 +185,7 @@ async function fotoDoProduto(url: string): Promise<string> {
   }
 }
 
-function reais(v: number) {
+export function reais(v: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v).replace(/\u00a0/g, " ");
 }
 
@@ -142,7 +195,7 @@ const cacheLogo = new Map<string, string>();
  * Logo pronto para a arte. SVG vira PNG antes: o renderizador da arte nao tem fontes para texto
  * dentro do SVG (o texto sumia). Sai no dobro da altura usada, para ficar nitido.
  */
-async function logoPronto(logo: string, altura: number): Promise<string> {
+export async function logoPronto(logo: string, altura: number): Promise<string> {
   if (!logo.startsWith("data:image/svg+xml")) return logo;
   const chave = `${altura}:${logo}`;
   const salvo = cacheLogo.get(chave);
@@ -159,10 +212,31 @@ async function logoPronto(logo: string, altura: number): Promise<string> {
   }
 }
 
-type DadosArte = Pick<Oferta, "titulo" | "loja" | "preco" | "preco_antigo" | "desconto_pct" | "cupom" | "imagem_url">;
+export type DadosArte = Pick<Oferta, "titulo" | "loja" | "preco" | "preco_antigo" | "desconto_pct" | "cupom" | "imagem_url"> & { id?: string };
 
-/** Gera a arte do story em JPEG, pronta para o Instagram. */
-export async function gerarArteStory(oferta: DadosArte, modelo: ModeloArte = lerModeloArte()): Promise<Buffer> {
+/**
+ * Gera a arte do story em JPEG, pronta para o Instagram. No layout Achado usa o tema padrao
+ * (ou o pedido) e numera a oferta no dia; reservar=true so quando a arte e publicada.
+ */
+export async function gerarArteStory(
+  oferta: DadosArte,
+  modelo: ModeloArte = lerModeloArte(),
+  opcoes: { tema?: TemaArte; reservar?: boolean } = {}
+): Promise<Buffer> {
+  if (modelo.layout === "achado") {
+    const { gerarArteAchado } = await import("./arte-achado");
+    const temas = lerTemas();
+    const tema = opcoes.tema || temas.temas.find((t) => t.id === temas.padrao) || temas.temas[0];
+    const png = await gerarArteAchado({
+      ofertas: [oferta],
+      formato: "story",
+      modelo,
+      tema,
+      categoria: "",
+      numero: numeroAchado(oferta.id, !!opcoes.reservar),
+    });
+    return sharp(png).flatten({ background: tema.paleta.fundo }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
+  }
   const escuro = modelo.tema === "escuro";
   const cor = {
     fundo: escuro ? "#141210" : "#f7f5f0",

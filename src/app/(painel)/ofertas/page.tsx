@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
 import { ConfiguracaoOfertas } from "@/components/configuracao-ofertas";
-import { GeradorCardModal } from "@/components/gerador-card";
+import { ArteOfertaModal } from "@/components/arte-oferta-modal";
 import { EditarOfertaModal } from "@/components/editar-oferta-modal";
 import {
   AlertTriangle,
@@ -86,8 +86,9 @@ export default function OfertasPage() {
   const [carregandoParse, setCarregandoParse] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [disparandoId, setDisparandoId] = useState<string | null>(null);
-  const [ofertaCard, setOfertaCard] = useState<Oferta | null>(null);
-  const [identidade, setIdentidade] = useState({ arroba: "@pegaoferta", logo: "" });
+  const [arteIds, setArteIds] = useState<string[] | null>(null);
+  // Ofertas marcadas para o post "3 achados de hoje"
+  const [selecionadas, setSelecionadas] = useState<string[]>([]);
   const [contagem, setContagem] = useState<Record<string, number>>({});
   const [sincronizando, setSincronizando] = useState(false);
   const [ofertaEditando, setOfertaEditando] = useState<Oferta | null>(null);
@@ -119,17 +120,6 @@ export default function OfertasPage() {
     const id = window.setInterval(() => {
       carregar().catch(() => {});
     }, 15000);
-    fetch("/api/config")
-      .then((r) => r.json())
-      .then((d: { config?: { arroba_marca?: string; logo_data_url?: string } }) => {
-        if (d.config) {
-          setIdentidade({
-            arroba: d.config.arroba_marca || "@pegaoferta",
-            logo: d.config.logo_data_url || "",
-          });
-        }
-      })
-      .catch(() => {});
     return () => window.clearInterval(id);
   }, [carregar]);
 
@@ -480,6 +470,19 @@ export default function OfertasPage() {
                 <span className="absolute right-3 top-3 rounded-full bg-superficie/90 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-tinta backdrop-blur-sm">
                   {o.cliques} cliques
                 </span>
+
+                <label className="absolute bottom-3 left-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
+                  <input
+                    type="checkbox"
+                    checked={selecionadas.includes(o.id)}
+                    disabled={!selecionadas.includes(o.id) && selecionadas.length >= 3}
+                    onChange={(e) =>
+                      setSelecionadas((s) => (e.target.checked ? [...s, o.id].slice(0, 3) : s.filter((id) => id !== o.id)))
+                    }
+                    className="accent-[var(--fogo)]"
+                  />
+                  {selecionadas.includes(o.id) ? `Achado ${selecionadas.indexOf(o.id) + 1} de 3` : "3 achados"}
+                </label>
               </div>
 
               <div className="flex flex-1 flex-col justify-between p-5">
@@ -546,12 +549,12 @@ export default function OfertasPage() {
 
                   <button
                     type="button"
-                    onClick={() => setOfertaCard(o)}
+                    onClick={() => setArteIds([o.id])}
                     className="inline-flex h-9 items-center gap-1 rounded-[9px] border border-linha-forte px-2.5 text-xs font-semibold text-tinta hover:border-fogo"
-                    title="Gerar Card 9:16"
+                    title="Gerar arte (story ou post)"
                   >
                     <ImageIcon className="h-3.5 w-3.5 text-fogo" />
-                    <span>Story</span>
+                    <span>Arte</span>
                   </button>
 
                   <button
@@ -710,14 +713,28 @@ export default function OfertasPage() {
         />
       )}
 
-      {ofertaCard && (
-        <GeradorCardModal
-          oferta={ofertaCard}
-          arrobaInicial={identidade.arroba}
-          logoInicial={identidade.logo}
-          onClose={() => setOfertaCard(null)}
-        />
+      {selecionadas.length > 0 && !arteIds && (
+        <div className="fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
+          <div className="caixa flex items-center gap-3 px-4 py-2.5 shadow-[var(--sombra-alta)]">
+            <span className="text-sm font-semibold text-tinta">
+              <span className="num">{selecionadas.length}</span> de 3 achados marcados
+            </span>
+            <button type="button" onClick={() => setSelecionadas([])} className="h-9 rounded-[9px] border border-linha-forte px-3 text-xs font-semibold text-tinta">
+              Limpar
+            </button>
+            <button
+              type="button"
+              disabled={selecionadas.length !== 3}
+              onClick={() => setArteIds(selecionadas)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-acao px-3 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
+            >
+              <ImageIcon className="h-3.5 w-3.5" /> Gerar post 3 achados
+            </button>
+          </div>
+        </div>
       )}
+
+      {arteIds && <ArteOfertaModal ids={arteIds} onClose={() => setArteIds(null)} />}
     </div>
   );
 }

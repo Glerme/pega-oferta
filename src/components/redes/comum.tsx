@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Facebook, Linkedin } from "lucide-react";
 
 export type Posicao = "esquerda" | "centro" | "direita";
-export type Layout = "cartao" | "vitrine" | "etiqueta";
+export type Layout = "achado" | "cartao" | "vitrine" | "etiqueta";
 
 export interface Modelo {
   layout: Layout;
@@ -14,6 +14,7 @@ export interface Modelo {
   logo_posicao: Posicao;
   logo_altura: number;
   arroba: string;
+  nome_perfil: string;
   chamada: string;
   subchamada: string;
 }
