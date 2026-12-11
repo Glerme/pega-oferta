@@ -228,30 +228,31 @@ export async function logoPronto(logo: string, altura: number): Promise<string> 
 }
 
 /**
- * Area livre e tracejada onde o dono cola o adesivo de link no Instagram (story em modo lembrete).
- * Do tamanho de um adesivo grande, para ele cobrir a marcacao.
+ * Area onde o dono cola o adesivo de link no Instagram (story em modo lembrete): faixa com 15% do destaque,
+ * sem texto. Se o adesivo nao cobrir tudo, a sobra parece halo, nao instrucao. Tamanho na proporcao do adesivo de cada arte.
  */
-export function zonaSticker(cor: string, texto: string) {
+export function zonaSticker(fundo: string, destaque: string, largura: number, altura: number, extra: Record<string, unknown> = {}) {
   return (
     <div
       style={{
         display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        width: 760,
-        height: 150,
-        border: `5px dashed ${cor}`,
-        borderRadius: 32,
+        width: largura,
+        height: altura,
+        borderRadius: Math.round(altura * 0.3),
         flexShrink: 0,
-        fontSize: 26,
-        fontWeight: 700,
-        letterSpacing: 3,
-        color: texto,
+        backgroundColor: fundo,
+        backgroundImage: `linear-gradient(${destaque}26, ${destaque}26)`,
+        border: `3px solid ${destaque}80`,
+        ...extra,
       }}
-    >
-      COLE O LINK AQUI
-    </div>
+    />
   );
+}
+
+/** Seta para cima em SVG (a Instrument Sans latin nao tem o glifo), para a dica embaixo da zona. */
+export function setaCima(cor: string, tamanho = 30) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M5 11l7-7 7 7"/></svg>`;
+  return <img src={`data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`} style={{ width: tamanho, height: tamanho, marginRight: 12 }} alt="" />;
 }
 
 /** Story fixo "Entrar no grupo gratis" no tema padrao, com a area do adesivo de link (sai em modo lembrete). */
@@ -380,7 +381,7 @@ export async function gerarArteStory(
       </div>
 
       {sticker ? (
-        <div style={{ marginTop: 36, display: "flex", justifyContent: "center", flexShrink: 0 }}>{zonaSticker(modelo.cor, cor.apagado)}</div>
+        <div style={{ marginTop: 36, display: "flex", justifyContent: "center", flexShrink: 0 }}>{zonaSticker(cor.fundo, modelo.cor, 440, 150)}</div>
       ) : (
       <div
         style={{
@@ -465,7 +466,7 @@ export async function gerarArteStory(
         </div>
         {oferta.cupom ? <div style={{ marginTop: 6, fontSize: 42 }}>{`cupom ${oferta.cupom}`}</div> : null}
         {sticker ? (
-          <div style={{ marginTop: 40, display: "flex", justifyContent: "center" }}>{zonaSticker("#ffffff", "rgba(255,255,255,0.85)")}</div>
+          <div style={{ marginTop: 40, display: "flex", justifyContent: "center" }}>{zonaSticker(escuro ? "#141210" : modelo.cor, "#ffffff", 440, 150)}</div>
         ) : (
         <div
           style={{
@@ -549,7 +550,7 @@ export async function gerarArteStory(
         </div>
       </div>
       {sticker ? (
-        <div style={{ display: "flex", justifyContent: "center", flexShrink: 0 }}>{zonaSticker(modelo.cor, cor.apagado)}</div>
+        <div style={{ display: "flex", justifyContent: "center", flexShrink: 0 }}>{zonaSticker(cor.fundo, modelo.cor, 440, 150)}</div>
       ) : (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0 }}>
           <div style={{ fontSize: 54, fontWeight: 700, borderBottom: `8px solid ${modelo.cor}`, paddingBottom: 8 }}>{modelo.chamada}</div>

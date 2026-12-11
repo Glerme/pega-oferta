@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { ImageResponse } from "next/og";
 import sharp from "sharp";
 import { corSobre, RE_ARQUIVO_ARTE, type TemaArte } from "./arte-temas";
-import { fontesInstrument, fotoDoProduto, logoPronto, LOJAS, reais, zonaSticker, type DadosArte, type ModeloArte } from "./arte-story";
+import { fontesInstrument, fotoDoProduto, logoPronto, LOJAS, reais, setaCima, zonaSticker, type DadosArte, type ModeloArte } from "./arte-story";
 import { pastaArtes } from "./fotos";
 
 export type FormatoArte = "story" | "feed";
@@ -157,34 +157,54 @@ export async function gerarArteAchado(p: {
   const achado = `${categoria ? `${categoria} / ` : ""}ACHADO ${dois(p.numero)}`;
 
   if (p.grupo) {
-    const beneficios = ["Achados verificados todo dia", "Cupons antes de todo mundo", "Alerta quando o preço despenca"];
+    // O adesivo ja diz "Entrar no grupo gratis": o titulo fica com o motivo
+    const itens = ["Cupons testados todo dia", "Achados antes de esgotar", "100% grátis e sem spam"];
+    const dica = (
+      <div style={{ display: "flex", alignItems: "center", marginTop: 40, flexShrink: 0 }}>
+        {setaCima(c.texto_2)}
+        <div style={{ fontSize: 28, color: c.texto_2 }}>Toque no botão acima para entrar</div>
+      </div>
+    );
     conteudo = (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%", height: "100%", padding: "228px 76px 250px" }}>
-        {logo ? <img src={logo} style={{ width: 200, height: 200, borderRadius: 100, objectFit: "cover", flexShrink: 0 }} alt="" /> : null}
-        {p.modelo.nome_perfil || p.modelo.arroba ? (
-          <div style={{ fontSize: 30, fontWeight: 700, letterSpacing: 3, color: c.texto_2, marginTop: logo ? 26 : 0, flexShrink: 0 }}>
-            {(p.modelo.nome_perfil || p.modelo.arroba).toUpperCase()}
+        <div style={{ flexGrow: 1 }} />
+        {logo ? <img src={logo} style={{ width: 220, height: 220, borderRadius: 110, objectFit: "cover", flexShrink: 0 }} alt="" /> : null}
+        {p.modelo.nome_perfil ? (
+          <div style={{ fontSize: 30, fontWeight: 700, letterSpacing: 5, color: c.destaque, marginTop: logo ? 44 : 0, flexShrink: 0 }}>
+            {`${p.modelo.nome_perfil.toUpperCase()} • WHATSAPP`}
           </div>
         ) : null}
-        <div style={{ display: "flex", marginTop: 56 }}>{botao("GRUPO VIP GRÁTIS", 28, 999, "14px 40px")}</div>
-        <div style={{ fontSize: 104, fontWeight: 700, lineHeight: 1, letterSpacing: -3, color: c.texto, marginTop: 44, textAlign: "center", flexShrink: 0 }}>
-          Entrar no grupo grátis
-        </div>
-        <div style={{ fontSize: 56, fontWeight: 700, color: c.destaque, marginTop: 28, flexShrink: 0 }}>Receba antes de esgotar</div>
-        <div style={{ display: "flex", flexDirection: "column", width: "100%", marginTop: 64, flexShrink: 0 }}>
-          {beneficios.map((b) => (
-            <div key={b} style={{ display: "flex", alignItems: "center", padding: "26px 0", borderTop: `2px solid ${linhaFina}` }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 56, height: 56, borderRadius: 28, background: c.destaque, marginRight: 28, flexShrink: 0 }}>
+        <div style={{ fontSize: 112, fontWeight: 700, letterSpacing: -4, lineHeight: 1, color: c.texto, marginTop: 24, flexShrink: 0 }}>Receba antes</div>
+        <div style={{ fontSize: 112, fontWeight: 700, letterSpacing: -4, lineHeight: 1, color: c.destaque, marginTop: 6, flexShrink: 0 }}>de esgotar</div>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            position: "relative",
+            width: 928,
+            marginTop: 140,
+            padding: "112px 64px 56px",
+            borderRadius: 40,
+            border: `3px solid ${c.destaque}`,
+            backgroundColor: c.fundo,
+            flexShrink: 0,
+          }}
+        >
+          {itens.map((item, i) => (
+            <div key={item} style={{ display: "flex", alignItems: "center", paddingBottom: i < itens.length - 1 ? 26 : 0 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 52, height: 52, borderRadius: 26, background: c.destaque, marginRight: 26, flexShrink: 0 }}>
                 {/* Visto desenhado: a fonte nao tem o simbolo */}
-                <div style={{ width: 14, height: 26, borderRight: `6px solid ${sobreDestaque}`, borderBottom: `6px solid ${sobreDestaque}`, transform: "rotate(45deg)", marginTop: -6 }} />
+                <div style={{ width: 13, height: 24, borderRight: `6px solid ${sobreDestaque}`, borderBottom: `6px solid ${sobreDestaque}`, transform: "rotate(45deg)", marginTop: -6 }} />
               </div>
-              <div style={{ fontSize: 40, fontWeight: 600, color: c.texto }}>{b}</div>
+              <div style={{ fontSize: 40, fontWeight: 600, color: c.texto }}>{item}</div>
             </div>
           ))}
+          {/* Zona do adesivo montada na borda de cima do cartao, metade para fora */}
+          {zonaSticker(c.fundo, c.destaque, 840, 136, { position: "absolute", top: -68, left: 41 })}
         </div>
+        {dica}
         <div style={{ flexGrow: 1 }} />
-        {zonaSticker(c.destaque, c.texto_2)}
-        <div style={{ fontSize: 24, color: c.texto_2, marginTop: 28, flexShrink: 0 }}>Grupo gratuito • Saia quando quiser</div>
+        <div style={{ fontSize: 24, color: c.texto_2, flexShrink: 0 }}>{[p.modelo.arroba, "Grupo oficial de ofertas"].filter(Boolean).join(" • ")}</div>
       </div>
     );
   } else if (tres) {
@@ -282,11 +302,30 @@ export async function gerarArteAchado(p: {
           <Linhas texto={o.titulo} tamanho={60} linhas={2} cor={c.texto} />
         </div>
         {o.desconto_pct ? <div style={{ fontSize: 32, color: c.texto_2, marginTop: 12, flexShrink: 0 }}>{`${o.desconto_pct}% OFF`}</div> : null}
-        <div style={{ display: "flex", marginTop: 40 }}>{foto(0, 928, 480, 40, 30)}</div>
-        <div style={{ display: "flex", justifyContent: "center", marginTop: 32, flexShrink: 0 }}>
-          {p.sticker ? zonaSticker(c.destaque, c.texto_2) : botao(p.modelo.chamada, 32, 999, "20px 80px")}
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${linhaFina}`, marginTop: 44, paddingTop: 40, flexShrink: 0 }}>
+        {/* Modo lembrete: foto mais baixa para caber a zona do adesivo e a dica */}
+        <div style={{ display: "flex", marginTop: 40 }}>{p.sticker ? foto(0, 928, 340, 40, 24) : foto(0, 928, 480, 40, 30)}</div>
+        {p.sticker ? (
+          // Coluna explicita: o satori poe os filhos de um fragmento em linha
+          <div style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
+            <div style={{ display: "flex", justifyContent: "center", marginTop: 32, flexShrink: 0 }}>{zonaSticker(c.fundo, c.destaque, 440, 150)}</div>
+            <div style={{ display: "flex", justifyContent: "center", alignItems: "center", marginTop: 18, flexShrink: 0 }}>
+              {setaCima(c.texto_2)}
+              <div style={{ fontSize: 28, color: c.texto_2 }}>Toque em Ver oferta • Grupo grátis na bio</div>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: "flex", justifyContent: "center", marginTop: 32, flexShrink: 0 }}>{botao(p.modelo.chamada, 32, 999, "20px 80px")}</div>
+        )}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            borderTop: `2px solid ${linhaFina}`,
+            marginTop: p.sticker ? 32 : 44,
+            paddingTop: p.sticker ? 28 : 40,
+            flexShrink: 0,
+          }}
+        >
           {rotulo(`OFERTA ${naLoja(o.loja)}`, 26)}
           {antigo ? <div style={{ fontSize: 30, color: c.texto_2, textDecoration: "line-through", marginTop: 16 }}>{`De ${reais(antigo)}`}</div> : null}
           <div style={{ fontSize: 128, fontWeight: 700, letterSpacing: -4, lineHeight: 1.05, color: c.texto }}>{reais(o.preco)}</div>
@@ -300,7 +339,7 @@ export async function gerarArteAchado(p: {
           </div>
         </div>
         <div style={{ flexGrow: 1 }} />
-        <div style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${linhaFina}`, paddingTop: 26, flexShrink: 0 }}>
+        <div style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${linhaFina}`, marginTop: p.sticker ? 28 : 0, paddingTop: p.sticker ? 22 : 26, flexShrink: 0 }}>
           <div style={{ fontSize: 24, fontWeight: 700, color: c.texto }}>Publicidade • Link de afiliado</div>
           <div style={{ fontSize: 21, color: c.texto_2, marginTop: 8 }}>Posso receber comissão pela compra. Preço e estoque podem mudar.</div>
         </div>
