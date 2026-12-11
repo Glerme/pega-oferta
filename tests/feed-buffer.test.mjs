@@ -22,6 +22,7 @@ db.prepare("INSERT INTO configuracoes (chave, valor) VALUES ('buffer_contas', ?)
 let posts = [];
 let uploads = 0;
 let recusar = false;
+let filaDueAt = null;
 globalThis.fetch = async (url, init) => {
   if (String(url).startsWith("https://uploads.buffer.com")) return Response.json({ id: `img${++uploads}` });
   if (!String(url).startsWith("https://api.buffer.com")) return new Response("x", { headers: { "content-type": "text/plain" } });
@@ -37,7 +38,9 @@ globalThis.fetch = async (url, init) => {
     });
   }
   posts.push(variables.input);
-  return Response.json({ data: { createPost: recusar ? { message: "recusado" } : { post: { id: "p1", status: "scheduled" } } } });
+  // dueAt como o Buffer: o agendado, ou o horario da fila (filaDueAt)
+  const dueAt = variables.input.dueAt || (variables.input.mode === "addToQueue" ? filaDueAt : null);
+  return Response.json({ data: { createPost: recusar ? { message: "recusado" } : { post: { id: "p1", status: "scheduled", dueAt } } } });
 };
 
 db.prepare("INSERT INTO marcas (id, nome, slug, template_mensagem, criado_em) VALUES ('m1', 'M', 'm', '', ?)").run(new Date().toISOString());
@@ -268,7 +271,7 @@ test("carrossel aceito: todas as ofertas vao para a /bio (sem o canal na Esteira
   (await import("../src/lib/grupos.ts")).listarGrupos();
   const ids = ["Bio Alfa Produto", "Bio Beta Produto", "Bio Gama Produto"].map((titulo) => novaOferta({ titulo }));
   posts = [];
-  assert.equal((await mandar(ids)).ok, true);
+  assert.equal((await mandar(ids, { envio: { modo: "agora" } })).ok, true);
   const linhas = db.prepare("SELECT oferta_id, status FROM envios WHERE oferta_id IN (?, ?, ?)").all(...ids);
   assert.deepEqual(linhas.map((l) => [l.oferta_id, l.status]).sort(), ids.map((id) => [id, "enviado"]).sort());
   const { GET } = await import("../src/app/bio/route.ts");
@@ -302,4 +305,42 @@ test("aprovar o rascunho em modo teste so simula e o rascunho continua pendente"
   assert.equal((await aprovarRascunho()).ok, true);
   assert.equal(posts.length, 1);
   assert.equal(rascunhoDoDia().status, "enviado");
+});
+
+test("triagem da Esteira de stories ignora o feed: oferta postada no feed ainda entra na fila do story", async () => {
+  const { adicionarGrupo, triarGrupo } = await import("../src/lib/grupos.ts");
+  adicionarGrupo("buffer:ig1", "Instagram (story) · loja", "instagram");
+  db.prepare("UPDATE ofertas SET status = 'descartada'").run();
+  const id = novaOferta({ titulo: "Produto Feed e Story", desconto_pct: 60, cupom: "X" });
+  const outra = novaOferta({ titulo: "Produto Feed e Story", desconto_pct: 60, cupom: "X" });
+  db.prepare("UPDATE ofertas SET url_afiliado = 'https://www.amazon.com.br/dp/B0FEED0001?tag=conta-20' WHERE id IN (?, ?)").run(id, outra);
+  assert.equal((await mandar([id], { envio: { modo: "agora" } })).ok, true);
+  // Mesma oferta e mesmo titulo ja foram no feed deste canal: nao conta como ja enviada nem repetida
+  triarGrupo("buffer:ig1");
+  const fila = db.prepare("SELECT oferta_id, status, motivo FROM grupo_esteira WHERE jid = 'buffer:ig1' AND oferta_id IN (?, ?)").all(id, outra);
+  assert.deepEqual(fila.map((f) => f.status).sort(), ["fila", "fila"], JSON.stringify(fila));
+});
+
+test("/bio mostra so feed publicado de verdade: sem simulado, fila ou agendado para depois", async () => {
+  const { GET } = await import("../src/app/bio/route.ts");
+  const bio = async () => (await GET(new Request("http://x/bio", { headers: { "user-agent": "Googlebot" } }))).text();
+  const agora = novaOferta({ titulo: "Bio Saiu Agora" });
+  const fila = novaOferta({ titulo: "Bio Na Fila" });
+  const agendado = novaOferta({ titulo: "Bio Agendado Depois" });
+  const filaPassada = novaOferta({ titulo: "Bio Fila Ja Saiu" });
+  const simulado = novaOferta({ titulo: "Bio Simulado Teste" });
+  assert.equal((await mandar([agora], { envio: { modo: "agora" } })).ok, true);
+  filaDueAt = new Date(Date.now() + 3_600_000).toISOString();
+  assert.equal((await mandar([fila])).ok, true);
+  filaDueAt = new Date(Date.now() - 60_000).toISOString();
+  assert.equal((await mandar([filaPassada])).ok, true);
+  filaDueAt = null;
+  assert.equal((await mandar([agendado], { envio: { modo: "agendar", quando: new Date(Date.now() + 86_400_000).toISOString() } })).ok, true);
+  salvarConfigOperacao({ modo_teste: true });
+  assert.equal((await mandar([simulado])).ok, true);
+  salvarConfigOperacao({ modo_teste: false });
+  const html = await bio();
+  assert.match(html, /Bio Saiu Agora/);
+  assert.match(html, /Bio Fila Ja Saiu/);
+  for (const t of ["Bio Na Fila", "Bio Agendado Depois", "Bio Simulado Teste"]) assert.doesNotMatch(html, new RegExp(t));
 });

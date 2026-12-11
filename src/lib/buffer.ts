@@ -248,10 +248,10 @@ async function subirImagem(conta: ContaBuffer, jpeg: Buffer): Promise<string> {
   return d.id;
 }
 
-type ResultadoPost = { createPost: { post?: { id: string; status: string }; message?: string } };
+type ResultadoPost = { createPost: { post?: { id: string; status: string; dueAt?: string | null }; message?: string } };
 const CRIAR_POST = `mutation($input: CreatePostInput!) {
   createPost(input: $input) {
-    ... on PostActionSuccess { post { id status } }
+    ... on PostActionSuccess { post { id status dueAt } }
     ... on MutationError { message }
   }
 }`;
@@ -268,12 +268,12 @@ export function comoLembrete(input: Record<string, unknown>, agora = Date.now())
 }
 
 /** Cria o post e traduz a resposta do Buffer. */
-async function criarPost(conta: ContaBuffer, input: Record<string, unknown>): Promise<{ ok: boolean; detalhe: string }> {
+async function criarPost(conta: ContaBuffer, input: Record<string, unknown>): Promise<{ ok: boolean; detalhe: string; dueAt?: string }> {
   const d = await graphql<ResultadoPost>(conta.chave, CRIAR_POST, { input });
   const post = d.createPost?.post;
   if (!post) return { ok: false, detalhe: d.createPost?.message || "O Buffer não aceitou o post." };
   if (post.status === "error") return { ok: false, detalhe: "O Buffer aceitou, mas a rede recusou o post." };
-  return { ok: true, detalhe: "" };
+  return { ok: true, detalhe: "", dueAt: post.dueAt || undefined };
 }
 
 const AVISO_LEMBRETE = "o Buffer vai avisar no seu celular: poste a arte e cole o link no adesivo.";
@@ -406,7 +406,7 @@ export async function publicarFeedNoBuffer(
   imagens: Buffer[],
   texto: string,
   envio: EnvioFeed
-): Promise<{ ok: boolean; detalhe: string }> {
+): Promise<{ ok: boolean; detalhe: string; publicar_em?: string }> {
   try {
     const canal = (await canaisFeedBuffer()).find((c) => c.id === canalId);
     if (!canal) return { ok: false, detalhe: "Escolha um canal do Instagram conectado no Buffer." };
@@ -439,6 +439,9 @@ export async function publicarFeedNoBuffer(
           : "publicado agora";
     return {
       ok: true,
+      // Hora em que o post sai: a do Buffer (fila e agendado) ou agora
+      // shortcut: se o dono mudar a fila no Buffer, a /bio usa a hora antiga; buscar o post no Buffer se isso pesar
+      publicar_em: r.dueAt || (envio.modo === "agendar" ? envio.quando : envio.modo === "agora" ? new Date().toISOString() : ""),
       detalhe: canal.so_lembrete
         ? `Lembrete criado (${quando}): o Buffer vai avisar no seu celular para você postar.`
         : `Post do feed ${quando} (Instagram · ${canal.nome}).`,

@@ -241,6 +241,12 @@ export function getDb(): DatabaseSync {
     );
   `);
 
+  try {
+    // Quando o post de feed sai no Instagram (fila ou agendado): a /bio so mostra depois disso
+    db.exec("ALTER TABLE envios ADD COLUMN publicar_em TEXT NOT NULL DEFAULT ''");
+  } catch {
+    /* coluna ja existe */
+  }
   seedInitialData(db);
   limparDemosEDuplicadas(db);
   dbInstance = db;

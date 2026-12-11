@@ -112,13 +112,14 @@ export async function mandarFeed(p: {
   const destino = `${PREFIXO_BUFFER}${p.canal_id}`;
   // Aceito (ou simulado): uma linha por oferta, para todas aparecerem na /bio. Erro: so a primeira.
   // conexao_id "feed": a /bio aceita sem o canal estar na Esteira, e o limite da Esteira nao conta
-  const registrar = (status: string, detalhe: string) => {
+  // publicar_em: quando o post sai no Instagram (a /bio so mostra depois disso)
+  const registrar = (status: string, detalhe: string, publicarEm = "") => {
     const inserir = getDb().prepare(
-      "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, 'feed', 'buffer', ?, ?, ?, ?, ?)"
+      "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em, publicar_em) VALUES (?, ?, 'feed', 'buffer', ?, ?, ?, ?, ?, ?)"
     );
     const quando = new Date().toISOString();
     for (const x of status === "erro" ? [o] : r.ofertas) {
-      inserir.run(gerarId("env"), x.id, destino, status, n > 1 ? `Carrossel com ${n} ofertas. ${detalhe}` : detalhe, legenda, quando);
+      inserir.run(gerarId("env"), x.id, destino, status, n > 1 ? `Carrossel com ${n} ofertas. ${detalhe}` : detalhe, legenda, quando, publicarEm);
     }
   };
 
@@ -130,7 +131,7 @@ export async function mandarFeed(p: {
   if (Date.now() - (recentes.get(chave) || 0) < 8000) return { ok: false, detalhe: "Esse post acabou de ser enviado. Espere alguns segundos." };
   recentes.set(chave, Date.now());
 
-  let res: { ok: boolean; detalhe: string };
+  let res: { ok: boolean; detalhe: string; publicar_em?: string };
   try {
     const imagens: Buffer[] = [];
     for (let i = 0; i < slidesDoFeed(n); i++) imagens.push(await jpeg(await arteFeed(r.ofertas, i, { tema: p.tema, categoria: p.categoria, titulo }), p.tema));
@@ -141,8 +142,8 @@ export async function mandarFeed(p: {
   // So o post de 1 produto mostra o ACHADO 0N; o carrossel usa o contador 1/N
   if (res.ok && n === 1) numeroAchado(o.id, true);
   if (!res.ok) recentes.delete(chave);
-  registrar(res.ok ? "enviado" : "erro", res.detalhe);
-  return res;
+  registrar(res.ok ? "enviado" : "erro", res.detalhe, res.publicar_em);
+  return { ok: res.ok, detalhe: res.detalhe };
 }
 
 const CHAVE_RASCUNHO = "feed_rascunho_carrossel";
