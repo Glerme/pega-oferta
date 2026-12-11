@@ -241,11 +241,12 @@ export function getDb(): DatabaseSync {
     );
   `);
 
-  try {
-    // Quando o post de feed sai no Instagram (fila ou agendado): a /bio so mostra depois disso
+  // Quando o post de feed sai no Instagram (fila ou agendado): a /bio so mostra depois disso
+  const colunas = db.prepare("PRAGMA table_info(envios)").all() as { name: string }[];
+  if (!colunas.some((c) => c.name === "publicar_em")) {
     db.exec("ALTER TABLE envios ADD COLUMN publicar_em TEXT NOT NULL DEFAULT ''");
-  } catch {
-    /* coluna ja existe */
+    // Posts de feed de antes da coluna: a hora do envio e a melhor que temos
+    db.exec("UPDATE envios SET publicar_em = criado_em WHERE conexao_id = 'feed' AND publicar_em = ''");
   }
   seedInitialData(db);
   limparDemosEDuplicadas(db);

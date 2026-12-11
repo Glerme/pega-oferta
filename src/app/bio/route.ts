@@ -20,12 +20,16 @@ function ofertasDosStories(): Oferta[] {
   return getDb()
     .prepare(
       `SELECT o.* FROM ofertas o
-       JOIN (SELECT e.oferta_id, MAX(e.criado_em) AS quando FROM envios e
+       JOIN (SELECT e.oferta_id, MAX(e.quando) AS quando FROM (
+               -- Feed: vale a hora em que o post sai (agendado pode sair depois de 7 dias do envio)
+               SELECT e.*, CASE WHEN e.conexao_id = 'feed' THEN COALESCE(NULLIF(e.publicar_em, ''), e.criado_em) ELSE e.criado_em END AS quando
+               FROM envios e
+             ) e
              LEFT JOIN grupos_auto g ON g.jid = e.destino
-             WHERE e.criado_em >= ? AND (
+             WHERE e.quando >= ? AND (
                (g.instancia = 'instagram' AND e.conexao_id IS NOT 'feed' AND e.status IN ('enviado', 'simulado'))
                -- Feed: so o que ja saiu de verdade (sem simulado, fila ou agendado para depois)
-               OR (e.conexao_id = 'feed' AND e.status = 'enviado' AND e.publicar_em != '' AND e.publicar_em <= ?)
+               OR (e.conexao_id = 'feed' AND e.status = 'enviado' AND e.quando <= ?)
              )
              GROUP BY e.oferta_id) s ON s.oferta_id = o.id
        WHERE o.url_afiliado != '' ORDER BY s.quando DESC LIMIT 40`

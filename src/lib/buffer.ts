@@ -441,7 +441,7 @@ export async function publicarFeedNoBuffer(
       ok: true,
       // Hora em que o post sai: a do Buffer (fila e agendado) ou agora
       // shortcut: se o dono mudar a fila no Buffer, a /bio usa a hora antiga; buscar o post no Buffer se isso pesar
-      publicar_em: r.dueAt || (envio.modo === "agendar" ? envio.quando : envio.modo === "agora" ? new Date().toISOString() : ""),
+      publicar_em: r.dueAt ? new Date(r.dueAt).toISOString() : (envio.modo === "agendar" ? envio.quando : envio.modo === "agora" ? new Date().toISOString() : ""),
       detalhe: canal.so_lembrete
         ? `Lembrete criado (${quando}): o Buffer vai avisar no seu celular para você postar.`
         : `Post do feed ${quando} (Instagram · ${canal.nome}).`,

@@ -332,8 +332,10 @@ test("/bio mostra so feed publicado de verdade: sem simulado, fila ou agendado p
   assert.equal((await mandar([agora], { envio: { modo: "agora" } })).ok, true);
   filaDueAt = new Date(Date.now() + 3_600_000).toISOString();
   assert.equal((await mandar([fila])).ok, true);
-  filaDueAt = new Date(Date.now() - 60_000).toISOString();
+  // dueAt com fuso em vez de Z: gravado normalizado em UTC
+  filaDueAt = new Date(Date.now() - 60_000).toISOString().replace("Z", "+00:00");
   assert.equal((await mandar([filaPassada])).ok, true);
+  assert.equal(db.prepare("SELECT publicar_em FROM envios WHERE oferta_id = ?").get(filaPassada).publicar_em, new Date(filaDueAt).toISOString());
   filaDueAt = null;
   assert.equal((await mandar([agendado], { envio: { modo: "agendar", quando: new Date(Date.now() + 86_400_000).toISOString() } })).ok, true);
   salvarConfigOperacao({ modo_teste: true });
@@ -343,4 +345,18 @@ test("/bio mostra so feed publicado de verdade: sem simulado, fila ou agendado p
   assert.match(html, /Bio Saiu Agora/);
   assert.match(html, /Bio Fila Ja Saiu/);
   for (const t of ["Bio Na Fila", "Bio Agendado Depois", "Bio Simulado Teste"]) assert.doesNotMatch(html, new RegExp(t));
+});
+
+test("/bio mostra agendado para mais de 7 dias quando ele sai", async () => {
+  const { GET } = await import("../src/app/bio/route.ts");
+  const longe = novaOferta({ titulo: "Bio Agendado Longe" });
+  assert.equal((await mandar([longe], { envio: { modo: "agendar", quando: new Date(Date.now() + 10 * 86_400_000).toISOString() } })).ok, true);
+  const db = getDb();
+  const linha = db.prepare("SELECT publicar_em FROM envios WHERE oferta_id = ? AND conexao_id = 'feed'").get(longe);
+  assert.match(linha.publicar_em, /Z$/);
+  // Dez dias depois: enviado ao Buffer ha 10 dias, publicado ha 1 hora
+  db.prepare("UPDATE envios SET criado_em = ?, publicar_em = ? WHERE oferta_id = ? AND conexao_id = 'feed'")
+    .run(new Date(Date.now() - 10 * 86_400_000).toISOString(), new Date(Date.now() - 3_600_000).toISOString(), longe);
+  const html = await (await GET(new Request("http://x/bio", { headers: { "user-agent": "Googlebot" } }))).text();
+  assert.match(html, /Bio Agendado Longe/);
 });
