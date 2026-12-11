@@ -8,6 +8,7 @@ import path from "node:path";
 import { ImageResponse } from "next/og";
 import sharp from "sharp";
 import { getConfigOperacao, getDb, type Oferta } from "./db";
+import { limparArtesOrfas } from "./fotos";
 import { fetchSeguro } from "./rede-segura";
 import { diaBrasil, numerarAchado, TEMAS_INICIAIS, validarTemas, type ContadorAchados, type TemaArte, type Temas } from "./arte-temas";
 
@@ -139,6 +140,8 @@ export function lerTemas(): Temas {
 
 export function salvarTemas(temas: Temas) {
   gravarConfig(CHAVE_TEMAS, temas);
+  // A tela sempre manda a lista inteira: o que nao esta nela nao e usado por nenhum tema.
+  limparArtesOrfas(new Set(temas.temas.map((t) => t.fundo_arte).filter(Boolean)));
 }
 
 /** Numero do "ACHADO 0N" da oferta hoje. Reservar so quando a arte sai de verdade (download, Buffer). */

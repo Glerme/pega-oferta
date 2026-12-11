@@ -54,3 +54,32 @@ export function pastaArtes(): string {
 export function salvarArteBase64(base64: string): string {
   return gravarImagem(pastaArtes(), base64);
 }
+
+/**
+ * Apaga de dados/artes as artes que nenhum tema usa mais. So as com mais de `idadeMinimaMs`
+ * (padrao 1 h): um upload recente ainda pode estar esperando o tema ser salvo.
+ */
+export function limparArtesOrfas(emUso: Set<string>, idadeMinimaMs = 60 * 60 * 1000): string[] {
+  const pasta = pastaArtes();
+  let nomes: string[];
+  try {
+    nomes = fs.readdirSync(pasta);
+  } catch {
+    return [];
+  }
+  const limite = Date.now() - idadeMinimaMs;
+  const apagadas: string[] = [];
+  for (const nome of nomes) {
+    // Validar o nome antes do path.join: so <sha1>.<ext>, nunca sai de dados/artes.
+    if (!NOME_FOTO.test(nome) || emUso.has(nome)) continue;
+    try {
+      const arq = path.join(pasta, nome);
+      if (fs.statSync(arq).mtimeMs > limite) continue;
+      fs.unlinkSync(arq);
+      apagadas.push(nome);
+    } catch {
+      // Sumiu ou sem permissao: tenta de novo no proximo salvamento.
+    }
+  }
+  return apagadas;
+}

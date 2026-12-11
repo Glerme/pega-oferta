@@ -31,3 +31,28 @@ test("conteudo que nao e imagem e recusado", () => {
 test("nome com caminho nao passa no filtro da rota", () => {
   assert.equal(NOME_FOTO.test("../../etc/passwd"), false);
 });
+
+test("limparArtesOrfas apaga so arte antiga sem tema e nao toca o resto", async () => {
+  const { limparArtesOrfas, pastaArtes } = await import("../src/lib/fotos.ts");
+  const pasta = pastaArtes();
+  fs.mkdirSync(pasta, { recursive: true });
+  const nome = (c, ext = "png") => `${c.repeat(40)}.${ext}`;
+  const usada = nome("a"), orfaVelha = nome("b"), orfaNova = nome("c"), estranho = "notas.txt";
+  for (const n of [usada, orfaVelha, orfaNova, estranho]) fs.writeFileSync(path.join(pasta, n), "x");
+  const duasHorasAtras = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  for (const n of [usada, orfaVelha, estranho]) fs.utimesSync(path.join(pasta, n), duasHorasAtras, duasHorasAtras);
+
+  assert.deepEqual(limparArtesOrfas(new Set([usada])), [orfaVelha]);
+  assert.deepEqual(fs.readdirSync(pasta).sort(), [usada, orfaNova, estranho].sort());
+});
+
+test("limparArtesOrfas sem a pasta nao quebra", async () => {
+  const { limparArtesOrfas } = await import("../src/lib/fotos.ts");
+  const antes = process.env.PEGA_DADOS_DIR;
+  process.env.PEGA_DADOS_DIR = path.join(os.tmpdir(), "nao-existe-" + Date.now());
+  try {
+    assert.deepEqual(limparArtesOrfas(new Set()), []);
+  } finally {
+    process.env.PEGA_DADOS_DIR = antes;
+  }
+});
