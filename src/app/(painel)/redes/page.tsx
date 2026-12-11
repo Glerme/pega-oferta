@@ -201,7 +201,7 @@ export default function OutrasRedesPage() {
         <section aria-labelledby="arte-sem-buffer" className="space-y-3">
           <div>
             <h2 id="arte-sem-buffer" className="text-lg font-extrabold tracking-tight text-tinta">
-              Arte dos stories e posts
+              Artes e temas
             </h2>
             <p className="text-sm text-tinta-2">Monte o modelo e os temas aqui e baixe as artes em Ofertas. Com o Buffer ligado, o story sai sozinho com o tema padrão.</p>
           </div>
