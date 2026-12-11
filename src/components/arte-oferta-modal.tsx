@@ -165,7 +165,7 @@ export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () =
             <h2 id="arte-titulo" className="mt-2 font-display text-2xl font-bold text-tinta">
               {tres ? "Seus 3 achados num post só." : "Criativo pronto sem abrir o Canva."}
             </h2>
-            <p className="mt-1 text-sm text-tinta-2">Cores e arte de fundo vêm do tema. Edite os temas em Redes → Arte do story.</p>
+            <p className="mt-1 text-sm text-tinta-2">Cores e arte de fundo vêm do tema. Edite os temas em Redes → Artes e temas.</p>
 
             <div className="mt-5 space-y-4">
               <label className="block">
