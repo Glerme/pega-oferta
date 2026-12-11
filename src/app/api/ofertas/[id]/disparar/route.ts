@@ -15,9 +15,11 @@ export async function POST(
     destinos?: string[];
     instancia?: string;
     mensagem_custom?: string;
-    /** Story do Instagram pelo Buffer: com adesivo de link (lembrete no celular) e tema da arte. */
+    /** Story do Instagram pelo Buffer: com adesivo de link (lembrete no celular). */
     lembrete?: boolean;
+    /** Envio pelo modal de Arte: a mesma arte da previa (Achado com esse tema e categoria). */
     tema?: string;
+    categoria?: string;
   };
 
   // Disparo direto para grupos escolhidos do WhatsApp (com foto do produto).
@@ -28,7 +30,10 @@ export async function POST(
       mensagemCustom: body.mensagem_custom,
       ignorarTravas: true,
       lembrete: body.lembrete === true,
-      tema: typeof body.tema === "string" ? escolherTema(lerTemas(), body.tema) : undefined,
+      achado:
+        typeof body.tema === "string"
+          ? { tema: escolherTema(lerTemas(), body.tema), categoria: typeof body.categoria === "string" ? body.categoria.trim() : "" }
+          : undefined,
     });
     if (!r) {
       return NextResponse.json({ ok: false, erro: "Oferta nao encontrada." }, { status: 404 });

@@ -463,8 +463,14 @@ export interface ResultadoDisparoGrupos {
 export async function dispararOfertaEmGrupos(
   ofertaId: string,
   destinosBrutos: string[],
-  /** lembrete e tema: so para story do Instagram pelo Buffer (ver publicarOfertaNoBuffer). */
-  opcoes: { instancia?: string; mensagemCustom?: string; ignorarTravas?: boolean; lembrete?: boolean; tema?: TemaArte } = {}
+  /** lembrete e achado: so para story do Instagram pelo Buffer (ver publicarOfertaNoBuffer). */
+  opcoes: {
+    instancia?: string;
+    mensagemCustom?: string;
+    ignorarTravas?: boolean;
+    lembrete?: boolean;
+    achado?: { tema: TemaArte; categoria: string };
+  } = {}
 ): Promise<ResultadoDisparoGrupos | null> {
   const db = getDb();
   const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(ofertaId) as Oferta | undefined;
@@ -551,7 +557,7 @@ export async function dispararOfertaEmGrupos(
       const rede = (db.prepare("SELECT instancia FROM grupos_auto WHERE jid = ?").get(destino) as { instancia: string } | undefined)?.instancia || "";
       const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, textoCanal, filtrarMensagem, {
         lembrete: opcoes.lembrete,
-        tema: opcoes.tema,
+        achado: opcoes.achado,
       });
       if (r.ok) usados++;
       else enviosGrupoRecentes.delete(chave);

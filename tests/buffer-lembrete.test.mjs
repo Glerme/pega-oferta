@@ -22,7 +22,14 @@ globalThis.fetch = async (url, init) => {
   if (String(url).startsWith("https://uploads.buffer.com")) return Response.json({ id: "img1" });
   const { query, variables } = JSON.parse(init.body);
   if (query.includes("channels")) {
-    return Response.json({ data: { channels: [{ id: "ig1", name: "perfil", service: "instagram", type: "business", isLocked: false, isDisconnected: false }] } });
+    return Response.json({
+      data: {
+        channels: [
+          { id: "ig1", name: "perfil", service: "instagram", type: "business", isLocked: false, isDisconnected: false },
+          { id: "tw1", name: "perfil", service: "twitter", type: "profile", isLocked: false, isDisconnected: false },
+        ],
+      },
+    });
   }
   posts.push(variables.input);
   return Response.json({ data: { createPost: recusar ? { message: "recusado" } : { post: { id: "p1", status: "scheduled" } } } });
@@ -78,6 +85,11 @@ test("story do grupo: pede o link salvo, respeita o modo teste e vai como lembre
   assert.equal(posts.length, 1);
   assert.equal(posts[0].schedulingType, "notification");
   assert.equal(posts[0].text, "https://chat.whatsapp.com/xyz");
+  // Dois cliques seguidos nao viram dois lembretes, e o envio fica registrado
+  assert.equal((await publicarStoryGrupoNoBuffer("ig1")).ok, false);
+  assert.equal(posts.length, 1);
+  const envios = getDb().prepare("SELECT status, mensagem FROM envios WHERE oferta_id = 'story_grupo'").all();
+  assert.deepEqual(envios.map((e) => [e.status, e.mensagem]), [["enviado", "https://chat.whatsapp.com/xyz"]]);
 });
 
 test("link do grupo so aceita https; vazio tira", () => {
@@ -87,4 +99,75 @@ test("link do grupo so aceita https; vazio tira", () => {
   assert.equal(getConfigOperacao().link_grupo, "https://chat.whatsapp.com/xyz");
   salvarConfigOperacao({ link_grupo: "" });
   assert.equal(getConfigOperacao().link_grupo, "");
+});
+
+test("lembrete em canal que nao e Instagram continua post normal, na hora", async () => {
+  posts = [];
+  const r = await publicarOfertaNoBuffer("tw1", "twitter", oferta, "Fone https://amzn.to/abc", igual, { lembrete: true });
+  assert.equal(r.ok, true);
+  assert.equal(posts[0].schedulingType, "automatic");
+  assert.equal(posts[0].mode, "shareNow");
+  assert.equal(posts[0].dueAt, undefined);
+});
+
+// Caminho de verdade: oferta no banco, canal ligado na Esteira com rastreio proprio
+const { adicionarGrupo, enviarDoGrupo } = await import("../src/lib/grupos.ts");
+const { salvarRastreio } = await import("../src/lib/rastreio.ts");
+const { dispararOfertaEmGrupos } = await import("../src/lib/disparador.ts");
+const { TEMAS_INICIAIS } = await import("../src/lib/arte-temas.ts");
+const db = getDb();
+db.prepare("INSERT INTO marcas (id, nome, slug, amazon_tag, template_mensagem, criado_em) VALUES ('m1', 'M', 'm', 'conta-20', '{{titulo}} {{link}}', ?)").run(new Date().toISOString());
+let n = 0;
+function novaOferta() {
+  const id = `ofx${++n}`;
+  db.prepare(
+    "INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, hash_dedup, criado_em) VALUES (?, 'm1', ?, 'amazon', '', ?, 50, ?, ?)"
+  ).run(id, `Produto ${n}`, `https://www.amazon.com.br/dp/B0ABC1234${n}?tag=conta-20`, id, new Date().toISOString());
+  return id;
+}
+adicionarGrupo("buffer:ig1", "Instagram (story) · perfil", "instagram");
+assert.equal(salvarRastreio("buffer:ig1", { amazon_tag: "canalig-20" }), null);
+salvarConfigOperacao({ horario_inicio: "00:00", horario_fim: "23:59", intervalo_segundos: 0, limite_diario: 1000 });
+
+test("lembrete pela Esteira: o texto e o link do destino, com o rastreio do canal", async () => {
+  posts = [];
+  const r = await dispararOfertaEmGrupos(novaOferta(), ["buffer:ig1"], { ignorarTravas: true, lembrete: true });
+  assert.equal(r.enviados, 1);
+  assert.equal(posts[0].schedulingType, "notification");
+  assert.match(posts[0].text, /^https:\/\/www\.amazon\.com\.br\/dp\/B0ABC12341\?/);
+  assert.match(posts[0].text, /tag=canalig-20/);
+  assert.doesNotMatch(posts[0].text, /conta-20/);
+});
+
+test("modo teste: o lembrete e so simulado e nao chama o Buffer", async () => {
+  posts = [];
+  salvarConfigOperacao({ modo_teste: true });
+  const id = novaOferta();
+  const r = await dispararOfertaEmGrupos(id, ["buffer:ig1"], { ignorarTravas: true, lembrete: true });
+  salvarConfigOperacao({ modo_teste: false });
+  assert.equal(r.status, "simulado");
+  assert.equal(posts.length, 0);
+  assert.equal(db.prepare("SELECT status FROM envios WHERE oferta_id = ?").get(id).status, "simulado");
+});
+
+test("enviarDoGrupo passa o lembrete adiante; sem ele a Esteira continua automatica", async () => {
+  posts = [];
+  assert.equal((await enviarDoGrupo("buffer:ig1", { ofertaId: novaOferta(), lembrete: true })).enviadas, 1);
+  assert.equal((await enviarDoGrupo("buffer:ig1", { ofertaId: novaOferta() })).enviadas, 1);
+  assert.deepEqual(posts.map((p) => p.schedulingType), ["notification", "automatic"]);
+});
+
+test("envio pelo modal de Arte usa o Achado da previa e gasta o numero mesmo com outro layout salvo", async () => {
+  salvarModeloArte({ ...MODELO_PADRAO, layout: "cartao" });
+  const id = novaOferta();
+  const antes = numeroAchado(id, false);
+  const r = await dispararOfertaEmGrupos(id, ["buffer:ig1"], {
+    ignorarTravas: true,
+    lembrete: true,
+    achado: { tema: TEMAS_INICIAIS.temas[0], categoria: "verao" },
+  });
+  assert.equal(r.enviados, 1);
+  // Reservado: a proxima oferta ja pega o numero seguinte
+  assert.equal(numeroAchado(novaOferta(), false), antes + 1);
+  salvarModeloArte({ ...MODELO_PADRAO, layout: "achado" });
 });

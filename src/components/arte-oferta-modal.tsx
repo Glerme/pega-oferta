@@ -96,7 +96,7 @@ export function ArteOfertaModal({ ids, onClose }: { ids: string[]; onClose: () =
       const r = await fetch(`/api/ofertas/${ids[0]}/disparar`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ destinos: [canal], lembrete, tema }),
+        body: JSON.stringify({ destinos: [canal], lembrete, tema, categoria: categoriaUsada }),
       }).catch(() => null);
       const d = (await r?.json().catch(() => null)) as { ok?: boolean; status?: string; detalhe?: string; erro?: string; resultados?: Array<{ erro?: string }> } | null;
       if (!d?.ok) return setAvisoBuffer({ ok: false, texto: d?.resultados?.[0]?.erro || d?.erro || d?.detalhe || "Não deu para mandar ao Buffer." });

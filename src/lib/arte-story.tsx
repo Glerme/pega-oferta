@@ -273,7 +273,7 @@ export async function gerarArteStory(
   oferta: DadosArte,
   modelo: ModeloArte = lerModeloArte(),
   /** sticker: reserva a area do adesivo de link no lugar da chamada (story em modo lembrete). */
-  opcoes: { tema?: TemaArte; sticker?: boolean } = {}
+  opcoes: { tema?: TemaArte; sticker?: boolean; categoria?: string } = {}
 ): Promise<Buffer> {
   const sticker = Boolean(opcoes.sticker);
   if (modelo.layout === "achado") {
@@ -285,7 +285,7 @@ export async function gerarArteStory(
       formato: "story",
       modelo,
       tema,
-      categoria: "",
+      categoria: (opcoes.categoria || "").slice(0, 24),
       numero: numeroAchado(oferta.id, false),
       sticker,
     });

@@ -1,4 +1,5 @@
-import { getDb, type Oferta } from "@/lib/db";
+import { getConfigOperacao, getDb, type Oferta } from "@/lib/db";
+import { aplicarPalavrasBloqueadas } from "@/lib/filtro-oferta";
 import { lerTemas, modeloComIdentidade, numeroAchado } from "@/lib/arte-story";
 import { gerarArteAchado } from "@/lib/arte-achado";
 import { escolherTema } from "@/lib/arte-temas";
@@ -30,9 +31,12 @@ async function arte(q: URLSearchParams, baixar: boolean) {
   if (ofertas.some((o) => !o)) return Response.json({ erro: "Oferta não encontrada." }, { status: 404 });
 
   const formato = q.get("formato") === "feed" ? "feed" : "story";
+  // Mesmo filtro do envio ao Buffer: a arte baixada e a publicada ficam iguais
+  const { palavras_bloqueadas, substituto_palavras } = getConfigOperacao();
+  const filtrar = (t: string) => aplicarPalavrasBloqueadas(t, palavras_bloqueadas, substituto_palavras);
   try {
     const png = await gerarArteAchado({
-      ofertas: ofertas as Oferta[],
+      ofertas: (ofertas as Oferta[]).map((o) => ({ ...o, titulo: filtrar(o.titulo), cupom: filtrar(o.cupom) })),
       formato,
       modelo: modeloComIdentidade(),
       tema: escolherTema(lerTemas(), q.get("tema")),

@@ -97,9 +97,14 @@ export function EsteiraUnica(props: {
 
   async function enviar(c: Cartao, lembrete = false) {
     setOcupado(`${c.jid}:${c.oferta_id}`);
-    const r = (await acao({ acao: "enviar", jid: c.jid, oferta_id: c.oferta_id, lembrete })) as { enviadas?: number; detalhe?: string };
+    const r = (await acao({ acao: "enviar", jid: c.jid, oferta_id: c.oferta_id, lembrete })) as {
+      enviadas?: number;
+      detalhe?: string;
+      simulado?: boolean;
+    };
     setOcupado(null);
-    if (r.enviadas) aoAvisar(lembrete ? `Lembrete criado para ${c.grupo}: o Buffer vai avisar no seu celular para colar o link no adesivo.` : `Enviada para ${c.grupo}.`);
+    if (r.enviadas && r.simulado) aoAvisar(`Modo teste: só simulado para ${c.grupo}, nada foi enviado de verdade.`);
+    else if (r.enviadas) aoAvisar(lembrete ? `Lembrete criado para ${c.grupo}: o Buffer vai avisar no seu celular para colar o link no adesivo.` : `Enviada para ${c.grupo}.`);
     else aoAvisar(r.detalhe || "Não deu para enviar agora.", "alerta");
     await Promise.all([carregar(), aoMudar()]);
   }

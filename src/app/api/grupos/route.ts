@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { NICHOS } from "@/lib/nichos";
+import { emModoTeste } from "@/lib/disparador";
 import {
   adicionarGrupo,
   atualizarGrupo,
@@ -51,7 +52,8 @@ export async function POST(req: Request) {
       quantidade: body.quantidade !== undefined ? Number(body.quantidade) : undefined,
       lembrete: body.lembrete === true,
     });
-    return NextResponse.json({ ok: r.enviadas > 0, ...r });
+    // simulado: no modo teste nada sai, a tela nao pode prometer o aviso no celular
+    return NextResponse.json({ ok: r.enviadas > 0, ...r, simulado: r.enviadas > 0 && emModoTeste() });
   }
   if ((body.acao === "descartar" || body.acao === "voltar") && body.oferta_id) {
     moverNaEsteira(jid, body.oferta_id, body.acao === "descartar" ? "descartada" : "fila");
