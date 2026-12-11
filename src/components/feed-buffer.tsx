@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Send } from "lucide-react";
 
 type Canal = { id: string; nome: string; so_lembrete: boolean };
@@ -16,15 +16,33 @@ const rotulo = "mb-1.5 block text-xs font-semibold uppercase tracking-wider text
 
 /**
  * Post de feed do Instagram pelo Buffer: canal, legenda editavel e como enviar (fila, agora ou agendar).
- * children: o botao de download, que fica ao lado do "Mandar ao Buffer".
+ * children: o botao de download, que fica ao lado do "Mandar ao Buffer". titulo: capa do carrossel (2 ou mais ofertas).
  */
-export function FeedBuffer({ ids, tema, categoria, children }: { ids: string[]; tema: string; categoria: string; children?: ReactNode }) {
+export function FeedBuffer({
+  ids,
+  tema,
+  categoria,
+  titulo = "",
+  children,
+}: {
+  ids: string[];
+  tema: string;
+  categoria: string;
+  titulo?: string;
+  children?: ReactNode;
+}) {
   const [canais, setCanais] = useState<Canal[]>([]);
   const [canal, setCanal] = useState("");
   const [legenda, setLegenda] = useState("");
   const [modoTeste, setModoTeste] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState("");
+  // Oferta invalida ou carrossel fora do limite: nao deixa mandar
+  const [bloqueio, setBloqueio] = useState("");
+  // Legenda mexida pelo dono: mudar a ordem ou o titulo nao apaga o que ele escreveu
+  const editada = useRef(false);
+  const [refazer, setRefazer] = useState(0);
+  const [mexeu, setMexeu] = useState(false);
   const [modo, setModo] = useState<Modo>("fila");
   const [quando, setQuando] = useState("");
   const [mandando, setMandando] = useState(false);
@@ -34,21 +52,22 @@ export function FeedBuffer({ ids, tema, categoria, children }: { ids: string[]; 
   useEffect(() => {
     setCarregando(true);
     setAviso(null);
-    fetch(`/api/buffer/feed?ids=${encodeURIComponent(chaveIds)}`)
+    fetch(`/api/buffer/feed?${new URLSearchParams({ ids: chaveIds, titulo })}`)
       .then((r) => r.json())
       .then((d: { legenda: string; erro: string; canais: Canal[]; erro_canais: string; modo_teste: boolean }) => {
-        setLegenda(d.legenda);
+        if (!editada.current) setLegenda(d.legenda);
         setCanais(d.canais);
         setCanal((atual) => (d.canais.some((c) => c.id === atual) ? atual : d.canais[0]?.id || ""));
         setModoTeste(d.modo_teste);
-        setErroCarga(d.erro || d.erro_canais);
+        setBloqueio(d.erro);
+        setErroCarga(d.erro_canais);
       })
       .catch(() => setErroCarga("Não deu para carregar a legenda e os canais."))
       .finally(() => setCarregando(false));
-  }, [chaveIds]);
+  }, [chaveIds, titulo, refazer]);
 
   const lembrete = canais.find((c) => c.id === canal)?.so_lembrete;
-  const pronto = !carregando && legenda.trim() && (canal || modoTeste) && (modo !== "agendar" || quando);
+  const pronto = !carregando && !bloqueio && legenda.trim() && (canal || modoTeste) && (modo !== "agendar" || quando);
 
   async function mandar() {
     setMandando(true);
@@ -62,6 +81,7 @@ export function FeedBuffer({ ids, tema, categoria, children }: { ids: string[]; 
           canal_id: canal,
           tema,
           categoria,
+          titulo,
           legenda,
           // datetime-local vem na hora do navegador: vira ISO aqui
           envio: { modo, quando: modo === "agendar" && quando ? new Date(quando).toISOString() : undefined },
@@ -77,6 +97,11 @@ export function FeedBuffer({ ids, tema, categoria, children }: { ids: string[]; 
   return (
     <div className="mt-5 space-y-4 border-t border-linha pt-4">
       <span className={rotulo}>Post no feed pelo Buffer</span>
+      {bloqueio && (
+        <p role="alert" className="rounded-[10px] bg-erro-suave px-3 py-2 text-xs font-medium text-erro">
+          {bloqueio}
+        </p>
+      )}
       {erroCarga && (
         <p role="alert" className="text-xs text-erro">
           {erroCarga}
@@ -106,7 +131,11 @@ export function FeedBuffer({ ids, tema, categoria, children }: { ids: string[]; 
         <span className={rotulo}>Legenda</span>
         <textarea
           value={legenda}
-          onChange={(e) => setLegenda(e.target.value)}
+          onChange={(e) => {
+            editada.current = true;
+            setMexeu(true);
+            setLegenda(e.target.value);
+          }}
           rows={7}
           maxLength={2200}
           disabled={carregando}
@@ -115,7 +144,22 @@ export function FeedBuffer({ ids, tema, categoria, children }: { ids: string[]; 
         />
         <span id="feed-legenda-ajuda" className="mt-1 flex justify-between gap-2 text-xs text-tinta-3">
           <span>#publi é obrigatório e vem primeiro. Sem link: o post manda para a bio.</span>
-          <span className="num shrink-0">{legenda.length}/2200</span>
+          <span className="flex shrink-0 gap-2">
+            {mexeu && (
+              <button
+                type="button"
+                onClick={() => {
+                  editada.current = false;
+                  setMexeu(false);
+                  setRefazer((n) => n + 1);
+                }}
+                className="font-semibold text-tinta-2 underline"
+              >
+                Refazer
+              </button>
+            )}
+            <span className="num">{legenda.length}/2200</span>
+          </span>
         </span>
       </label>
 
@@ -154,7 +198,7 @@ export function FeedBuffer({ ids, tema, categoria, children }: { ids: string[]; 
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className={`grid gap-2 ${children ? "grid-cols-2" : "grid-cols-1"}`}>
         {children}
         <button
           type="button"

@@ -167,3 +167,97 @@ test("arte do post de feed sai 1080x1350 com cupom e preco antigo", async () => 
   const m = await sharp(png).metadata();
   assert.deepEqual([m.format, m.width, m.height], ["png", 1080, 1350]);
 });
+
+const { legendaCarrossel } = await import("../src/lib/legenda-feed.ts");
+const { limiteCarrossel, slidesDoFeed, rascunhoDoDia, aprovarRascunho, dispensarRascunho } = await import("../src/lib/feed.ts");
+
+test("legenda do carrossel: titulo, uma linha por oferta com cupom so se houver, CTA de arrastar e hashtags", () => {
+  const l = legendaCarrossel(
+    "ACHADOS DO DIA",
+    [
+      { titulo: "Fone Bluetooth", preco: 99.9, desconto_pct: 10, cupom: "PEGA10" },
+      { titulo: "Airfryer 4L", preco: 299, desconto_pct: 0, cupom: "" },
+    ],
+    ""
+  );
+  assert.equal(
+    l,
+    "ACHADOS DO DIA\n\n1. Fone Bluetooth · R$ 99,90 · cupom PEGA10\n2. Airfryer 4L · R$ 299,00\n\n👉 Arrasta pro lado · links de todos na bio\n\n#publi #achados #ofertas #promocao #tecnologia #eletronicos"
+  );
+  assert.equal(conferirLegenda(l), "");
+});
+
+test("limites do carrossel: 2 a 9 ofertas, o CTA cai com 9, 10 ou mais bloqueia, 1 sugere o post", () => {
+  assert.match(limiteCarrossel(1), /post de 1 produto/);
+  assert.equal(limiteCarrossel(2), "");
+  assert.equal(limiteCarrossel(9), "");
+  assert.match(limiteCarrossel(10), /até 10 imagens/);
+  assert.deepEqual([1, 2, 8, 9].map(slidesDoFeed), [1, 4, 10, 10]);
+});
+
+test("carrossel vai como post com capa, slides e CTA na ordem, sem gastar ACHADO 0N", async () => {
+  posts = [];
+  const ids = [novaOferta(), novaOferta(), novaOferta()];
+  const antes = numeroAchado(novaOferta(), false);
+  const r = await mandar(ids, { titulo: "Ofertas de verão" });
+  assert.equal(r.ok, true, r.detalhe);
+  assert.equal(posts[0].assets.length, 5);
+  assert.equal(posts[0].metadata.instagram.type, "post");
+  assert.equal(numeroAchado(novaOferta(), false), antes);
+  assert.match(db.prepare("SELECT detalhe FROM envios WHERE oferta_id = ? ORDER BY criado_em DESC").get(ids[0]).detalhe, /Carrossel com 3 ofertas/);
+
+  posts = [];
+  const nove = Array.from({ length: 9 }, () => novaOferta());
+  assert.equal((await mandar(nove)).ok, true);
+  assert.equal(posts[0].assets.length, 10);
+  const r10 = await mandar([...nove, novaOferta()]);
+  assert.equal(r10.ok, false);
+  assert.match(r10.detalhe, /até 10 imagens/);
+  assert.equal(posts.length, 1);
+});
+
+test("Esteira: monta 1 rascunho por dia com as melhores ofertas e o dono aprova com um clique", async () => {
+  db.prepare("UPDATE ofertas SET status = 'descartada'").run();
+  assert.equal(rascunhoDoDia(), null);
+  const boa = novaOferta({ desconto_pct: 60, cupom: "X" });
+  const media = novaOferta({ desconto_pct: 30 });
+  novaOferta({ imagem_url: "" });
+  const r = rascunhoDoDia();
+  assert.deepEqual(r.ids, [boa, media]);
+  assert.equal(r.titulo, "ACHADOS DO DIA");
+  // Fica o mesmo no resto do dia, mesmo chegando oferta melhor
+  novaOferta({ desconto_pct: 70 });
+  assert.deepEqual(rascunhoDoDia().ids, [boa, media]);
+
+  posts = [];
+  const a = await aprovarRascunho();
+  assert.equal(a.ok, true, a.detalhe);
+  assert.equal(posts[0].mode, "addToQueue");
+  assert.equal(posts[0].channelId, "ig1");
+  assert.equal(posts[0].assets.length, 4);
+  assert.match(posts[0].text, /^ACHADOS DO DIA\n/);
+  assert.equal(rascunhoDoDia().status, "enviado");
+  assert.equal((await aprovarRascunho()).ok, false);
+  assert.equal(posts.length, 1);
+  dispensarRascunho();
+  assert.equal(rascunhoDoDia().status, "dispensado");
+});
+
+test("capa, slide 1/N e CTA saem 1080x1350", async () => {
+  const sharp = (await import("sharp")).default;
+  const { gerarArteAchado } = await import("../src/lib/arte-achado.tsx");
+  const { MODELO_PADRAO } = await import("../src/lib/arte-story.tsx");
+  const { TEMAS_INICIAIS } = await import("../src/lib/arte-temas.ts");
+  const base = { formato: "feed", modelo: MODELO_PADRAO, tema: TEMAS_INICIAIS.temas[0], categoria: "", numero: 1 };
+  const oferta = { titulo: "Fone", loja: "amazon", preco: 99.9, preco_antigo: 0, desconto_pct: 20, cupom: "", imagem_url: "" };
+  for (const p of [
+    { ofertas: [], capa: { titulo: "ACHADOS DO DIA", total: 4 } },
+    { ofertas: [], capa: { titulo: "UM TITULO BEM COMPRIDO PARA A CAPA DO LOTE", total: 9 } },
+    { ofertas: [oferta], carrossel: { indice: 1, total: 4 } },
+    { ofertas: [oferta, oferta, oferta], carrossel: { indice: 1, total: 3 } },
+    { ofertas: [], cta: { total: 4 } },
+  ]) {
+    const m = await sharp(await gerarArteAchado({ ...base, ...p })).metadata();
+    assert.deepEqual([m.width, m.height], [1080, 1350]);
+  }
+});

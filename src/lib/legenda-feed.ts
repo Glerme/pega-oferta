@@ -62,3 +62,9 @@ export function legendaPost(o: OfertaLegenda, fixas: string): string {
     .join(" · ");
   return [`🔥 ${tituloCurto(o.titulo)}`, linhaPreco, "👉 Link na bio · Grupo grátis na bio", "", hashtagsFeed([o.titulo], fixas)].join("\n");
 }
+
+/** Carrossel: titulo do lote, uma linha por oferta (cupom so se houver) e o CTA de arrastar. */
+export function legendaCarrossel(titulo: string, ofertas: OfertaLegenda[], fixas: string): string {
+  const linhas = ofertas.map((o, i) => [`${i + 1}. ${tituloCurto(o.titulo, 60)}`, preco(o.preco), o.cupom ? `cupom ${o.cupom}` : ""].filter(Boolean).join(" · "));
+  return [titulo.trim(), "", ...linhas, "", "👉 Arrasta pro lado · links de todos na bio", "", hashtagsFeed(ofertas.map((o) => o.titulo), fixas)].join("\n");
+}

@@ -3,6 +3,7 @@ import { aplicarPalavrasBloqueadas } from "@/lib/filtro-oferta";
 import { lerTemas, modeloComIdentidade, numeroAchado } from "@/lib/arte-story";
 import { gerarArteAchado } from "@/lib/arte-achado";
 import { escolherTema } from "@/lib/arte-temas";
+import { arteFeed, limiteCarrossel, ofertasDoFeed, slidesDoFeed } from "@/lib/feed";
 
 export const dynamic = "force-dynamic";
 
@@ -10,9 +11,27 @@ export const dynamic = "force-dynamic";
  * PNG da arte "Achado" de 1 oferta (story ou feed) ou de 3 ofertas (feed "3 achados de hoje").
  * GET ?ids=a,b,c &formato=story|feed &tema=<id> &categoria=<texto> &sticker=1: previa, nao grava nada.
  * sticker=1: story de 1 oferta com a area do adesivo de link (modo lembrete).
+ * GET ?ids=a,b,... &slide=<n> &titulo=<texto> &tema &categoria: previa do slide n do carrossel (0 capa, depois ofertas e CTA).
  */
 export async function GET(req: Request) {
-  return arte(new URL(req.url).searchParams, false);
+  const q = new URL(req.url).searchParams;
+  return q.has("slide") ? slideCarrossel(q) : arte(q, false);
+}
+
+async function slideCarrossel(q: URLSearchParams) {
+  const ids = (q.get("ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const limite = limiteCarrossel(ids.length);
+  if (limite) return Response.json({ erro: limite }, { status: 400 });
+  const r = ofertasDoFeed(ids);
+  if ("erro" in r) return Response.json({ erro: r.erro }, { status: 400 });
+  const i = Math.floor(Number(q.get("slide")));
+  if (!(i >= 0 && i < slidesDoFeed(ids.length))) return Response.json({ erro: "Slide inválido." }, { status: 400 });
+  try {
+    const png = await arteFeed(r.ofertas, i, { tema: q.get("tema") || "", categoria: q.get("categoria") || "", titulo: q.get("titulo") || "" });
+    return new Response(new Uint8Array(png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+  } catch (e) {
+    return Response.json({ erro: e instanceof Error ? e.message : "Falha ao gerar a arte." }, { status: 500 });
+  }
 }
 
 /** Download: mesmo corpo do GET em JSON; sai como anexo e reserva o numero do achado (POST, para um link de fora nao gastar numero). */

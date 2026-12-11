@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
 import { ConfiguracaoOfertas } from "@/components/configuracao-ofertas";
 import { ArteOfertaModal } from "@/components/arte-oferta-modal";
+import { CarrosselModal } from "@/components/carrossel-modal";
 import { EditarOfertaModal } from "@/components/editar-oferta-modal";
 import {
   AlertTriangle,
@@ -87,8 +88,9 @@ export default function OfertasPage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [disparandoId, setDisparandoId] = useState<string | null>(null);
   const [arteIds, setArteIds] = useState<string[] | null>(null);
-  // Ofertas marcadas para o post "3 achados de hoje"
+  // Ofertas marcadas para o post "3 achados de hoje" ou o carrossel do feed, na ordem da marcacao
   const [selecionadas, setSelecionadas] = useState<string[]>([]);
+  const [carrosselAberto, setCarrosselAberto] = useState(false);
   const [contagem, setContagem] = useState<Record<string, number>>({});
   const [sincronizando, setSincronizando] = useState(false);
   const [ofertaEditando, setOfertaEditando] = useState<Oferta | null>(null);
@@ -475,13 +477,10 @@ export default function OfertasPage() {
                   <input
                     type="checkbox"
                     checked={selecionadas.includes(o.id)}
-                    disabled={!selecionadas.includes(o.id) && selecionadas.length >= 3}
-                    onChange={(e) =>
-                      setSelecionadas((s) => (e.target.checked ? [...s, o.id].slice(0, 3) : s.filter((id) => id !== o.id)))
-                    }
+                    onChange={(e) => setSelecionadas((s) => (e.target.checked ? [...s, o.id] : s.filter((id) => id !== o.id)))}
                     className="accent-[var(--fogo)]"
                   />
-                  {selecionadas.includes(o.id) ? `Achado ${selecionadas.indexOf(o.id) + 1} de 3` : "3 achados"}
+                  {selecionadas.includes(o.id) ? `Marcada ${selecionadas.indexOf(o.id) + 1}` : "Marcar"}
                 </label>
               </div>
 
@@ -713,27 +712,61 @@ export default function OfertasPage() {
         />
       )}
 
-      {selecionadas.length > 0 && !arteIds && (
+      {selecionadas.length > 0 && !arteIds && !carrosselAberto && (
         <div className="fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
-          <div className="caixa flex items-center gap-3 px-4 py-2.5 shadow-[var(--sombra-alta)]">
+          <div className="caixa flex flex-wrap items-center justify-center gap-3 px-4 py-2.5 shadow-[var(--sombra-alta)]">
             <span className="text-sm font-semibold text-tinta">
-              <span className="num">{selecionadas.length}</span> de 3 achados marcados
+              <span className="num">{selecionadas.length}</span> {selecionadas.length === 1 ? "oferta marcada" : "ofertas marcadas"}
             </span>
+            {selecionadas.length === 1 && <span className="text-xs text-tinta-2">Com 1 oferta, use o post de 1 produto.</span>}
+            {selecionadas.length >= 10 && (
+              <span role="alert" className="text-xs font-semibold text-erro">
+                Carrossel leva até 9: desmarque {selecionadas.length - 9}.
+              </span>
+            )}
             <button type="button" onClick={() => setSelecionadas([])} className="h-9 rounded-[9px] border border-linha-forte px-3 text-xs font-semibold text-tinta">
               Limpar
             </button>
-            <button
-              type="button"
-              disabled={selecionadas.length !== 3}
-              onClick={() => setArteIds(selecionadas)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-acao px-3 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
-            >
-              <ImageIcon className="h-3.5 w-3.5" /> Gerar post 3 achados
-            </button>
+            {selecionadas.length === 1 ? (
+              <button
+                type="button"
+                onClick={() => setArteIds(selecionadas)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-acao px-3 text-xs font-semibold text-acao-texto hover:bg-acao-forte"
+              >
+                <ImageIcon className="h-3.5 w-3.5" /> Post de 1 produto
+              </button>
+            ) : (
+              <>
+                {selecionadas.length === 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setArteIds(selecionadas)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-linha-forte px-3 text-xs font-semibold text-tinta"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" /> Post 3 achados
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={selecionadas.length > 9}
+                  onClick={() => setCarrosselAberto(true)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-acao px-3 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" /> Montar carrossel
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
 
+      {carrosselAberto && (
+        <CarrosselModal
+          ofertas={selecionadas.flatMap((id) => ofertas.filter((o) => o.id === id))}
+          onMudar={setSelecionadas}
+          onClose={() => setCarrosselAberto(false)}
+        />
+      )}
       {arteIds && <ArteOfertaModal ids={arteIds} onClose={() => setArteIds(null)} />}
     </div>
   );
