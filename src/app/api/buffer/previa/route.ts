@@ -1,5 +1,7 @@
 import { getDb, type Oferta } from "@/lib/db";
-import { gerarArteStory, lerModeloArte, validarModelo } from "@/lib/arte-story";
+import { gerarArteStory, lerModeloArte, numeroAchado, validarModelo } from "@/lib/arte-story";
+import { gerarArteAchado } from "@/lib/arte-achado";
+import { validarTemas } from "@/lib/arte-temas";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +15,12 @@ const EXEMPLO = {
   imagem_url: "",
 };
 
-/** Previa da arte do story com o modelo da tela (salvo ou nao), numa oferta real da fila. */
+/**
+ * Previa da arte do story com o modelo da tela (salvo ou nao), numa oferta real da fila.
+ * No layout Achado, usa o tema que a tela esta editando (salvo ou nao) e o formato pedido, em PNG.
+ */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { modelo?: unknown; oferta_id?: string };
+  const body = (await req.json().catch(() => ({}))) as { modelo?: unknown; oferta_id?: string; tema?: unknown; formato?: string };
   const r = body.modelo === undefined ? { modelo: lerModeloArte() } : validarModelo(body.modelo);
   if ("erro" in r) return Response.json({ erro: r.erro }, { status: 400 });
 
@@ -29,6 +34,24 @@ export async function POST(req: Request) {
           )
           .get()
   ) as Oferta | undefined;
+
+  if (r.modelo.layout === "achado" && body.tema !== undefined) {
+    const t = validarTemas({ temas: [body.tema] });
+    if ("erro" in t) return Response.json({ erro: t.erro }, { status: 400 });
+    try {
+      const png = await gerarArteAchado({
+        ofertas: [oferta || EXEMPLO],
+        formato: body.formato === "feed" ? "feed" : "story",
+        modelo: r.modelo,
+        tema: t.temas.temas[0],
+        categoria: "",
+        numero: numeroAchado(oferta?.id, false),
+      });
+      return new Response(new Uint8Array(png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+    } catch (e) {
+      return Response.json({ erro: e instanceof Error ? e.message : "Falha ao gerar a arte." }, { status: 500 });
+    }
+  }
 
   try {
     const jpeg = await gerarArteStory(oferta || EXEMPLO, r.modelo);

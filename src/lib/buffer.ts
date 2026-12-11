@@ -4,7 +4,7 @@
  * viram post com texto, link e foto. Cada canal do Buffer e um destino da esteira: "buffer:<id>".
  */
 import { getDb, type Oferta } from "./db";
-import { gerarArteStory } from "./arte-story";
+import { gerarArteStory, lerModeloArte, numeroAchado } from "./arte-story";
 import { textoParaRede } from "./texto-redes";
 
 const API = "https://api.buffer.com";
@@ -271,6 +271,7 @@ export async function publicarOfertaNoBuffer(
     if (rede === "instagram") {
       // Story: o texto nao aparece, vai so para o historico do Buffer
       const titulo = filtrarMensagem(oferta.titulo);
+      // O numero do "ACHADO 0N" so e gasto depois que o post der certo (la embaixo)
       const arte = await gerarArteStory({ ...oferta, titulo, cupom: filtrarMensagem(oferta.cupom) });
       input.text = titulo.slice(0, 200);
       input.assets = [{ image: { id: await subirImagem(conta, arte) } }];
@@ -285,6 +286,7 @@ export async function publicarOfertaNoBuffer(
     const post = d.createPost?.post;
     if (!post) return { ok: false, detalhe: d.createPost?.message || "O Buffer não aceitou o post." };
     if (post.status === "error") return { ok: false, detalhe: "O Buffer aceitou, mas a rede recusou o post." };
+    if (rede === "instagram" && lerModeloArte().layout === "achado") numeroAchado(oferta.id, true);
     return { ok: true, detalhe: `Publicado pelo Buffer (${REDES_BUFFER[rede]}).` };
   } catch (e) {
     return { ok: false, detalhe: e instanceof Error ? e.message : "Falha ao falar com o Buffer." };

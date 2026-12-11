@@ -22,18 +22,35 @@ function extensaoPorBytes(b: Buffer): "jpg" | "png" | "webp" | null {
   return null;
 }
 
+/** Grava a imagem em base64 na pasta, com nome <sha1>.<ext>. "" se nao for jpg/png/webp ate 8 MB. */
+function gravarImagem(pasta: string, base64: string): string {
+  if (base64.length > MAX_BYTES * 1.4) return "";
+  const buf = Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ""), "base64");
+  const ext = buf.length <= MAX_BYTES ? extensaoPorBytes(buf) : null;
+  if (!ext) return "";
+  const nome = `${crypto.createHash("sha1").update(buf).digest("hex")}.${ext}`;
+  fs.mkdirSync(pasta, { recursive: true });
+  fs.writeFileSync(path.join(pasta, nome), buf);
+  return nome;
+}
+
 /**
  * Guarda a foto enviada em base64 e devolve a URL publica https (/fotos/<hash>.<ext>), que serve
  * pra prévia do WhatsApp, Telegram e Buffer. "" se nao for imagem valida ou o app nao tem URL https.
  */
 export function salvarFotoBase64(base64: string): string {
   const base = (process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/+$/, "");
-  if (!base.startsWith("https://") || base64.length > MAX_BYTES * 1.4) return "";
-  const buf = Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ""), "base64");
-  const ext = buf.length <= MAX_BYTES ? extensaoPorBytes(buf) : null;
-  if (!ext) return "";
-  const nome = `${crypto.createHash("sha1").update(buf).digest("hex")}.${ext}`;
-  fs.mkdirSync(pastaFotos(), { recursive: true });
-  fs.writeFileSync(path.join(pastaFotos(), nome), buf);
-  return `${base}/fotos/${nome}`;
+  if (!base.startsWith("https://")) return "";
+  const nome = gravarImagem(pastaFotos(), base64);
+  return nome ? `${base}/fotos/${nome}` : "";
+}
+
+/** Artes de fundo dos temas (dados/artes): so o painel ve, nao precisam de URL publica. */
+export function pastaArtes(): string {
+  return path.join(path.dirname(pastaFotos()), "artes");
+}
+
+/** Guarda a arte de fundo enviada e devolve o nome do arquivo ("" se nao for imagem valida). */
+export function salvarArteBase64(base64: string): string {
+  return gravarImagem(pastaArtes(), base64);
 }

@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AlignCenter, AlignLeft, AlignRight, ChevronLeft, ChevronRight, Heart, ImagePlus, Send, Trash2 } from "lucide-react";
 import { botao, botaoForte, reais, type Acao, type Estado, type Layout, type Modelo } from "./comum";
+import { EditorTemas } from "./temas-arte";
+import type { Temas } from "@/lib/arte-temas";
 
 const CORES = ["#b45309", "#e11d48", "#db2777", "#7c3aed", "#2563eb", "#0891b2", "#059669", "#0f0f0f"];
 
@@ -22,6 +24,23 @@ function Miniatura({ layout, cor, escuro }: { layout: Layout; cor: string; escur
           {linha("55%", escuro ? cor : "#ffffff", 5)}
           <span className="mt-0.5 block h-2.5 rounded-full bg-white" />
         </span>
+      </span>
+    );
+  }
+  if (layout === "achado") {
+    return (
+      <span className="flex h-full w-full flex-col gap-1 bg-[#0d0e12] px-2 py-3">
+        <span className="flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-full bg-[#e5242b]" />
+          {linha("40%", "#ffffff", 2)}
+        </span>
+        {linha("50%", "#e5242b", 2)}
+        {linha("80%", "#ffffff", 3)}
+        <span className="flex flex-1 items-center justify-center rounded-[5px] bg-white">
+          <span className="h-6 w-6 rounded-[4px] bg-[#d9d4cc]" />
+        </span>
+        <span className="mx-auto block h-2 w-[70%] rounded-full bg-[#e5242b]" />
+        {linha("60%", "#ffffff", 5)}
       </span>
     );
   }
@@ -66,6 +85,13 @@ export function AbaArte({
   const [previa, setPrevia] = useState("");
   const [gerando, setGerando] = useState(false);
   const [barras, setBarras] = useState(true);
+  const [formato, setFormato] = useState<"story" | "feed">("story");
+  const [temas, setTemas] = useState<Temas | null>(null);
+  const [temasSalvos, setTemasSalvos] = useState<Temas | null>(null);
+  const [editando, setEditando] = useState("");
+  const [salvandoTemas, setSalvandoTemas] = useState(false);
+  const achado = modelo.layout === "achado";
+  const temaEditado = temas?.temas.find((t) => t.id === editando) || temas?.temas[0];
   const urlAtual = useRef("");
   const exemplo = estado.exemplos[indice];
   const salvo = JSON.stringify(modelo) === JSON.stringify(estado.modelo);
@@ -76,7 +102,34 @@ export function AbaArte({
     setModelo({ ...modelo, [campo]: valor });
   }
 
-  // Previa ao vivo: refaz 500ms depois da ultima mudanca (modelo ou oferta)
+  useEffect(() => {
+    fetch("/api/arte/temas")
+      .then((r) => r.json())
+      .then((d: Temas) => {
+        const t = { padrao: d.padrao, temas: d.temas };
+        setTemas(t);
+        setTemasSalvos(t);
+        setEditando(t.padrao);
+      })
+      .catch(() => avisar("Não deu para carregar os temas."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function salvarTemas() {
+    if (!temas) return;
+    setSalvandoTemas(true);
+    try {
+      const r = await fetch("/api/arte/temas", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(temas) });
+      const d = (await r.json().catch(() => ({}))) as Temas & { erro?: string };
+      if (!r.ok) return avisar(d.erro || "Não deu para salvar os temas.");
+      setTemas(d);
+      setTemasSalvos(d);
+    } finally {
+      setSalvandoTemas(false);
+    }
+  }
+
+  // Previa ao vivo: refaz 500ms depois da ultima mudanca (modelo, tema, formato ou oferta)
   useEffect(() => {
     const t = setTimeout(async () => {
       setGerando(true);
@@ -84,7 +137,7 @@ export function AbaArte({
         const r = await fetch("/api/buffer/previa", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ modelo, oferta_id: exemplo?.id }),
+          body: JSON.stringify({ modelo, oferta_id: exemplo?.id, ...(achado && temaEditado ? { tema: temaEditado, formato } : {}) }),
         });
         if (!r.ok) return;
         const url = URL.createObjectURL(await r.blob());
@@ -96,7 +149,7 @@ export function AbaArte({
       }
     }, 500);
     return () => clearTimeout(t);
-  }, [modelo, exemplo?.id]);
+  }, [modelo, exemplo?.id, achado, temaEditado, formato]);
 
   function escolherLogo(arquivo: File | undefined) {
     if (!arquivo) return;
@@ -115,9 +168,10 @@ export function AbaArte({
       <div className="caixa divide-y divide-linha">
         <div className="p-5">
           <h3 className={rotulo}>Modelo</h3>
-          <div role="radiogroup" aria-label="Modelo da arte" className="mt-3 grid grid-cols-3 gap-3">
+          <div role="radiogroup" aria-label="Modelo da arte" className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {(
               [
+                ["achado", "Achado", "Perfil, ACHADO 0N, foto no cartão e preço grande, nas cores do tema"],
                 ["cartao", "Cartão", "Foto num cartão, preço e chamada embaixo"],
                 ["vitrine", "Vitrine", "Foto grande e faixa colorida com o preço"],
                 ["etiqueta", "Etiqueta", "Preço numa etiqueta de loja inclinada"],
@@ -143,6 +197,21 @@ export function AbaArte({
           </div>
         </div>
 
+        {achado ? (
+          temas && (
+            <EditorTemas
+              temas={temas}
+              setTemas={setTemas}
+              editando={temaEditado?.id || ""}
+              setEditando={setEditando}
+              mudou={JSON.stringify(temas) !== JSON.stringify(temasSalvos)}
+              salvando={salvandoTemas}
+              salvar={salvarTemas}
+              desfazer={() => setTemas(temasSalvos)}
+              avisar={avisar}
+            />
+          )
+        ) : (
         <div className="grid gap-5 p-5 sm:grid-cols-[auto_1fr]">
           <div>
             <h3 className={rotulo}>Tema</h3>
@@ -192,6 +261,7 @@ export function AbaArte({
             </div>
           </div>
         </div>
+        )}
 
         <div className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -267,6 +337,12 @@ export function AbaArte({
         </div>
 
         <div className="grid gap-4 p-5 sm:grid-cols-3">
+          {achado && (
+            <label className="block sm:col-span-3">
+              <span className={rotulo}>Nome do perfil</span>
+              <input value={modelo.nome_perfil} onChange={(e) => mudar("nome_perfil", e.target.value)} placeholder="Ex.: Promo Ninja" className="campo mt-1.5 w-full text-sm" maxLength={40} />
+            </label>
+          )}
           <label className="block">
             <span className={rotulo}>@ do perfil</span>
             <input value={modelo.arroba} onChange={(e) => mudar("arroba", e.target.value)} placeholder="@seuperfil" className="campo mt-1.5 w-full text-sm" maxLength={31} />
@@ -378,6 +454,27 @@ export function AbaArte({
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
+          {achado && (
+            <div role="radiogroup" aria-label="Formato da prévia" className="mt-3 flex justify-center gap-1 rounded-[12px] bg-rebaixo p-1">
+              {(
+                [
+                  ["story", "Story 9:16"],
+                  ["feed", "Post 4:5"],
+                ] as const
+              ).map(([f, nome]) => (
+                <button
+                  key={f}
+                  type="button"
+                  role="radio"
+                  aria-checked={formato === f}
+                  onClick={() => setFormato(f)}
+                  className={`h-8 flex-1 rounded-[9px] text-xs font-semibold transition ${formato === f ? "bg-superficie text-tinta shadow-sm" : "text-tinta-3 hover:text-tinta"}`}
+                >
+                  {nome}
+                </button>
+              ))}
+            </div>
+          )}
           <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 text-xs text-tinta-3">
             <input type="checkbox" checked={barras} onChange={(e) => setBarras(e.target.checked)} className="accent-[var(--sec-redes-fg)]" />
             Mostrar as barras do Instagram
