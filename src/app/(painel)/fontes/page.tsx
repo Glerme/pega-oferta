@@ -156,6 +156,7 @@ export default function FontesPage() {
   const [terceirosLiberadas, setTerceirosLiberadas] = useState<boolean | null>(null);
   const [cienteTerceiros, setCienteTerceiros] = useState(false);
   const [salvandoTerceiros, setSalvandoTerceiros] = useState(false);
+  const [fonteOcupada, setFonteOcupada] = useState<string | null>(null);
   const [nichoCatalogo, setNichoCatalogo] = useState<string>("todos");
 
   // Config Awin direto na interface (zero .env!)
@@ -421,21 +422,32 @@ export default function FontesPage() {
     await carregar();
   }
 
-  async function alternarFonte(f: Fonte) {
-    await fetch(`/api/fontes/${f.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ativa: f.ativa !== 1 }),
-    });
-    setAviso(f.ativa === 1 ? `Fonte "${f.nome}" pausada.` : `Fonte "${f.nome}" ativa de novo.`);
-    await carregar();
+  /** Pausa/ativa ou remove uma fonte; so confirma na tela se a API respondeu ok. */
+  async function mudarFonte(f: Fonte, pedido: RequestInit, sucesso: string) {
+    setFonteOcupada(f.id);
+    try {
+      const res = await fetch(`/api/fontes/${f.id}`, pedido);
+      const d = (await res.json().catch(() => ({}))) as { erro?: string };
+      setAviso(res.ok ? sucesso : d.erro || "Não foi possível salvar.");
+      if (res.ok) await carregar();
+    } catch {
+      setAviso("Sem conexão com o servidor. Tente de novo.");
+    } finally {
+      setFonteOcupada(null);
+    }
   }
 
-  async function removerFonte(f: Fonte) {
+  function alternarFonte(f: Fonte) {
+    return mudarFonte(
+      f,
+      { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ativa: f.ativa !== 1 }) },
+      f.ativa === 1 ? `Fonte "${f.nome}" pausada.` : `Fonte "${f.nome}" ativa de novo.`
+    );
+  }
+
+  function removerFonte(f: Fonte) {
     if (!confirm(`Remover a fonte "${f.nome}"? As ofertas já coletadas continuam em Ofertas.`)) return;
-    await fetch(`/api/fontes/${f.id}`, { method: "DELETE" });
-    setAviso(`Fonte "${f.nome}" removida.`);
-    await carregar();
+    return mudarFonte(f, { method: "DELETE" }, `Fonte "${f.nome}" removida.`);
   }
 
   // Fontes que o usuario adicionou na gaveta RSS/Site/Telegram (o catalogo tem cards proprios)
@@ -462,8 +474,10 @@ export default function FontesPage() {
         }
       />
 
+      {/* Regiao viva sempre montada: o leitor de tela anuncia cada aviso novo */}
+      <p role="status" className="sr-only">{aviso}</p>
       {aviso && (
-        <div role="status" className="flex items-center gap-2 rounded-[12px] border border-ok/30 bg-ok-suave px-4 py-3 text-sm font-medium text-ok">
+        <div aria-hidden="true" className="flex items-center gap-2 rounded-[12px] border border-ok/30 bg-ok-suave px-4 py-3 text-sm font-medium text-ok">
           <Check className="h-4 w-4 shrink-0" />
           <span>{aviso}</span>
         </div>
@@ -726,8 +740,9 @@ export default function FontesPage() {
                     <button
                       type="button"
                       onClick={() => alternarFonte(f)}
+                      disabled={fonteOcupada !== null}
                       aria-label={`${ativa ? "Pausar" : "Ativar"} a fonte ${f.nome}`}
-                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-fogo hover:text-fogo"
+                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-fogo hover:text-fogo disabled:opacity-50"
                     >
                       {ativa ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                       <span>{ativa ? "Pausar" : "Ativar"}</span>
@@ -735,8 +750,9 @@ export default function FontesPage() {
                     <button
                       type="button"
                       onClick={() => removerFonte(f)}
+                      disabled={fonteOcupada !== null}
                       aria-label={`Remover a fonte ${f.nome}`}
-                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-erro hover:text-erro"
+                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-erro hover:text-erro disabled:opacity-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>Remover</span>
@@ -1022,7 +1038,7 @@ export default function FontesPage() {
                     </span>
                     <span>Feeds RSS Custom</span>
                   </span>
-                  <span className="selo">{fontesProprias.length} ativos</span>
+                  <span className="selo">{fontesProprias.filter((f) => f.ativa === 1).length} ativos</span>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed text-tinta-2">
                   Adicione qualquer blog de achados, portal de hardware ou feed XML. O coletor lê automaticamente no ciclo do Piloto.
