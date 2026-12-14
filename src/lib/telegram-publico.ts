@@ -37,6 +37,11 @@ export function canalTelegramDaUrl(valor: string | null | undefined): string | n
   return nome;
 }
 
+/** Canal do Telegram de uma fonte salva: so URL t.me/telegram.me (nome solto nao conta). null se nao for. */
+export function canalTelegramDaFonte(url: string | null | undefined): string | null {
+  return /^(https?:\/\/)?(www\.)?(t|telegram)\.me\//i.test(url || "") ? canalTelegramDaUrl(url) : null;
+}
+
 export function urlPreviaTelegram(canal: string): string {
   return `https://t.me/s/${canal}`;
 }

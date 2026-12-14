@@ -1,7 +1,7 @@
 // Rode com: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canalTelegramDaUrl, lerPostsDaPrevia, htmlParaTexto } from "../src/lib/telegram-publico.ts";
+import { canalTelegramDaUrl, canalTelegramDaFonte, lerPostsDaPrevia, htmlParaTexto } from "../src/lib/telegram-publico.ts";
 
 /** Um post no mesmo formato da previa publica (https://t.me/s/<canal>). */
 function post(id, textoHtml, extra = "") {
@@ -18,6 +18,16 @@ test("canal publico a partir de link, @ ou nome", () => {
   assert.equal(canalTelegramDaUrl("https://telegram.me/ofertas_br/123"), "ofertas_br");
   assert.equal(canalTelegramDaUrl("@ofertas_br"), "ofertas_br");
   assert.equal(canalTelegramDaUrl("ofertas_br"), "ofertas_br");
+});
+
+test("fonte salva so e canal do Telegram quando a URL e t.me/telegram.me", () => {
+  assert.equal(canalTelegramDaFonte("https://t.me/Fraguas84Oficial"), "Fraguas84Oficial");
+  assert.equal(canalTelegramDaFonte("https://telegram.me/s/ofertas_br"), "ofertas_br");
+  assert.equal(canalTelegramDaFonte("t.me/ofertas_br"), "ofertas_br");
+  assert.equal(canalTelegramDaFonte("ofertas_br"), null);
+  assert.equal(canalTelegramDaFonte("https://www.promobit.com.br/"), null);
+  assert.equal(canalTelegramDaFonte("https://t.me/+AbCdEfGh"), null);
+  assert.equal(canalTelegramDaFonte(null), null);
 });
 
 test("grupo privado e outro site nao sao canal publico", () => {

@@ -22,7 +22,7 @@ import { registrarPrecoHistorico } from "./db-v3";
 import { fetchSeguro } from "./rede-segura";
 import { finalizarLinkAfiliado } from "./shopee-api";
 import { ehFonteDeTerceiro, fontesTerceirosLiberadas } from "./termos";
-import { canalTelegramDaUrl, lerPostsDaPrevia, urlPreviaTelegram } from "./telegram-publico";
+import { canalTelegramDaFonte, lerPostsDaPrevia, urlPreviaTelegram } from "./telegram-publico";
 
 export interface ResultadoColeta {
   fonte_id: string;
@@ -843,7 +843,7 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
     return coletarAwinPromotions(fonte, marca);
   }
   // Canal publico do Telegram (t.me/canal): le a previa publica, sem login nem numero
-  const canalTelegram = /^(https?:\/\/)?(www\.)?(t|telegram)\.me\//i.test(fonte.url) ? canalTelegramDaUrl(fonte.url) : null;
+  const canalTelegram = canalTelegramDaFonte(fonte.url);
   if (canalTelegram) {
     return coletarTelegramPublico(fonte, marca, canalTelegram);
   }

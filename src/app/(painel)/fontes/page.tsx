@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
 import { FONTES_GERAIS, NICHOS } from "@/lib/nichos";
+import { canalTelegramDaFonte } from "@/lib/telegram-publico";
 
 const COR_NICHO: Record<string, string> = {
   tech: "#1E293B", celulares: "#0284C7", games: "#4F46E5", casa: "#B45309", beleza: "#DB2777",
@@ -70,16 +71,20 @@ import {
   Download,
   ExternalLink,
   KeyRound,
+  Pause,
+  Play,
   Plus,
   Radio,
   Rss,
   Search,
+  Send,
   Shield,
   SlidersHorizontal,
   Sparkles,
   TrendingDown,
   Users,
   Tag,
+  Trash2,
 } from "lucide-react";
 
 interface Fonte {
@@ -416,6 +421,26 @@ export default function FontesPage() {
     await carregar();
   }
 
+  async function alternarFonte(f: Fonte) {
+    await fetch(`/api/fontes/${f.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ativa: f.ativa !== 1 }),
+    });
+    setAviso(f.ativa === 1 ? `Fonte "${f.nome}" pausada.` : `Fonte "${f.nome}" ativa de novo.`);
+    await carregar();
+  }
+
+  async function removerFonte(f: Fonte) {
+    if (!confirm(`Remover a fonte "${f.nome}"? As ofertas já coletadas continuam em Ofertas.`)) return;
+    await fetch(`/api/fontes/${f.id}`, { method: "DELETE" });
+    setAviso(`Fonte "${f.nome}" removida.`);
+    await carregar();
+  }
+
+  // Fontes que o usuario adicionou na gaveta RSS/Site/Telegram (o catalogo tem cards proprios)
+  const fontesProprias = fontes.filter((f) => f.tipo === "rss" && !URLS_CATALOGO.has(f.url.toLowerCase()));
+
   const gruposFiltrados = grupos.filter((g) =>
     g.nome.toLowerCase().includes(buscaGrupo.trim().toLowerCase())
   );
@@ -438,7 +463,7 @@ export default function FontesPage() {
       />
 
       {aviso && (
-        <div className="flex items-center gap-2 rounded-[12px] border border-ok/30 bg-ok-suave px-4 py-3 text-sm font-medium text-ok">
+        <div role="status" className="flex items-center gap-2 rounded-[12px] border border-ok/30 bg-ok-suave px-4 py-3 text-sm font-medium text-ok">
           <Check className="h-4 w-4 shrink-0" />
           <span>{aviso}</span>
         </div>
@@ -645,6 +670,85 @@ export default function FontesPage() {
         )}
       </section>
 
+      {/* SUAS FONTES: feeds, sites e canais do Telegram adicionados pela gaveta */}
+      <section className="caixa p-5" aria-labelledby="titulo-suas-fontes">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="titulo-suas-fontes" className="font-display text-base font-extrabold text-tinta">
+              Suas fontes
+            </h2>
+            <p className="text-xs text-tinta-3">Feeds RSS, sites e canais do Telegram que você adicionou.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGavetaRss(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-linha-forte bg-superficie px-3.5 text-xs font-semibold text-tinta hover:bg-rebaixo"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Adicionar fonte</span>
+          </button>
+        </div>
+
+        {fontesProprias.length === 0 ? (
+          <p className="mt-4 rounded-[10px] border border-dashed border-linha-forte bg-fundo/50 p-4 text-sm text-tinta-2">
+            Você ainda não adicionou nenhuma fonte própria. Use <strong>Adicionar fonte</strong> para colar um feed RSS, um site ou um canal público do Telegram (t.me/canal).
+          </p>
+        ) : (
+          <ul className="mt-4 space-y-1.5">
+            {fontesProprias.map((f) => {
+              const canal = canalTelegramDaFonte(f.url);
+              const ativa = f.ativa === 1;
+              return (
+                <li
+                  key={f.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-linha bg-fundo/50 p-3"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-rebaixo text-tinta" aria-hidden="true">
+                      {canal ? <Send className="h-4 w-4" /> : <Rss className="h-4 w-4" />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-tinta">{f.nome}</p>
+                        {canal && <span className="selo selo-info">Canal do Telegram</span>}
+                        <span className={`selo ${ativa ? "selo-ok" : "selo-alerta"}`}>{ativa ? "Ativa" : "Pausada"}</span>
+                      </div>
+                      <p className="truncate text-xs text-tinta-3">{canal ? `@${canal}` : f.url}</p>
+                      <p className="text-[11px] text-tinta-3">
+                        {f.ultima_coleta
+                          ? `Última coleta: ${new Date(f.ultima_coleta).toLocaleString("pt-BR")}`
+                          : "Ainda não coletou"}
+                        {` · ${f.total_coletadas} coletada(s)`}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => alternarFonte(f)}
+                      aria-label={`${ativa ? "Pausar" : "Ativar"} a fonte ${f.nome}`}
+                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-fogo hover:text-fogo"
+                    >
+                      {ativa ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      <span>{ativa ? "Pausar" : "Ativar"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removerFonte(f)}
+                      aria-label={`Remover a fonte ${f.nome}`}
+                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-erro hover:text-erro"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Remover</span>
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
       {/* BIBLIOTECA DE FONTES (SEM .ENV — GRATUITAS BR + APIS OFICIAIS COM DOCS) */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -712,7 +816,7 @@ export default function FontesPage() {
                 : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
             }`}
           >
-            Extensão, Monitor &amp; RSS ({fontes.filter((f) => f.tipo === "rss" && !URLS_CATALOGO.has(f.url.toLowerCase())).length} custom)
+            Extensão, Monitor &amp; RSS ({fontesProprias.length} custom)
           </button>
         </div>
 
@@ -918,7 +1022,7 @@ export default function FontesPage() {
                     </span>
                     <span>Feeds RSS Custom</span>
                   </span>
-                  <span className="selo">{fontes.filter((f) => f.tipo === "rss" && !URLS_CATALOGO.has(f.url.toLowerCase())).length} ativos</span>
+                  <span className="selo">{fontesProprias.length} ativos</span>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed text-tinta-2">
                   Adicione qualquer blog de achados, portal de hardware ou feed XML. O coletor lê automaticamente no ciclo do Piloto.
