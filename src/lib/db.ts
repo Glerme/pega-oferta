@@ -148,6 +148,7 @@ export function getDb(): DatabaseSync {
       /* sem permissao para mudar: segue */
     }
   }
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
 

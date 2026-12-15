@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { register } from "node:module";
+import { runInNewContext } from "node:vm";
 
 const dirTeste = fs.mkdtempSync(path.join(os.tmpdir(), "landing-"));
 process.env.PEGA_DADOS_DIR = dirTeste;
@@ -112,11 +113,112 @@ test("com nome_produto existente, usa o nome quando preenchido e cai para titulo
   assert.deepEqual(ofertasRecentesLanding().map((o) => o.nome), ["Tênis Nike Revolution", "meio"]);
 });
 
-test("Meta Pixel entra uma vez no <head>, com Lead só no CTA do WhatsApp", () => {
+test("Meta Pixel entra uma vez no <head> com PageView", () => {
   const out = comMetaPixel(renderLanding(salvo, { whatsapp_ativo: 1, telegram_ativo: 1 }, []));
   const head = out.slice(0, out.indexOf("</head>"));
   assert.equal(out.split("fbq('init','29885800564444230')").length, 2);
   assert.ok(head.includes("fbq('track','PageView')") && head.includes("tr?id=29885800564444230&amp;ev=PageView"));
-  assert.ok(head.includes(`closest('a[href="/lp/ir/whatsapp"]')`) && !head.includes("/lp/ir/telegram"));
   assert.ok(out.length < 9000, `HTML com ${out.length} bytes`);
+});
+
+function carregarPixel({ pronto = true, baseTarget } = {}) {
+  const html = comMetaPixel("<head></head>");
+  const escutas = new Map();
+  const chamadas = [];
+  const agendadas = [];
+  const navegacoes = [];
+  const documento = {
+    addEventListener: (tipo, funcao) => escutas.set(tipo, funcao),
+    createElement: () => ({}),
+    getElementsByTagName: () => [{ parentNode: { insertBefore() {} } }],
+    querySelector: (seletor) => seletor === "base[target]" && baseTarget ? { target: baseTarget } : null,
+  };
+  const janela = { document: documento, setTimeout: (funcao) => agendadas.push(funcao) };
+  janela.window = janela;
+  runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], janela);
+  if (pronto) janela.fbq.callMethod = (...args) => chamadas.push(args);
+
+  function clicar({
+    href = "/lp/ir/whatsapp?utm_source=meta&utm_content=video",
+    tipo = "click",
+    target = "",
+    download = false,
+    ...opcoes
+  } = {}) {
+    const ancora = {
+      href,
+      target,
+      hasAttribute: (nome) => nome === "download" && download,
+      click: () => clicar({ href, target, download, detail: 0 }),
+    };
+    const evento = {
+      button: 0,
+      detail: 1,
+      defaultPrevented: false,
+      ...opcoes,
+      target: {
+        closest(seletor) {
+          const [, operador, valor] = seletor.match(/^a\[href(\^?=)"([^"]+)"\]$/) ?? [];
+          if (operador === "=" && href === valor || operador === "^=" && href.startsWith(valor)) return ancora;
+          return null;
+        },
+      },
+      preventDefault() { this.defaultPrevented = true; },
+    };
+    escutas.get(tipo)?.(evento);
+    if (!evento.defaultPrevented) navegacoes.push(href);
+    return evento;
+  }
+
+  return { clicar, chamadas, agendadas, navegacoes };
+}
+
+test("Lead usa um eventID por carregamento e dispara uma vez para o CTA com UTM", () => {
+  const href = "/lp/ir/whatsapp?utm_source=meta&utm_content=video";
+  const pixel = carregarPixel();
+  assert.equal(pixel.clicar({ href: "/lp/ir/telegram?utm_source=meta" }).defaultPrevented, false);
+  assert.deepEqual(pixel.chamadas, []);
+
+  assert.equal(pixel.clicar({ href }).defaultPrevented, true);
+  assert.equal(pixel.clicar({ href }).defaultPrevented, true);
+  assert.equal(pixel.agendadas.length, 1);
+  assert.deepEqual(pixel.navegacoes, ["/lp/ir/telegram?utm_source=meta"]);
+  pixel.agendadas.shift()();
+  assert.deepEqual(pixel.navegacoes, ["/lp/ir/telegram?utm_source=meta", href]);
+  pixel.clicar({ href });
+  assert.equal(pixel.chamadas.length, 1);
+  const [tipo, evento, , opcoes] = pixel.chamadas[0];
+  assert.equal(tipo, "track");
+  assert.equal(evento, "Lead");
+  assert.match(opcoes.eventID, /^[0-9a-f-]{36}$/i);
+
+  const outro = carregarPixel();
+  outro.clicar({ href: "/lp/ir/whatsapp" });
+  assert.equal(outro.chamadas.length, 1);
+  const outroId = outro.chamadas[0][3].eventID;
+  assert.match(outroId, /^[0-9a-f-]{36}$/i);
+  assert.notEqual(outroId, opcoes.eventID);
+});
+
+test("Lead preserva a navegação de cliques modificados, alvo externo e download", () => {
+  for (const opcoes of [
+    { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true },
+    { tipo: "auxclick", button: 1 }, { detail: 0 }, { target: "_blank" }, { download: true },
+  ]) {
+    const pixel = carregarPixel();
+    assert.equal(pixel.clicar(opcoes).defaultPrevented, false, JSON.stringify(opcoes));
+    assert.equal(pixel.navegacoes.length, 1);
+    assert.equal(pixel.agendadas.length, 0);
+    assert.equal(pixel.chamadas.length, 1);
+    assert.equal(pixel.chamadas[0][1], "Lead");
+    pixel.clicar();
+    assert.equal(pixel.chamadas.length, 1);
+  }
+  const comBase = carregarPixel({ baseTarget: "_blank" });
+  assert.equal(comBase.clicar().defaultPrevented, false);
+  assert.equal(comBase.agendadas.length, 0);
+
+  const semBiblioteca = carregarPixel({ pronto: false });
+  assert.equal(semBiblioteca.clicar().defaultPrevented, false);
+  assert.equal(semBiblioteca.agendadas.length, 0);
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { getDb, getConfigOperacao, gerarId, type Oferta } from "@/lib/db";
 import { formatarMoeda } from "@/lib/afiliado";
 import { getDbV3 } from "@/lib/db-v3";
@@ -14,18 +15,19 @@ export type LandingPage = {
 
 export function getLandingDb() {
   const db = getDb();
-  const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'landing_pages'").get();
-  db.exec(`CREATE TABLE IF NOT EXISTS landing_pages (
-    id TEXT PRIMARY KEY, nome TEXT NOT NULL, html TEXT NOT NULL, ativa INTEGER NOT NULL DEFAULT 0,
-    whatsapp_ativo INTEGER NOT NULL DEFAULT 0, whatsapp_modo TEXT NOT NULL DEFAULT 'manual',
-    whatsapp_link TEXT NOT NULL DEFAULT '', cascata_slug TEXT NOT NULL DEFAULT '',
-    telegram_ativo INTEGER NOT NULL DEFAULT 0, telegram_link TEXT NOT NULL DEFAULT '',
-    cliques_whatsapp INTEGER NOT NULL DEFAULT 0, cliques_telegram INTEGER NOT NULL DEFAULT 0,
-    criado_em TEXT NOT NULL, atualizado_em TEXT NOT NULL
-  )`);
-  if (!tableExists) {
-    db.exec("BEGIN IMMEDIATE");
-    try {
+  const tabelaExiste = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'landing_pages'");
+  if (tabelaExiste.get()) return db;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (!tabelaExiste.get()) {
+      db.exec(`CREATE TABLE landing_pages (
+        id TEXT PRIMARY KEY, nome TEXT NOT NULL, html TEXT NOT NULL, ativa INTEGER NOT NULL DEFAULT 0,
+        whatsapp_ativo INTEGER NOT NULL DEFAULT 0, whatsapp_modo TEXT NOT NULL DEFAULT 'manual',
+        whatsapp_link TEXT NOT NULL DEFAULT '', cascata_slug TEXT NOT NULL DEFAULT '',
+        telegram_ativo INTEGER NOT NULL DEFAULT 0, telegram_link TEXT NOT NULL DEFAULT '',
+        cliques_whatsapp INTEGER NOT NULL DEFAULT 0, cliques_telegram INTEGER NOT NULL DEFAULT 0,
+        criado_em TEXT NOT NULL, atualizado_em TEXT NOT NULL
+      )`);
       const now = new Date().toISOString();
       const insert = db.prepare(
         "INSERT INTO landing_pages (id,nome,html,ativa,whatsapp_ativo,whatsapp_modo,whatsapp_link,criado_em,atualizado_em) VALUES (?,?,?,?,?,?,?,?,?)"
@@ -44,8 +46,11 @@ export function getLandingDb() {
           now
         );
       }
-      db.exec("COMMIT");
-    } catch (error) { db.exec("ROLLBACK"); throw error; }
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
   return db;
 }
@@ -102,18 +107,23 @@ export function htmlOfertasLanding(ofertas: OfertaLanding[]) {
     `<div class="po-ofertas"><p>Últimas ofertas enviadas no grupo</p>${cartoes}</div>`;
 }
 
-export function renderLanding(html: string, page: LandingPage, ofertas: OfertaLanding[] = ofertasRecentesLanding()) {
+export function renderLanding(
+  html: string,
+  page: LandingPage,
+  ofertas: OfertaLanding[] = ofertasRecentesLanding(),
+  utms?: URLSearchParams
+) {
   const config = getConfigOperacao();
-  const whatsapp = page.whatsapp_ativo ? "/lp/ir/whatsapp" : "";
-  const telegram = page.telegram_ativo ? "/lp/ir/telegram" : "";
+  const query = utms?.toString();
+  const sufixo = query ? `?${query}` : "";
   const values: Record<string, string> = {
     nome: config.nome_vitrine?.trim() || "Promo Ninja",
     subtitulo: config.subtitulo_vitrine?.trim() || "Ofertas rápidas. Economia sempre.",
     // Sempre a logo estática: a configurada (PNG base64) deixava a página com ~550 KB.
     logo: "/logos/promo-ninja.webp",
     arroba: config.arroba_marca?.trim() || "@promoninja",
-    whatsapp_link: whatsapp,
-    telegram_link: telegram,
+    whatsapp_link: page.whatsapp_ativo ? `/lp/ir/whatsapp${sufixo}` : "",
+    telegram_link: page.telegram_ativo ? `/lp/ir/telegram${sufixo}` : "",
     vitrine_link: "/vitrine",
     ano: String(new Date().getFullYear()),
   };
@@ -139,16 +149,51 @@ function escapeHtml(value: string) {
 
 // Meta Pixel (dataset "Promo Ninja - LP"). Só a /lp pública chama isto: a prévia do editor não conta PageView.
 const META_PIXEL_ID = "29885800564444230";
-const META_PIXEL = `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');` +
-  `fbq('init','${META_PIXEL_ID}');fbq('track','PageView');` +
-  // Lead só no CTA do WhatsApp; espera ~180ms para o evento sair antes de navegar. Sem fbq ou com modificador/meio, clique normal.
-  `document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href="/lp/ir/whatsapp"]');` +
-  `if(!a||typeof fbq!=='function'||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;` +
-  `e.preventDefault();try{fbq('track','Lead',{content_name:'Promo Ninja WhatsApp'})}catch(x){}setTimeout(function(){location.href=a.href},180)});</script>` +
-  `<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=${META_PIXEL_ID}&amp;ev=PageView&amp;noscript=1"/></noscript>`;
-
 export function comMetaPixel(html: string) {
-  return html.includes("</head>") ? html.replace("</head>", () => META_PIXEL + "</head>") : META_PIXEL + html;
+  const eventId = randomUUID();
+  const pixel = `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');` +
+    `fbq('init','${META_PIXEL_ID}');fbq('track','PageView');` +
+    `
+    (function () {
+      let enviado = false;
+      let aguardando = false;
+
+      function lead(e) {
+        if (e.defaultPrevented || !e.target.closest) return;
+        const a = e.target.closest('a[href="/lp/ir/whatsapp"]') || e.target.closest('a[href^="/lp/ir/whatsapp?"]');
+        if (!a) return;
+
+        const alvo = a.target || document.querySelector("base[target]")?.target || "_self";
+        const cliqueNormal = e.button === 0 && e.detail > 0 &&
+          !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey &&
+          alvo.toLowerCase() === "_self" && !a.hasAttribute("download");
+
+        if (aguardando) {
+          if (cliqueNormal) e.preventDefault();
+          return;
+        }
+        // O bootstrap define fbq.loaded antes de fbevents.js; callMethod só existe com a biblioteca pronta.
+        if (enviado || typeof window.fbq?.callMethod !== "function") return;
+        enviado = true;
+        try {
+          fbq('track','Lead',{content_name:'Promo Ninja WhatsApp'},{eventID:'${eventId}'});
+        } catch {
+          return;
+        }
+        if (!cliqueNormal) return;
+        e.preventDefault();
+        aguardando = true;
+        setTimeout(function () {
+          aguardando = false;
+          a.click();
+        }, 250);
+      }
+
+      document.addEventListener("click", lead);
+      document.addEventListener("auxclick", function (e) { if (e.button === 1) lead(e); });
+    })();</script>` +
+    `<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=${META_PIXEL_ID}&amp;ev=PageView&amp;noscript=1"/></noscript>`;
+  return html.includes("</head>") ? html.replace("</head>", () => pixel + "</head>") : pixel + html;
 }
 
 export function campanhasCascata() {

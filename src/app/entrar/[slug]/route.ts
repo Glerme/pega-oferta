@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
-import { gerarId } from "@/lib/db";
+import { registrarCliqueCascata } from "@/lib/ad-analytics";
 import { getDbV3, type GrupoCascata } from "@/lib/db-v3";
+import { dimensoesUtm, parametrosUtm, repassarUtms } from "@/lib/utm";
 
 export async function GET(
   req: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
-  const { searchParams } = new URL(req.url);
-  const utmSource = (searchParams.get("utm_source") || "direto").slice(0, 40);
-
   const db = getDbV3();
   const grupos = db
     .prepare(
@@ -26,12 +24,8 @@ export async function GET(
     grupos.find((g) => g.membros_atuais < g.limite_membros) ||
     grupos[grupos.length - 1]!;
 
-  db.prepare("UPDATE grupos_cascata SET cliques = cliques + 1 WHERE id = ?").run(
-    escolhido.id
-  );
-  db.prepare(
-    "INSERT INTO cliques_cascata (id, campanha_slug, grupo_id, utm_source, criado_em) VALUES (?, ?, ?, ?, ?)"
-  ).run(gerarId("clq"), slug, escolhido.id, utmSource, new Date().toISOString());
-
-  return NextResponse.redirect(escolhido.link_convite, { status: 302 });
+  const utms = parametrosUtm(new URL(req.url).searchParams);
+  const convite = repassarUtms(new URL(escolhido.link_convite), utms);
+  if (req.method === "GET") registrarCliqueCascata(slug, escolhido.id, dimensoesUtm(utms));
+  return NextResponse.redirect(convite, { status: 302, headers: { "Cache-Control": "no-store" } });
 }
