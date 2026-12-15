@@ -611,6 +611,20 @@ async function conectarInstancia(id = "principal", nome?: string) {
 
     s.ev.on("creds.update", saveCreds);
 
+    s.ev.on("group-participants.update", ({ id, action, participants }) => {
+      if (inst.sock !== s || !isJidGroup(id) || (action !== "add" && action !== "remove") || !participants.length) return;
+      // Só o tamanho da lista sai do serviço. Sem retry: o painel pode ter gravado antes de a resposta se perder.
+      fetch(`${APP_URL}/api/v1/analytics`, {
+        method: "POST",
+        headers: CABECALHOS_PAINEL,
+        body: JSON.stringify({ group_jid: id, acao: action, quantidade: participants.length }),
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      }).then((res) => {
+        if (!res.ok) console.error(`[analytics] Falha ao registrar alterações de grupo: HTTP ${res.status}`);
+      }).catch(() => console.error("[analytics] Falha ao registrar alterações de grupo: painel indisponível"));
+    });
+
     s.ev.on("connection.update", async (u) => {
       if (inst.sock !== s) return;
       if (u.qr) {
