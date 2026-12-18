@@ -18,6 +18,7 @@ import fs from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 const raiz = ${JSON.stringify(path.resolve(import.meta.dirname, ".."))};
 export async function resolve(spec, ctx, next) {
+  if (spec === "next/server") return next("next/server.js", ctx);
   let alvo = spec.startsWith("@/") ? raiz + "/src/" + spec.slice(2) : spec.startsWith(".") && ctx.parentURL?.startsWith("file:") ? new URL(spec, ctx.parentURL).pathname : null;
   if (alvo) for (const c of [alvo, alvo + ".ts"]) if (fs.existsSync(c) && fs.statSync(c).isFile()) return next(pathToFileURL(c).href, ctx);
   return next(spec, ctx);
@@ -27,6 +28,7 @@ export async function resolve(spec, ctx, next) {
 const { renderLanding, htmlOfertasLanding, ofertasRecentesLanding, comMetaPixel } = await import("../src/lib/landing.ts");
 const { TEMPLATES_LANDING } = await import("../src/lib/landing-templates.ts");
 const { salvarConfigOperacao, getDb } = await import("../src/lib/db.ts");
+const { POST: previaLanding } = await import("../src/app/api/landing/preview/route.ts");
 
 // Fecha o banco temporário e apaga só o diretório criado acima.
 after(() => {
@@ -113,30 +115,118 @@ test("com nome_produto existente, usa o nome quando preenchido e cai para titulo
   assert.deepEqual(ofertasRecentesLanding().map((o) => o.nome), ["Tênis Nike Revolution", "meio"]);
 });
 
-test("Meta Pixel entra uma vez no <head> com PageView", () => {
-  const out = comMetaPixel(renderLanding(salvo, { whatsapp_ativo: 1, telegram_ativo: 1 }, []));
+const origemPixel = "https://ofertas.glerme.com";
+const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const headersCaddy = {
+  host: "ofertas.glerme.com",
+  "x-forwarded-host": "ofertas.glerme.com",
+  "x-forwarded-proto": "https",
+};
+
+function renderizarPixel(html, {
+  ambiente = "production",
+  url = "http://127.0.0.1:3000/lp",
+  headers = headersCaddy,
+} = {}) {
+  const anterior = process.env.NODE_ENV;
+  process.env.NODE_ENV = ambiente;
+  try {
+    return comMetaPixel(html, new Request(url, { headers }));
+  } finally {
+    if (anterior === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = anterior;
+  }
+}
+
+test("Meta Pixel e noscript entram uma vez em HTTPS de produção, mesmo com URL interna", () => {
+  const out = renderizarPixel(renderLanding(salvo, { whatsapp_ativo: 1, telegram_ativo: 1 }, []));
   const head = out.slice(0, out.indexOf("</head>"));
-  assert.equal(out.split("fbq('init','29885800564444230')").length, 2);
-  assert.ok(head.includes("fbq('track','PageView')") && head.includes("tr?id=29885800564444230&amp;ev=PageView"));
+  assert.equal(out.match(/connect\.facebook\.net\/en_US\/fbevents\.js/g)?.length, 1);
+  assert.equal(head.match(/fbq\('init','29885800564444230'\)/g)?.length, 1);
+  const pageView = head.match(/fbq\('track','PageView',\{\},\{eventID:'([^']+)'\}\)/g);
+  assert.equal(pageView?.length, 1);
+  const id = pageView[0].match(/eventID:'([^']+)'/)[1];
+  assert.match(id, uuidV4);
+  assert.equal(head.split(`tr?id=29885800564444230&amp;ev=PageView&amp;eid=${id}&amp;noscript=1`).length, 2);
   assert.ok(out.length < 9000, `HTML com ${out.length} bytes`);
 });
 
-function carregarPixel({ pronto = true, baseTarget } = {}) {
-  const html = comMetaPixel("<head></head>");
+test("Meta Pixel só é renderizado com ambiente, Host e protocolo autorizados", () => {
+  const html = "<head></head>";
+  const canonica = `${origemPixel}/lp`;
+  assert.notEqual(renderizarPixel(html, { url: canonica, headers: { host: "OFERTAS.GLERME.COM:443" } }), html);
+  for (const opcoes of [
+    { ambiente: "development" },
+    { ambiente: "test" },
+    { headers: { host: "ofertas.glerme.com" } },
+    { url: canonica, headers: {} },
+    { headers: { ...headersCaddy, host: "localhost:3000" } },
+    { headers: { ...headersCaddy, host: "ofertas.glerme.com:8443" } },
+    { headers: { ...headersCaddy, host: "ofertas.glerme.com.example.org" } },
+    { headers: { ...headersCaddy, "x-forwarded-host": "outro.example" } },
+    { headers: { ...headersCaddy, "x-forwarded-host": "ofertas.glerme.com, outro.example" } },
+    { url: canonica, headers: { ...headersCaddy, "x-forwarded-proto": "http" } },
+    { url: canonica, headers: { ...headersCaddy, "x-forwarded-proto": "https, http" } },
+    { url: canonica, headers: { ...headersCaddy, "x-forwarded-proto": "nothttps" } },
+  ]) {
+    assert.equal(renderizarPixel(html, opcoes), html, JSON.stringify(opcoes));
+  }
+});
+
+const pixelLegado = fs.readFileSync(new URL("./fixtures/landing-pixel-legado.html", import.meta.url), "utf8").trimEnd();
+const htmlDoUsuario = '<!doctype html><html><head>' +
+  '<script>window.exemplo = "https://connect.facebook.net/en_US/fbevents.js"; window.fbq?.("init", "29885800564444230");</script>' +
+  '<noscript><img src="https://www.facebook.com/tr?id=29885800564444230&amp;ev=PageView&amp;noscript=1" alt="Legado do usuário"></noscript>' +
+  '</head><body><a href="/lp/ir/whatsapp?utm_source=meta">Grupo</a></body></html>';
+
+function reimportarHtml() {
+  const atual = renderizarPixel("<head></head>").slice("<head>".length, -"</head>".length);
+  return htmlDoUsuario.replace("</head>", () => pixelLegado.replaceAll("\n", "\r\n") + atual + atual + "</head>");
+}
+
+test("reimportar HTML com versões legadas e atuais deixa apenas o Pixel novo em produção", () => {
+  const html = renderLanding(reimportarHtml(), page, []);
+  assert.equal(html, htmlDoUsuario);
+  const producao = renderizarPixel(html);
+  assert.equal(producao.match(/fbq\('track','PageView',/g)?.length, 1);
+  assert.equal(producao.match(/fbq\('track','Lead',/g)?.length, 1);
+  assert.equal(producao.match(/amp;eid=/g)?.length, 1);
+  assert.doesNotMatch(producao, /e910759d-3bc7-4547-a7a4-2aa38eda4f17/);
+  assert.equal(renderLanding(producao, page, []), htmlDoUsuario);
+  assert.equal(renderizarPixel(html, { ambiente: "development" }), htmlDoUsuario);
+});
+
+test("prévia de HTML reimportado remove os Pixels do app e mantém o HTML próprio do editor", async () => {
+  const resposta = await previaLanding(new Request("http://localhost/api/landing/preview", {
+    method: "POST",
+    body: JSON.stringify({ html: reimportarHtml(), whatsapp_ativo: true }),
+  }));
+  assert.equal(resposta.status, 200);
+  assert.equal((await resposta.json()).html, htmlDoUsuario.replace("/lp/ir/", "#"));
+});
+
+function carregarPixel({ pronto = true, baseTarget, url = `${origemPixel}/lp` } = {}) {
+  const html = renderizarPixel("<head></head>");
   const escutas = new Map();
   const chamadas = [];
   const agendadas = [];
   const navegacoes = [];
+  const scripts = [];
   const documento = {
     addEventListener: (tipo, funcao) => escutas.set(tipo, funcao),
     createElement: () => ({}),
-    getElementsByTagName: () => [{ parentNode: { insertBefore() {} } }],
+    getElementsByTagName: () => [{ parentNode: { insertBefore: (script) => scripts.push(script.src) } }],
     querySelector: (seletor) => seletor === "base[target]" && baseTarget ? { target: baseTarget } : null,
   };
-  const janela = { document: documento, setTimeout: (funcao) => agendadas.push(funcao) };
+  const janela = {
+    document: documento,
+    location: new URL(url),
+    origin: "null",
+    setTimeout: (funcao) => agendadas.push(funcao),
+  };
   janela.window = janela;
   runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], janela);
-  if (pronto) janela.fbq.callMethod = (...args) => chamadas.push(args);
+  if (pronto && janela.fbq) janela.fbq.callMethod = (...args) => chamadas.push(args);
 
   function clicar({
     href = "/lp/ir/whatsapp?utm_source=meta&utm_content=video",
@@ -170,12 +260,32 @@ function carregarPixel({ pronto = true, baseTarget } = {}) {
     return evento;
   }
 
-  return { clicar, chamadas, agendadas, navegacoes };
+  return { clicar, chamadas, agendadas, navegacoes, scripts, escutas, fbq: janela.fbq };
 }
+
+test("HTML copiado com JS ativo não inicializa o Pixel nem intercepta o CTA", () => {
+  for (const url of [
+    "file:///tmp/copia.html",
+    "http://ofertas.glerme.com/lp",
+    "https://outro.example/lp",
+    `${origemPixel}/copia.html?utm_source=meta`,
+    `${origemPixel}/lp/ir/whatsapp`,
+    `${origemPixel}/lp/?utm_source=meta`,
+    `${origemPixel}:8443/lp`,
+    `blob:${origemPixel}/copia.html`,
+  ]) {
+    const pixel = carregarPixel({ url });
+    assert.equal(pixel.fbq, undefined, url);
+    assert.deepEqual(pixel.scripts, [], url);
+    assert.equal(pixel.escutas.size, 0, url);
+    assert.equal(pixel.clicar().defaultPrevented, false, url);
+    assert.equal(pixel.navegacoes.length, 1, url);
+  }
+});
 
 test("Lead usa um eventID por carregamento e dispara uma vez para o CTA com UTM", () => {
   const href = "/lp/ir/whatsapp?utm_source=meta&utm_content=video";
-  const pixel = carregarPixel();
+  const pixel = carregarPixel({ url: `${origemPixel}/lp?utm_source=meta&utm_content=video` });
   assert.equal(pixel.clicar({ href: "/lp/ir/telegram?utm_source=meta" }).defaultPrevented, false);
   assert.deepEqual(pixel.chamadas, []);
 
@@ -190,14 +300,20 @@ test("Lead usa um eventID por carregamento e dispara uma vez para o CTA com UTM"
   const [tipo, evento, , opcoes] = pixel.chamadas[0];
   assert.equal(tipo, "track");
   assert.equal(evento, "Lead");
-  assert.match(opcoes.eventID, /^[0-9a-f-]{36}$/i);
+  assert.match(opcoes.eventID, uuidV4);
+  const pageView = pixel.fbq.queue.filter(([, evento]) => evento === "PageView");
+  assert.equal(pageView.length, 1);
+  const pageViewId = pageView[0][3].eventID;
+  assert.match(pageViewId, uuidV4);
+  assert.notEqual(pageViewId, opcoes.eventID);
 
   const outro = carregarPixel();
   outro.clicar({ href: "/lp/ir/whatsapp" });
   assert.equal(outro.chamadas.length, 1);
   const outroId = outro.chamadas[0][3].eventID;
-  assert.match(outroId, /^[0-9a-f-]{36}$/i);
+  assert.match(outroId, uuidV4);
   assert.notEqual(outroId, opcoes.eventID);
+  assert.notEqual(outro.fbq.queue.find(([, evento]) => evento === "PageView")[3].eventID, pageViewId);
 });
 
 test("Lead preserva a navegação de cliques modificados, alvo externo e download", () => {
