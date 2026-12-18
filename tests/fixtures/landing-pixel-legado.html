@@ -1,0 +1,39 @@
+<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','29885800564444230');fbq('track','PageView');
+    (function () {
+      let enviado = false;
+      let aguardando = false;
+
+      function lead(e) {
+        if (e.defaultPrevented || !e.target.closest) return;
+        const a = e.target.closest('a[href="/lp/ir/whatsapp"]') || e.target.closest('a[href^="/lp/ir/whatsapp?"]');
+        if (!a) return;
+
+        const alvo = a.target || document.querySelector("base[target]")?.target || "_self";
+        const cliqueNormal = e.button === 0 && e.detail > 0 &&
+          !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey &&
+          alvo.toLowerCase() === "_self" && !a.hasAttribute("download");
+
+        if (aguardando) {
+          if (cliqueNormal) e.preventDefault();
+          return;
+        }
+        // O bootstrap define fbq.loaded antes de fbevents.js; callMethod só existe com a biblioteca pronta.
+        if (enviado || typeof window.fbq?.callMethod !== "function") return;
+        enviado = true;
+        try {
+          fbq('track','Lead',{content_name:'Promo Ninja WhatsApp'},{eventID:'e910759d-3bc7-4547-a7a4-2aa38eda4f17'});
+        } catch {
+          return;
+        }
+        if (!cliqueNormal) return;
+        e.preventDefault();
+        aguardando = true;
+        setTimeout(function () {
+          aguardando = false;
+          a.click();
+        }, 250);
+      }
+
+      document.addEventListener("click", lead);
+      document.addEventListener("auxclick", function (e) { if (e.button === 1) lead(e); });
+    })();</script><noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=29885800564444230&amp;ev=PageView&amp;noscript=1"/></noscript>

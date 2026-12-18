@@ -113,6 +113,7 @@ export function renderLanding(
   ofertas: OfertaLanding[] = ofertasRecentesLanding(),
   utms?: URLSearchParams
 ) {
+  html = semMetaPixelReimportado(html);
   const config = getConfigOperacao();
   const query = utms?.toString();
   const sufixo = query ? `?${query}` : "";
@@ -149,13 +150,41 @@ function escapeHtml(value: string) {
 
 // Meta Pixel (dataset "Promo Ninja - LP"). Só a /lp pública chama isto: a prévia do editor não conta PageView.
 const META_PIXEL_ID = "29885800564444230";
-export function comMetaPixel(html: string) {
-  const eventId = randomUUID();
-  const pixel = `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');` +
-    `fbq('init','${META_PIXEL_ID}');fbq('track','PageView');` +
-    `
-    (function () {
-      let enviado = false;
+const META_PIXEL_ORIGEM = "https://ofertas.glerme.com";
+const META_PIXEL_HOST = new URL(META_PIXEL_ORIGEM).host;
+const META_PIXEL_BOOTSTRAP = `!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');`;
+const META_PIXEL_INIT = `fbq('init','${META_PIXEL_ID}');`;
+
+function hostDoPixel(host: string | null) {
+  return host?.toLowerCase().replace(/:443$/, "") === META_PIXEL_HOST;
+}
+
+export function comMetaPixel(html: string, request: Request) {
+  if (process.env.NODE_ENV !== "production") return html;
+  // O Caddy preserva Host e sobrescreve X-Forwarded-Host e X-Forwarded-Proto.
+  // O upstream é interno, e o Next pode usar o endereço interno em request.url.
+  const host = request.headers.get("host");
+  const hostEncaminhado = request.headers.get("x-forwarded-host") ?? host;
+  const protocolo = request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol.slice(0, -1);
+  if (!hostDoPixel(host) || !hostDoPixel(hostEncaminhado) || protocolo !== "https") return html;
+
+  const pixel = markupMetaPixel(randomUUID(), randomUUID());
+  return html.includes("</head>") ? html.replace("</head>", () => pixel + "</head>") : pixel + html;
+}
+
+function markupMetaPixel(pageViewId: string, leadId: string) {
+  return `<script>(function () {
+      // location.origin reflete a URL mesmo com a origem opaca do sandbox da LP.
+      if (window.location.protocol !== "https:" || window.location.origin !== "${META_PIXEL_ORIGEM}" ||
+          window.location.pathname !== "/lp") return;
+      ${META_PIXEL_BOOTSTRAP}
+      ${META_PIXEL_INIT}
+      fbq('track','PageView',{},{eventID:'${pageViewId}'});
+${scriptLead(leadId)}${noscriptMetaPixel(pageViewId)}`;
+}
+
+function scriptLead(leadId: string) {
+  return `      let enviado = false;
       let aguardando = false;
 
       function lead(e) {
@@ -176,7 +205,7 @@ export function comMetaPixel(html: string) {
         if (enviado || typeof window.fbq?.callMethod !== "function") return;
         enviado = true;
         try {
-          fbq('track','Lead',{content_name:'Promo Ninja WhatsApp'},{eventID:'${eventId}'});
+          fbq('track','Lead',{content_name:'Promo Ninja WhatsApp'},{eventID:'${leadId}'});
         } catch {
           return;
         }
@@ -191,9 +220,37 @@ export function comMetaPixel(html: string) {
 
       document.addEventListener("click", lead);
       document.addEventListener("auxclick", function (e) { if (e.button === 1) lead(e); });
-    })();</script>` +
-    `<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=${META_PIXEL_ID}&amp;ev=PageView&amp;noscript=1"/></noscript>`;
-  return html.includes("</head>") ? html.replace("</head>", () => pixel + "</head>") : pixel + html;
+    })();</script>`;
+}
+
+function noscriptMetaPixel(pageViewId?: string) {
+  const eid = pageViewId ? `&amp;eid=${pageViewId}` : "";
+  return `<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=${META_PIXEL_ID}&amp;ev=PageView${eid}&amp;noscript=1"/></noscript>`;
+}
+
+// Exige o bloco emitido pelo app, com script e noscript juntos. Somente os UUIDs
+// e as quebras de linha do editor variam. O PageView atual tem o mesmo ID nos dois.
+const UUID_PAGE_VIEW = "UUID_PAGE_VIEW";
+const UUID_LEAD = "UUID_LEAD";
+const UUID_V4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+
+const pixelLegado = `<script>${META_PIXEL_BOOTSTRAP}${META_PIXEL_INIT}fbq('track','PageView');
+    (function () {
+${scriptLead(UUID_LEAD)}${noscriptMetaPixel()}`;
+
+const assinaturasMetaPixel = [
+  pixelLegado,
+  markupMetaPixel(UUID_PAGE_VIEW, UUID_LEAD),
+].map((markup) => new RegExp(markup
+  .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  .replaceAll("\n", "\\r?\\n")
+  .replace(UUID_PAGE_VIEW, `(${UUID_V4})`)
+  .replace(UUID_PAGE_VIEW, "\\1")
+  .replace(UUID_LEAD, UUID_V4), "g"));
+
+function semMetaPixelReimportado(html: string) {
+  for (const assinatura of assinaturasMetaPixel) html = html.replace(assinatura, "");
+  return html;
 }
 
 export function campanhasCascata() {
