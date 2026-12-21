@@ -327,7 +327,7 @@ Cole em **Contas de Afiliado**. Não sabe qual é a sua? Gere um link no portal 
 | `GET` / `POST` | `/api/v1/cupons` | lista ou cadastra cupons no Radar |
 
 O GET autenticado de grupos traz `grupos_configurados` com nichos, `palavras_incluir`,
-`palavras_excluir`, `categorias_ids`, `exige_tema_pokemon`, lojas, preços e desconto.
+`palavras_excluir`, `categorias_ids`, lojas, preços e desconto.
 `categorias_personalizadas` é o catálogo da instalação, com `id`, `nome` e `palavras`.
 Os campos `instancias` e `grupos` continuam trazendo os dados do serviço de WhatsApp.
 
