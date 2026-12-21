@@ -1,0 +1,12 @@
+[
+  { "id": "cartas-pokemon", "titulo": "ETB de cartas Pokémon TCG", "tema": true },
+  { "id": "jogo-pokemon", "titulo": "Jogo Nintendo Switch Pokémon Legends", "tema": true },
+  { "id": "manga-pokemon", "titulo": "Mangá Pokémon Adventures", "tema": true },
+  { "id": "pelucia-pokemon", "titulo": "Pelúcia oficial Pikachu", "tema": true },
+  { "id": "brinquedo-pokemon", "titulo": "Brinquedo Pokébola de montar", "tema": true },
+  { "id": "licenciado-pokemon", "titulo": "Mochila licenciada Pokémon-Pikachu", "tema": true },
+  { "id": "magic", "titulo": "Booster Magic: The Gathering TCG", "tema": false },
+  { "id": "barbie", "titulo": "Boneca Barbie Fashionista", "tema": false },
+  { "id": "tcg", "titulo": "Kit de cartas TCG com deck e booster", "tema": false },
+  { "id": "falso-pokemon", "titulo": "Jogo Pokémonista", "tema": false }
+]

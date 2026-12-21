@@ -1,6 +1,9 @@
 import { gerarId, getConfigOperacao, expirarOfertasAntigas } from "./db";
 import { getDbV4, salvarConfigAutomacao } from "./db-v4";
-import { FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, lerListaNichos } from "./nichos";
+import {
+  FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
+  ehGrupoGramaAltaPokemon, excluiCarroMoto, lerListaNichos, lerPalavrasNicho, MOTIVO_TEMA_POKEMON, temTemaPokemon,
+} from "./nichos";
 import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MSG_OFERTA_SEM_IMAGEM } from "./disparador";
 import { notaOferta, type DadosNota } from "./nota-oferta";
 import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
@@ -19,6 +22,10 @@ export interface GrupoAuto {
   nome: string;
   instancia: string;
   nichos: string[];
+  palavras_incluir: string[];
+  palavras_excluir: string[];
+  categorias_ids: string[];
+  exige_tema_pokemon: boolean;
   modo: ModoGrupo;
   desconto_min: number;
   /** Quantas ofertas manda por vez. */
@@ -40,6 +47,9 @@ interface LinhaGrupo {
   nome: string;
   instancia: string;
   nichos: string;
+  palavras_incluir: string;
+  palavras_excluir: string;
+  categorias_ids: string;
   modo: string;
   desconto_min: number;
   por_ciclo: number;
@@ -57,6 +67,12 @@ export type StatusNaEsteira = "fila" | "enviada" | "descartada";
 
 let pronto = false;
 
+export interface CategoriaGrupo {
+  id: string;
+  nome: string;
+  palavras: string[];
+}
+
 export function getDbGrupos() {
   const db = getDbV4();
   if (pronto) return db;
@@ -71,6 +87,11 @@ export function getDbGrupos() {
       ativo INTEGER NOT NULL DEFAULT 1,
       criado_em TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS categorias_grupo (
+      id TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      palavras TEXT NOT NULL
+    );
   `);
   for (const sql of [
     "ALTER TABLE ofertas ADD COLUMN nichos TEXT",
@@ -80,6 +101,9 @@ export function getDbGrupos() {
     "ALTER TABLE grupos_auto ADD COLUMN preco_max REAL NOT NULL DEFAULT 0",
     "ALTER TABLE grupos_auto ADD COLUMN intervalo_envio_min INTEGER NOT NULL DEFAULT 5",
     "ALTER TABLE grupos_auto ADD COLUMN ultimo_envio TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE grupos_auto ADD COLUMN palavras_incluir TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE grupos_auto ADD COLUMN palavras_excluir TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE grupos_auto ADD COLUMN categorias_ids TEXT NOT NULL DEFAULT ''",
   ]) {
     try {
       db.exec(sql);
@@ -116,10 +140,46 @@ export function getDbGrupos() {
   // Modos antigos ("com seguranca" / "total") viram automatico, com os mesmos ajustes
   db.exec("UPDATE grupos_auto SET modo = 'auto' WHERE modo IN ('seguro', 'total')");
   migrarDestinosAntigos(db);
+  const chavePokemon = "esteira_grama_alta_pokemon_v1";
+  if (!db.prepare("SELECT 1 FROM configuracoes WHERE chave = ?").get(chavePokemon)) {
+    const grupos = db.prepare("SELECT jid, nome FROM grupos_auto").all() as Array<{ jid: string; nome: string }>;
+    for (const grupo of grupos) {
+      if (ehGrupoGramaAltaPokemon(grupo.nome)) limparTriagemAutomatica(db, grupo.jid);
+    }
+    db.prepare("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES (?, 'true')").run(chavePokemon);
+  }
+  corrigirNichosCarroMotoUmaVez(db);
   pronto = true;
   ligarFontesDeNichoUmaVez(db);
   reclassificarNichosNovosUmaVez(db);
   return db;
+}
+
+function corrigirNichosCarroMotoUmaVez(db: ReturnType<typeof getDbV4>) {
+  const chave = "nichos_carro_moto_v3";
+  if (db.prepare("SELECT 1 FROM configuracoes WHERE chave = ?").get(chave)) return;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const classificadas = db.prepare(
+      "SELECT id, titulo, nichos FROM ofertas WHERE instr(',' || nichos || ',', ',auto,') > 0"
+    ).all() as Array<{ id: string; titulo: string; nichos: string }>;
+    const corrigir = db.prepare("UPDATE ofertas SET nichos = ? WHERE id = ?");
+    const retirarDaTriagem = db.prepare(
+      `DELETE FROM grupo_esteira
+       WHERE oferta_id = ? AND status IN ('fila', 'descartada') AND manual = 0
+         AND jid IN (SELECT jid FROM grupos_auto WHERE instr(',' || nichos || ',', ',auto,') > 0)`
+    );
+    for (const oferta of classificadas) {
+      if (!excluiCarroMoto(compararPalavrasNicho(oferta.titulo))) continue;
+      corrigir.run(oferta.nichos.split(",").filter((id) => id !== "auto").join(","), oferta.id);
+      retirarDaTriagem.run(oferta.id);
+    }
+    db.prepare("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES (?, 'true')").run(chave);
+    db.exec("COMMIT");
+  } catch (erro) {
+    db.exec("ROLLBACK");
+    throw erro;
+  }
 }
 
 /**
@@ -223,6 +283,10 @@ function paraGrupo(l: LinhaGrupo): GrupoAuto {
     nome: l.nome,
     instancia: l.instancia,
     nichos: lerListaNichos(l.nichos),
+    palavras_incluir: lerPalavrasNicho(l.palavras_incluir),
+    palavras_excluir: lerPalavrasNicho(l.palavras_excluir),
+    categorias_ids: l.categorias_ids.split(",").filter(Boolean),
+    exige_tema_pokemon: ehGrupoGramaAltaPokemon(l.nome),
     modo: l.modo === "auto" ? "auto" : "manual",
     desconto_min: Number(l.desconto_min) || 0,
     por_ciclo: Math.max(1, Number(l.por_ciclo) || 1),
@@ -234,6 +298,16 @@ function paraGrupo(l: LinhaGrupo): GrupoAuto {
     ultimo_envio: l.ultimo_envio || "",
     criado_em: l.criado_em,
   };
+}
+
+export function listarCategoriasGrupo(): CategoriaGrupo[] {
+  const linhas = getDbGrupos().prepare("SELECT id, nome, palavras FROM categorias_grupo ORDER BY nome, id").all() as
+    Array<{ id: string; nome: string; palavras: string }>;
+  return linhas.map((linha) => ({ ...linha, palavras: lerPalavrasNicho(linha.palavras) }));
+}
+
+function limparTriagemAutomatica(db: ReturnType<typeof getDbV4>, jid: string) {
+  db.prepare("DELETE FROM grupo_esteira WHERE jid = ? AND status IN ('fila', 'descartada') AND manual = 0").run(jid);
 }
 
 export function listarGrupos(): GrupoAuto[] {
@@ -248,11 +322,15 @@ function grupoPorJid(jid: string): GrupoAuto | null {
 
 export function adicionarGrupo(jid: string, nome: string, instancia: string): GrupoAuto {
   const db = getDbGrupos();
+  const anterior = grupoPorJid(jid);
   db.prepare(
     `INSERT INTO grupos_auto (jid, nome, instancia, nichos, modo, desconto_min, ativo, criado_em)
      VALUES (?, ?, ?, '', 'manual', 0, 1, ?)
      ON CONFLICT(jid) DO UPDATE SET nome = excluded.nome, instancia = excluded.instancia, ativo = 1`
   ).run(jid, nome.slice(0, 120), instancia.slice(0, 80), new Date().toISOString());
+  if (anterior && anterior.exige_tema_pokemon !== ehGrupoGramaAltaPokemon(nome.slice(0, 120))) {
+    limparTriagemAutomatica(db, jid);
+  }
   // Grupo conectado = a busca automatica precisa estar ligada para a esteira dele encher
   salvarConfigAutomacao({ ativo: true, coletar_rss: true });
   triarGrupo(jid);
@@ -267,6 +345,9 @@ export function atualizarGrupo(
       | "nome"
       | "instancia"
       | "nichos"
+      | "palavras_incluir"
+      | "palavras_excluir"
+      | "categorias_ids"
       | "modo"
       | "desconto_min"
       | "por_ciclo"
@@ -276,7 +357,8 @@ export function atualizarGrupo(
       | "preco_max"
       | "ativo"
     >
-  >
+  >,
+  novaCategoria?: Omit<CategoriaGrupo, "id">
 ): GrupoAuto | null {
   const db = getDbGrupos();
   const atual = grupoPorJid(jid);
@@ -290,6 +372,9 @@ export function atualizarGrupo(
     nome: (parcial.nome ?? atual.nome).slice(0, 120),
     instancia: (parcial.instancia ?? atual.instancia).slice(0, 80),
     nichos: parcial.nichos !== undefined ? parcial.nichos.filter((n) => NICHOS_POR_ID.has(n)) : atual.nichos,
+    palavras_incluir: parcial.palavras_incluir ?? atual.palavras_incluir,
+    palavras_excluir: parcial.palavras_excluir ?? atual.palavras_excluir,
+    categorias_ids: parcial.categorias_ids ?? atual.categorias_ids,
     modo: parcial.modo === "auto" || parcial.modo === "manual" ? parcial.modo : atual.modo,
     desconto_min: Math.round(num(parcial.desconto_min ?? atual.desconto_min, atual.desconto_min)),
     por_ciclo: Math.max(1, Math.round(num(parcial.por_ciclo ?? atual.por_ciclo, atual.por_ciclo))),
@@ -302,34 +387,51 @@ export function atualizarGrupo(
     preco_max: num(parcial.preco_max ?? atual.preco_max, atual.preco_max),
     ativo: parcial.ativo !== undefined ? parcial.ativo : atual.ativo,
   };
-  db.prepare(
-    `UPDATE grupos_auto SET nome = ?, instancia = ?, nichos = ?, modo = ?, desconto_min = ?, por_ciclo = ?,
-       intervalo_envio_min = ?, lojas = ?, preco_min = ?, preco_max = ?, ativo = ? WHERE jid = ?`
-  ).run(
-    novo.nome,
-    novo.instancia,
-    novo.nichos.join(","),
-    novo.modo,
-    novo.desconto_min,
-    novo.por_ciclo,
-    novo.intervalo_envio_min,
-    novo.lojas.join(","),
-    novo.preco_min,
-    novo.preco_max,
-    Number(novo.ativo),
-    jid
-  );
-  if (parcial.nichos !== undefined) ligarFontesDosNichos(novo.nichos);
-  // Mudou o filtro: a esteira do grupo e refeita na hora (o que voce mexeu na mao fica)
-  const mudouFiltro = ["nichos", "desconto_min", "lojas", "preco_min", "preco_max"].some(
-    (k) => (parcial as Record<string, unknown>)[k] !== undefined
-  );
-  if (mudouFiltro) {
-    db.prepare("DELETE FROM grupo_esteira WHERE jid = ? AND status IN ('fila', 'descartada') AND manual = 0").run(jid);
+  novo.exige_tema_pokemon = ehGrupoGramaAltaPokemon(novo.nome);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (novaCategoria) {
+      const id = gerarId("cat");
+      db.prepare("INSERT INTO categorias_grupo (id, nome, palavras) VALUES (?, ?, ?)")
+        .run(id, novaCategoria.nome, novaCategoria.palavras.join("\n"));
+      novo.categorias_ids = [...novo.categorias_ids, id];
+    }
+    db.prepare(
+      `UPDATE grupos_auto SET nome = ?, instancia = ?, nichos = ?, palavras_incluir = ?, palavras_excluir = ?,
+         categorias_ids = ?, modo = ?, desconto_min = ?, por_ciclo = ?, intervalo_envio_min = ?, lojas = ?,
+         preco_min = ?, preco_max = ?, ativo = ? WHERE jid = ?`
+    ).run(
+      novo.nome,
+      novo.instancia,
+      novo.nichos.join(","),
+      novo.palavras_incluir.join("\n"),
+      novo.palavras_excluir.join("\n"),
+      novo.categorias_ids.join(","),
+      novo.modo,
+      novo.desconto_min,
+      novo.por_ciclo,
+      novo.intervalo_envio_min,
+      novo.lojas.join(","),
+      novo.preco_min,
+      novo.preco_max,
+      Number(novo.ativo),
+      jid
+    );
+    const mudouNicho = novo.nichos.join(",") !== atual.nichos.join(",");
+    if (mudouNicho) ligarFontesDosNichos(novo.nichos);
+    if (mudouNicho || novaCategoria || novo.exige_tema_pokemon !== atual.exige_tema_pokemon ||
+      ["desconto_min", "lojas", "preco_min", "preco_max", "palavras_incluir", "palavras_excluir", "categorias_ids"]
+        .some((k) => parcial[k as keyof typeof parcial] !== undefined)) {
+      limparTriagemAutomatica(db, jid);
+    }
+    if (parcial.modo === "auto") salvarConfigAutomacao({ ativo: true, coletar_rss: true });
+    triarGrupo(jid);
+    db.exec("COMMIT");
+  } catch (erro) {
+    db.exec("ROLLBACK");
+    throw erro;
   }
-  if (novo.modo === "auto") salvarConfigAutomacao({ ativo: true, coletar_rss: true });
-  triarGrupo(jid);
-  return grupoPorJid(jid);
+  return novo;
 }
 
 export function removerGrupo(jid: string) {
@@ -378,9 +480,7 @@ export function classificarOfertasPendentes(): number {
     .all() as Array<{ id: string; titulo: string; nicho_fonte: string }>;
   const upd = db.prepare("UPDATE ofertas SET nichos = ? WHERE id = ?");
   for (const p of pendentes) {
-    const nichos = new Set(classificarNichos(p.titulo));
-    if (p.nicho_fonte) nichos.add(p.nicho_fonte);
-    upd.run(Array.from(nichos).join(","), p.id);
+    upd.run(classificarNichos(p.titulo, p.nicho_fonte).join(","), p.id);
   }
   return pendentes.length;
 }
@@ -415,15 +515,35 @@ export function ehDestinoRede(jid: string) {
   return jid.startsWith(PREFIXO_REDE);
 }
 
+function prepararFiltroGrupo(g: Pick<GrupoAuto, "palavras_incluir" | "palavras_excluir" | "categorias_ids" | "exige_tema_pokemon">) {
+  const inclusoes = compilarPalavrasNicho(g.palavras_incluir);
+  const exclusoes = compilarPalavrasNicho(g.palavras_excluir);
+  const categorias = g.categorias_ids.length
+    ? compilarPalavrasNicho(listarCategoriasGrupo().filter((c) => g.categorias_ids.includes(c.id)).flatMap((c) => c.palavras))
+    : [];
+  return { inclusoes, exclusoes, categorias, temaPokemon: g.exige_tema_pokemon, temCategorias: g.categorias_ids.length > 0 };
+}
+
 /** null = serve para o grupo. Texto = motivo do descarte. Nas outras redes vale tambem a nota minima. */
-export function motivoDescarte(g: GrupoAuto, o: OfertaTriagem, regras?: RegrasRedes): string | null {
+export function motivoDescarte(
+  g: Pick<GrupoAuto, "lojas" | "nichos" | "desconto_min" | "preco_min" | "preco_max">,
+  o: OfertaTriagem,
+  regras?: RegrasRedes,
+  filtro?: ReturnType<typeof prepararFiltroGrupo>
+): string | null {
+  const casa = compararPalavrasNicho(o.titulo);
+  if (filtro && casa(filtro.exclusoes)) return "Palavra excluída pelo grupo";
+  if (filtro?.temaPokemon && !temTemaPokemon(o.titulo)) return MOTIVO_TEMA_POKEMON;
   const loja = detectarLoja(o.url_afiliado || "");
   if (!linkDeLojaOficial(o.url_afiliado)) return "Sem link oficial de loja";
   if (g.lojas.length && !(g.lojas as string[]).includes(loja)) return `${NOME_LOJA[loja] || loja} desmarcada no grupo`;
-  if (g.nichos.length) {
+  if (g.nichos.length || filtro?.temCategorias) {
     const daOferta = (o.nichos || "").split(",").filter(Boolean);
-    if (!daOferta.some((n) => g.nichos.includes(n))) return "Fora do nicho do grupo";
+    if (!daOferta.some((n) => g.nichos.includes(n)) && !(filtro && casa(filtro.categorias))) {
+      return "Fora do nicho do grupo";
+    }
   }
+  if (filtro?.inclusoes.length && !casa(filtro.inclusoes)) return "Sem palavra de inclusão do grupo";
   if (!(o.preco > 0) && !o.cupom) return "Sem preço";
   const desconto = Number(o.desconto_pct) || 0;
   if (g.desconto_min > 0 && desconto < g.desconto_min) return `Desconto ${desconto}% (mínimo ${g.desconto_min}%)`;
@@ -459,6 +579,7 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
   );
   const agora = new Date().toISOString();
   const regras = ehDestinoRede(jid) ? lerRegrasRedes() : undefined;
+  const filtro = prepararFiltroGrupo(g);
   // Mesmo produto (mesmo titulo, outra oferta) ja saiu neste canal nos ultimos dias?
   const repetido = db.prepare(
     `SELECT 1 FROM envios e JOIN ofertas o2 ON o2.id = e.oferta_id
@@ -472,7 +593,7 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
       ins.run(jid, o.id, "enviada", "", agora, agora);
       continue;
     }
-    let motivo = motivoDescarte(g, o, regras);
+    let motivo = motivoDescarte(g, o, regras, filtro);
     if (!motivo && desdeRepetir && repetido.get(jid, desdeRepetir, o.titulo, o.id)) {
       motivo = `Já saiu neste canal nos últimos ${regras!.nao_repetir_dias} dias`;
     }
@@ -621,6 +742,10 @@ async function enviarUma(
     marcar("enviada");
     return { ok: true, parar: false, detalhe: r.detalhe };
   }
+  if (r.detalhe === MOTIVO_TEMA_POKEMON) {
+    marcar("descartada", r.detalhe);
+    return { ok: false, parar: false, detalhe: r.detalhe };
+  }
   if (r?.status === "erro" && /link oficial/i.test(r.detalhe)) {
     marcar("descartada", "Sem link oficial de loja");
     return { ok: false, parar: false, detalhe: r.detalhe };
@@ -701,8 +826,17 @@ export async function enviarDoGrupo(
   let enviadas = 0;
   let esperando = false;
   let detalhe = ids.length ? "" : "A fila desse grupo está vazia.";
+  const consultar = db.prepare("SELECT status FROM grupo_esteira WHERE jid = ? AND oferta_id = ?");
   for (const id of ids) {
-    const r = await enviarUma(g, id, opcoes.lembrete);
+    const atual = grupoPorJid(jid);
+    if (!atual) break;
+    const item = consultar.get(jid, id) as { status: StatusNaEsteira } | undefined;
+    const temFiltroPersonalizado = atual.palavras_incluir.length || atual.palavras_excluir.length || atual.categorias_ids.length;
+    if (item?.status !== "fila" && (!opcoes.ofertaId || temFiltroPersonalizado)) {
+      detalhe = "A oferta está fora da fila do grupo.";
+      continue;
+    }
+    const r = await enviarUma(atual, id, opcoes.lembrete);
     if (r.ok) enviadas++;
     detalhe = r.detalhe;
     if (r.parar) {

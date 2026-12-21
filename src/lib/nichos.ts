@@ -19,6 +19,10 @@ const promobit = (slug: string, nome: string): FonteNicho => ({
   url: `https://www.promobit.com.br/promocoes/${slug}/`,
 });
 
+const PALAVRAS_AUTOMOTIVAS = [
+  "pneu", "carro", "automotivo", "oleo de motor", "capacete", "som automotivo", "calibrador", "aspirador automotivo",
+];
+
 export const NICHOS: Nicho[] = [
   {
     id: "tech",
@@ -161,7 +165,7 @@ export const NICHOS: Nicho[] = [
   {
     id: "auto",
     nome: "Carro & Moto",
-    palavras: ["pneu", "carro", "moto!", "automotivo", "oleo de motor", "capacete", "som automotivo", "calibrador", "aspirador automotivo"],
+    palavras: [...PALAVRAS_AUTOMOTIVAS, "moto!"],
     fontes: [promobit("pecas-e-acessorios-para-automoveis", "Carro e Moto")],
   },
   {
@@ -193,19 +197,70 @@ function normalizar(texto: string): string {
     .replace(/[^a-z0-9+\-]+/g, " ")} `;
 }
 
-const PADROES = NICHOS.map((n) => ({
-  id: n.id,
-  testes: n.palavras.map((p) => {
-    const inteira = p.endsWith("!");
-    const termo = normalizar(inteira ? p.slice(0, -1) : p).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(inteira ? ` ${termo} ` : ` ${termo}`);
-  }),
-}));
+function termoNormalizado(palavra: string): string {
+  return normalizar(palavra.endsWith("!") ? palavra.slice(0, -1) : palavra).trim();
+}
+
+export function compilarPalavrasNicho(palavras: string[]): string[] {
+  return palavras.map((palavra) => {
+    const termo = termoNormalizado(palavra);
+    return palavra.endsWith("!") ? ` ${termo} ` : ` ${termo}`;
+  });
+}
+
+export const LIMITE_PALAVRAS_NICHO = 3000;
+
+export function lerPalavrasNicho(texto: string): string[] {
+  const termos = new Map<string, string>();
+  for (const parte of texto.split(/[,\n]/)) {
+    const palavra = parte.trim();
+    const termo = termoNormalizado(palavra);
+    if (!/[a-z0-9]/.test(termo)) continue;
+    const chave = palavra.endsWith("!") ? `${termo}!` : termo;
+    if (!termos.has(chave)) termos.set(chave, palavra);
+  }
+  return [...termos.values()];
+}
+
+export function compararPalavrasNicho(titulo: string) {
+  const texto = normalizar(titulo);
+  return (padroes: string[]) => padroes.some((padrao) => texto.includes(padrao));
+}
+
+export function ehGrupoGramaAltaPokemon(nome: string): boolean {
+  return normalizar(nome).trim() === "grama alta ofertas pokemon";
+}
+
+export const MOTIVO_TEMA_POKEMON = "Sem tema Pokémon";
+
+const TEMA_POKEMON = compilarPalavrasNicho([
+  "pokemon!", "pikachu!", "eevee!", "charizard!", "bulbasaur!", "charmander!", "squirtle!",
+  "jigglypuff!", "snorlax!", "mew!", "mewtwo!", "gengar!", "lucario!", "greninja!", "pokebola", "pokeball",
+]);
+
+export function temTemaPokemon(titulo: string): boolean {
+  return compararPalavrasNicho(titulo.replace(/[-–—]/g, " "))(TEMA_POKEMON);
+}
+
+const PADROES = NICHOS.map((n) => ({ id: n.id, testes: compilarPalavrasNicho(n.palavras) }));
+const CONTEXTO_AUTOMOTIVO = compilarPalavrasNicho(PALAVRAS_AUTOMOTIVAS);
+const EXCLUSOES_CARRO_MOTO = compilarPalavrasNicho([
+  "smartphone", "celular!", "celulares!", "motorola!", "iphone", "moto g!",
+  "moto g0", "moto g1", "moto g2", "moto g3", "moto g4", "moto g5", "moto g6", "moto g7", "moto g8", "moto g9",
+  "fone bluetooth", "headset", "notebook", "tablet", "smartwatch", "eletronico",
+]);
+
+/** Um título de eletrônico precisa de outro contexto automotivo além de "moto". */
+export function excluiCarroMoto(casa: ReturnType<typeof compararPalavrasNicho>): boolean {
+  return casa(EXCLUSOES_CARRO_MOTO) && !casa(CONTEXTO_AUTOMOTIVO);
+}
 
 /** Descobre os nichos de uma oferta pelo titulo (pode ser mais de um). */
-export function classificarNichos(titulo: string): string[] {
-  const t = normalizar(titulo);
-  return PADROES.filter((p) => p.testes.some((re) => re.test(t))).map((p) => p.id);
+export function classificarNichos(titulo: string, nichoFonte?: string): string[] {
+  const casa = compararPalavrasNicho(titulo);
+  const nichos = PADROES.filter((p) => casa(p.testes)).map((p) => p.id);
+  if (nichoFonte && !nichos.includes(nichoFonte)) nichos.push(nichoFonte);
+  return nichos.includes("auto") && excluiCarroMoto(casa) ? nichos.filter((id) => id !== "auto") : nichos;
 }
 
 export function lerListaNichos(valor: string | null | undefined): string[] {
