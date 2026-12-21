@@ -1,3 +1,4 @@
+import { esperaCota } from "./espera-cota";
 import crypto from "node:crypto";
 import { getDb } from "./db";
 
@@ -76,8 +77,8 @@ export async function buscarProdutosAliExpress(
   palavras: string,
   opcoes: { pagina?: number; porPagina?: number; ordem?: string } = {},
   cred = credenciaisAliExpress()
-): Promise<{ ok: true; produtos: ProdutoAliExpress[] } | { ok: false; erro: string }> {
-  if (!cred) return { ok: false, erro: "App Key e Secret do AliExpress não configurados." };
+): Promise<{ ok: true; produtos: ProdutoAliExpress[] } | { ok: false; erro: string; cotaAte?: number }> {
+  if (!cred) return { ok: false, erro: "Configure a App Key e o Secret em Afiliados." };
   const params: Record<string, string> = {
     app_key: cred.appKey,
     method: "aliexpress.affiliate.product.query",
@@ -91,6 +92,14 @@ export async function buscarProdutosAliExpress(
     page_size: String(opcoes.porPagina || 20),
     sort: opcoes.ordem || "LAST_VOLUME_DESC",
   };
+  function falha(erro: string, motivo: string, status?: number, codigo?: unknown) {
+    // A API pode ecoar dados da requisição nas mensagens. Só registramos códigos numéricos.
+    const codigoNumerico = /^\d{1,6}$/.test(String(codigo)) ? Number(codigo) : undefined;
+    console.warn("[busca] AliExpress affiliate.product.query", {
+      pagina: params.page_no, porPagina: params.page_size, motivo, status, codigo: codigoNumerico,
+    });
+    return { ok: false as const, erro };
+  }
   params.sign = assinarAliExpress(params, cred.secret);
   try {
     const res = await fetch(ENDPOINT, {
@@ -99,30 +108,36 @@ export async function buscarProdutosAliExpress(
       headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
       body: new URLSearchParams(params).toString(),
     });
-    const d = (await res.json().catch(() => ({}))) as {
-      error_response?: { code?: string | number; msg?: string; sub_msg?: string };
-      code?: string;
-      message?: string;
+    if (res.status === 429) return { ok: false, erro: "O AliExpress atingiu o limite de consultas.", cotaAte: esperaCota(res) };
+    const d = (await res.json().catch(() => null)) as {
+      error_response?: { code?: string | number };
+      code?: string | number;
       aliexpress_affiliate_product_query_response?: {
         resp_result?: {
           resp_code?: number;
-          resp_msg?: string;
           result?: { products?: { product?: ProdutoAliExpress[] } };
         };
       };
-    };
-    if (d.error_response) {
-      return { ok: false, erro: `AliExpress: ${d.error_response.sub_msg || d.error_response.msg || d.error_response.code}` };
+    } | null;
+    const codigo = d?.error_response?.code ?? d?.code;
+    if (d?.error_response || (codigo != null && String(codigo) !== "0")) {
+      const erro = String(codigo) === "15" || codigo === "InvalidSignature"
+        ? "O AliExpress recusou a assinatura. Confira as credenciais em Afiliados."
+        : "O AliExpress não conseguiu processar a consulta.";
+      return falha(erro, "api", res.status, codigo);
     }
-    // Formato novo da plataforma: { code, message } quando falha antes de chegar no metodo
-    if (d.code && d.code !== "0") return { ok: false, erro: `AliExpress: ${d.message || d.code}` };
-    const r = d.aliexpress_affiliate_product_query_response?.resp_result;
-    if (!res.ok || !r) return { ok: false, erro: `AliExpress respondeu ${res.status}.` };
+    if (!res.ok) return falha("O AliExpress está indisponível para consultas.", "http", res.status);
+    const r = d?.aliexpress_affiliate_product_query_response?.resp_result;
+    if (!r) return falha("O AliExpress enviou uma resposta inesperada.", "resposta", res.status);
     // 405 = nenhum produto para essa busca: nao e erro
     if (r.resp_code === 405) return { ok: true, produtos: [] };
-    if (r.resp_code !== 200) return { ok: false, erro: `AliExpress: ${r.resp_msg || r.resp_code}` };
-    return { ok: true, produtos: r.result?.products?.product || [] };
+    if (r.resp_code !== 200) return falha("O AliExpress não conseguiu processar a consulta.", "api", res.status, r.resp_code);
+    const produtos = r.result?.products?.product ?? [];
+    if (!Array.isArray(produtos)) return falha("O AliExpress enviou uma resposta inesperada.", "resposta", res.status);
+    return { ok: true, produtos };
   } catch (e) {
-    return { ok: false, erro: e instanceof Error ? e.message : "Falha ao falar com o AliExpress." };
+    return e instanceof Error && e.name === "TimeoutError"
+      ? falha("O AliExpress demorou demais para responder.", "tempo")
+      : falha("Não foi possível conectar ao AliExpress.", "rede");
   }
 }

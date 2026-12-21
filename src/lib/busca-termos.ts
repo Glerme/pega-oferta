@@ -1,9 +1,14 @@
+import { randomUUID } from "node:crypto";
 import { gerarId, type Fonte, type Marca } from "./db";
 import { getConfigAutomacao } from "./db-v4";
 import { getDbGrupos, listarGrupos, triarTodos } from "./grupos";
 import { salvarItensBuscados, type FiltrosBusca, type ItemBuscado, type ResultadoColeta } from "./coletor";
 import { buscarProdutosAliExpress, credenciaisAliExpress, type ProdutoAliExpress } from "./aliexpress-api";
 import { buscarProdutosShopee, credenciaisShopee, type ProdutoShopee } from "./shopee-api";
+
+import { LIMITES_BUSCA, LOJAS_BUSCA, NOMES_LOJAS, lerTermosBusca, type LojaBusca } from "./termos-busca";
+
+export { LIMITES_BUSCA, LOJAS_BUSCA, lerTermosBusca, type LojaBusca };
 
 /**
  * Busca por termos: o grupo diz o que procurar (ex.: "pokemon pelucia") e o sistema pergunta
@@ -12,8 +17,7 @@ import { buscarProdutosShopee, credenciaisShopee, type ProdutoShopee } from "./s
  * de 2 em 2 horas (+ ate 1 h de folga) para nao gastar a cota das APIs.
  */
 
-export type LojaBusca = "aliexpress" | "shopee";
-export const LOJAS_BUSCA: LojaBusca[] = ["aliexpress", "shopee"];
+type ErrosLojas = Partial<Record<LojaBusca, string>>;
 
 export interface BuscaTermos extends FiltrosBusca {
   jid: string;
@@ -32,16 +36,16 @@ export interface EstadoTermo {
   proxima_busca: string;
   novas: number;
   erro: string;
+  erros_lojas: ErrosLojas;
+  lojas_ok?: LojaBusca[];
 }
 
-export const LIMITES_BUSCA = {
-  termos: 20,
-  tamanhoTermo: 80,
-  paginas: 3,
-  porPagina: 50,
-  intervaloMinHoras: 1,
-  intervaloMaxHoras: 48,
-} as const;
+const ERRO_FONTE = "Fonte ou marca da busca não encontrada.";
+const PREFIXO_ERROS_LOJAS = "lojas:";
+
+function resumirErrosLojas(erros: ErrosLojas): string {
+  return LOJAS_BUSCA.filter((loja) => erros[loja]).map((loja) => `${NOMES_LOJAS[loja]}: ${erros[loja]}`).join(" | ");
+}
 
 const PADRAO: Omit<BuscaTermos, "jid" | "fonte_id"> = {
   termos: [],
@@ -86,9 +90,31 @@ function db() {
       proxima_busca TEXT NOT NULL DEFAULT '',
       novas INTEGER NOT NULL DEFAULT 0,
       erro TEXT NOT NULL DEFAULT '',
+      lojas_ok TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (jid, termo)
     );
+    CREATE TABLE IF NOT EXISTS buscas_termos_execucao (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      token TEXT NOT NULL,
+      expira INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS buscas_termos_cota (
+      loja TEXT PRIMARY KEY,
+      ate INTEGER NOT NULL
+    );
   `);
+  // Instalações anteriores ao estado por loja não registravam sucessos.
+  d.exec("BEGIN IMMEDIATE");
+  try {
+    const colunas = d.prepare("PRAGMA table_info(buscas_termos_estado)").all();
+    if (!colunas.some(({ name }) => name === "lojas_ok")) {
+      d.exec("ALTER TABLE buscas_termos_estado ADD COLUMN lojas_ok TEXT NOT NULL DEFAULT ''");
+    }
+    d.exec("COMMIT");
+  } catch (erro) {
+    d.exec("ROLLBACK");
+    throw erro;
+  }
   pronto = true;
   return d;
 }
@@ -121,29 +147,39 @@ function paraBusca(l: LinhaBusca): BuscaTermos {
     vendas_min: Number(l.vendas_min) || 0,
     avaliacao_min: Number(l.avaliacao_min) || 0,
     intervalo_horas: Number(l.intervalo_horas) || PADRAO.intervalo_horas,
-    paginas: Number(l.paginas) || 1,
-    por_pagina: Number(l.por_pagina) || PADRAO.por_pagina,
+    paginas: Math.round(faixa(l.paginas, PADRAO.paginas, 1, LIMITES_BUSCA.paginas)),
+    por_pagina: Math.round(faixa(l.por_pagina, PADRAO.por_pagina, 1, LIMITES_BUSCA.porPagina)),
     ativa: Boolean(l.ativa),
   };
-}
-
-/** Uma busca por linha (ou virgula), sem repetir, minusculas. */
-export function lerTermosBusca(texto: string): string[] {
-  const vistos = new Set<string>();
-  for (const t of texto.split(/[\n,]/)) {
-    const termo = t.trim().replace(/\s+/g, " ").toLowerCase().slice(0, LIMITES_BUSCA.tamanhoTermo);
-    if (termo) vistos.add(termo);
-  }
-  return Array.from(vistos).slice(0, LIMITES_BUSCA.termos);
 }
 
 export function lerBuscaDoGrupo(jid: string): (BuscaTermos & { estado: EstadoTermo[] }) | null {
   const d = db();
   const l = d.prepare("SELECT * FROM buscas_termos WHERE jid = ?").get(jid) as LinhaBusca | undefined;
   if (!l) return null;
-  const estado = d
-    .prepare("SELECT termo, ultima_busca, proxima_busca, novas, erro FROM buscas_termos_estado WHERE jid = ?")
-    .all(jid) as unknown as EstadoTermo[];
+  const linhas = d
+    .prepare("SELECT termo, ultima_busca, proxima_busca, novas, erro, lojas_ok FROM buscas_termos_estado WHERE jid = ?")
+    .all(jid) as unknown as Array<Omit<EstadoTermo, "erros_lojas" | "lojas_ok"> & { lojas_ok: string }>;
+  const estado = linhas.map(({ erro, lojas_ok, ...dados }): EstadoTermo => {
+    const linha = { ...dados, lojas_ok: LOJAS_BUSCA.filter((loja) => lojas_ok.split(",").includes(loja)) };
+    if (!erro || erro === ERRO_FONTE) return { ...linha, erro, erros_lojas: {} };
+    if (erro.startsWith(PREFIXO_ERROS_LOJAS)) {
+      try {
+        const erros_lojas = (JSON.parse(erro.slice(PREFIXO_ERROS_LOJAS.length)) as ErrosLojas | null) ?? {};
+        return { ...linha, erro: resumirErrosLojas(erros_lojas), erros_lojas };
+      } catch {
+        return { ...linha, erro: "A última busca falhou.", erros_lojas: {} };
+      }
+    }
+    // As versões anteriores persistiam texto bruto da API, às vezes com o nome da loja.
+    const erros_lojas: ErrosLojas = {};
+    for (const loja of LOJAS_BUSCA) {
+      if (erro.split(" | ").some((v) => v.startsWith(NOMES_LOJAS[loja]))) {
+        erros_lojas[loja] = "A última consulta ao catálogo falhou.";
+      }
+    }
+    return { ...linha, erro: resumirErrosLojas(erros_lojas) || "A última busca falhou.", erros_lojas };
+  });
   return { ...paraBusca(l), estado };
 }
 
@@ -290,17 +326,17 @@ export function itemDaShopee(p: ProdutoShopee): ItemBuscado | null {
 }
 
 /** Le as paginas do termo numa loja, ate o limite de paginas da busca. */
-async function buscarNaLoja(loja: LojaBusca, termo: string, b: BuscaTermos): Promise<{ itens: ItemBuscado[]; erro?: string }> {
+async function buscarNaLoja(loja: LojaBusca, termo: string, b: BuscaTermos): Promise<{ itens: ItemBuscado[]; erro?: string; cotaAte?: number }> {
   const itens: ItemBuscado[] = [];
   for (let pagina = 1; pagina <= b.paginas; pagina++) {
     if (loja === "aliexpress") {
       const r = await buscarProdutosAliExpress(termo, { pagina, porPagina: b.por_pagina });
-      if (!r.ok) return { itens, erro: r.erro };
+      if (!r.ok) return { itens, erro: r.erro, cotaAte: r.cotaAte };
       itens.push(...r.produtos.map(itemDoAliExpress).filter((i): i is ItemBuscado => Boolean(i)));
       if (r.produtos.length < b.por_pagina) break;
     } else {
       const r = await buscarProdutosShopee(termo, { pagina, porPagina: b.por_pagina });
-      if (!r.ok) return { itens, erro: `Shopee: ${r.erro}` };
+      if (!r.ok) return { itens, erro: r.erro, cotaAte: r.cotaAte };
       itens.push(...r.produtos.map(itemDaShopee).filter((i): i is ItemBuscado => Boolean(i)));
       if (!r.temMais) break;
     }
@@ -312,22 +348,28 @@ async function buscarNaLoja(loja: LojaBusca, termo: string, b: BuscaTermos): Pro
 export async function buscarTermo(jid: string, termo: string): Promise<ResultadoColeta | null> {
   const d = db();
   const b = lerBuscaDoGrupo(jid);
-  if (!b) return null;
+  if (!b?.ativa || !b.termos.includes(termo)) return null;
+  const lojas = disponibilidadeLojas(b).liberadas;
+  if (!lojas.length) return null;
   const fonte = d.prepare("SELECT * FROM fontes WHERE id = ?").get(b.fonte_id) as unknown as Fonte | undefined;
   const marca = fonte && (d.prepare("SELECT * FROM marcas WHERE id = ?").get(fonte.marca_id) as unknown as Marca | undefined);
   const res: ResultadoColeta = { fonte_id: b.fonte_id, fonte_nome: fonte?.nome || "", lidas: 0, novas: 0, duplicadas: 0, filtradas: 0 };
-  const erros: string[] = [];
+  const erros: ErrosLojas = {};
+  const lojasOk: LojaBusca[] = [];
   if (!fonte || !marca) {
-    erros.push("Fonte ou marca da busca não encontrada.");
+    res.erro = ERRO_FONTE;
   } else {
-    for (const loja of b.lojas) {
-      const temCred = loja === "aliexpress" ? credenciaisAliExpress() : credenciaisShopee();
-      if (!temCred) {
-        erros.push(loja === "aliexpress" ? "AliExpress: App Key e Secret não configurados." : "Shopee: AppID e Secret não configurados.");
-        continue;
+    for (const loja of lojas) {
+      const { itens, erro, cotaAte } = await buscarNaLoja(loja, termo, b);
+      if (cotaAte) {
+        d.prepare(`INSERT INTO buscas_termos_cota VALUES (?, ?)
+          ON CONFLICT(loja) DO UPDATE SET ate = MAX(ate, excluded.ate)`).run(loja, cotaAte);
       }
-      const { itens, erro } = await buscarNaLoja(loja, termo, b);
-      if (erro) erros.push(erro);
+      if (!erro) lojasOk.push(loja);
+      if (erro) {
+        erros[loja] = erro;
+        if (!itens.length) continue;
+      }
       const r = await salvarItensBuscados(fonte, marca, termo, itens, b);
       res.lidas += r.lidas;
       res.novas += r.novas;
@@ -335,21 +377,25 @@ export async function buscarTermo(jid: string, termo: string): Promise<Resultado
       res.filtradas += r.filtradas;
     }
   }
-  if (erros.length) res.erro = erros.join(" | ");
+  const resumo = resumirErrosLojas(erros);
+  if (resumo) res.erro = resumo;
 
+  // Um termo removido durante a coleta não deve reaparecer no histórico.
+  if (!lerBuscaDoGrupo(jid)?.termos.includes(termo)) return res;
   const agora = Date.now();
   // 2 h (padrao) + ate 1 h de folga: os termos nao batem na API todos juntos
   const proxima = new Date(agora + b.intervalo_horas * 3_600_000 + Math.random() * 3_600_000).toISOString();
   d.prepare(
-    `INSERT INTO buscas_termos_estado (jid, termo, ultima_busca, proxima_busca, novas, erro) VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO buscas_termos_estado (jid, termo, ultima_busca, proxima_busca, novas, erro, lojas_ok) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(jid, termo) DO UPDATE SET ultima_busca = excluded.ultima_busca, proxima_busca = excluded.proxima_busca,
-       novas = excluded.novas, erro = excluded.erro`
-  ).run(jid, termo, new Date(agora).toISOString(), proxima, res.novas, (res.erro || "").slice(0, 500));
+       novas = excluded.novas, erro = excluded.erro, lojas_ok = excluded.lojas_ok`
+  ).run(jid, termo, new Date(agora).toISOString(), proxima, res.novas,
+    resumo ? PREFIXO_ERROS_LOJAS + JSON.stringify(erros) : res.erro || "", lojasOk.join(","));
   return res;
 }
 
 /** Proximo termo vencido entre todas as buscas ligadas (o que espera ha mais tempo primeiro). */
-export function proximoTermoVencido(agora = Date.now()): { jid: string; termo: string } | null {
+export function proximoTermoVencido(agora = Date.now(), somenteJid?: string, termos?: ReadonlySet<string>): { jid: string; termo: string } | null {
   const d = db();
   const buscas = (
     d.prepare("SELECT b.* FROM buscas_termos b JOIN grupos_auto g ON g.jid = b.jid WHERE b.ativa = 1 AND g.ativo = 1").all() as unknown as LinhaBusca[]
@@ -357,8 +403,9 @@ export function proximoTermoVencido(agora = Date.now()): { jid: string; termo: s
   const proxima = d.prepare("SELECT proxima_busca FROM buscas_termos_estado WHERE jid = ? AND termo = ?");
   let melhor: { jid: string; termo: string; quando: number } | null = null;
   for (const b of buscas) {
-    if (!b.lojas.length) continue;
+    if ((somenteJid && b.jid !== somenteJid) || !disponibilidadeLojas(b, agora).liberadas.length) continue;
     for (const termo of b.termos) {
+      if (termos && !termos.has(termo)) continue;
       const e = proxima.get(b.jid, termo) as { proxima_busca: string } | undefined;
       const quando = e?.proxima_busca ? Date.parse(e.proxima_busca) : 0;
       if (quando <= agora && (!melhor || quando < melhor.quando)) melhor = { jid: b.jid, termo, quando };
@@ -367,23 +414,107 @@ export function proximoTermoVencido(agora = Date.now()): { jid: string; termo: s
   return melhor && { jid: melhor.jid, termo: melhor.termo };
 }
 
-let rodando = false;
+export function credenciaisBusca(): Record<LojaBusca, boolean> {
+  return { aliexpress: Boolean(credenciaisAliExpress()), shopee: Boolean(credenciaisShopee()) };
+}
 
-/** Relogio da busca por termos (fora do ciclo de 20 s): um termo por chamada, so com o Piloto ligado. */
+function disponibilidadeLojas(b: BuscaTermos, agora = Date.now()) {
+  const credenciais = credenciaisBusca();
+  const cota = db().prepare("SELECT ate FROM buscas_termos_cota WHERE loja = ?");
+  const comChave = b.lojas.filter((loja) => credenciais[loja]);
+  const esperas = comChave.map((loja) => (cota.get(loja) as { ate: number } | undefined)?.ate ?? 0);
+  return {
+    comChave,
+    liberadas: comChave.filter((_, i) => esperas[i] <= agora),
+    ate: esperas.length ? Math.min(...esperas) : 0,
+  };
+}
+
+export type DisponibilidadeBusca =
+  | { estado: "pronta" | "buscando" }
+  | { estado: "espera"; ate: number }
+  | { estado: "bloqueada"; motivo: string };
+
+export function disponibilidadeBusca(jid: string, b = lerBuscaDoGrupo(jid)): DisponibilidadeBusca {
+  const agora = Date.now();
+  const grupo = db().prepare("SELECT ativo FROM grupos_auto WHERE jid = ?").get(jid) as { ativo: number } | undefined;
+  if (!grupo?.ativo) return { estado: "bloqueada", motivo: "Ative o grupo para buscar." };
+  if (!b?.termos.length) return { estado: "bloqueada", motivo: "Adicione e salve um termo para buscar." };
+  if (!b.ativa) return { estado: "bloqueada", motivo: "Ligue a busca automática para buscar." };
+  const lojas = disponibilidadeLojas(b, agora);
+  if (!lojas.comChave.length) return { estado: "bloqueada", motivo: "Selecione uma loja com chave da API." };
+  if (db().prepare("SELECT 1 FROM buscas_termos_execucao WHERE expira > ?").get(agora)) return { estado: "buscando" };
+
+  const proximas = new Map(b.estado.map((e) => [e.termo, Date.parse(e.proxima_busca) || 0]));
+  const ate = Math.max(lojas.ate, Math.min(...b.termos.map((termo) => proximas.get(termo) ?? 0)));
+  return ate > agora ? { estado: "espera", ate } : { estado: "pronta" };
+}
+
+// O relógio e a rota Next podem carregar módulos separados. O SQLite arbitra
+// a execução e libera a vaga depois de uma interrupção do processo.
+function iniciarExecucao() {
+  const d = db();
+  const token = randomUUID();
+  const agora = Date.now();
+  const validade = 60_000;
+  const tomada = d.prepare(`INSERT INTO buscas_termos_execucao VALUES (1, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET token = excluded.token, expira = excluded.expira
+    WHERE expira <= ?`).run(token, agora + validade, agora);
+  if (!tomada.changes) return null;
+  const timer = setInterval(() => {
+    d.prepare("UPDATE buscas_termos_execucao SET expira = ? WHERE token = ?").run(Date.now() + validade, token);
+  }, validade / 3);
+  timer.unref();
+  return () => {
+    clearInterval(timer);
+    d.prepare("DELETE FROM buscas_termos_execucao WHERE token = ?").run(token);
+  };
+}
+
+export async function buscarAgora(jid: string): Promise<
+  { disponibilidade: DisponibilidadeBusca } | { novas: number; consultados: number; falhas: number }
+> {
+  const disponibilidade = disponibilidadeBusca(jid);
+  if (disponibilidade.estado !== "pronta") return { disponibilidade };
+  const liberar = iniciarExecucao();
+  if (!liberar) return { disponibilidade: { estado: "buscando" } as const };
+  try {
+    let novas = 0;
+    let consultados = 0;
+    let falhas = 0;
+    const termos = new Set(lerBuscaDoGrupo(jid)?.termos);
+    while (termos.size) {
+      const vez = proximoTermoVencido(Date.now(), jid, termos);
+      if (!vez) break;
+      termos.delete(vez.termo);
+      const res = await buscarTermo(jid, vez.termo);
+      if (!res) continue;
+      consultados++;
+      novas += res.novas;
+      if (res.erro) falhas++;
+    }
+    if (novas) triarTodos();
+    return { novas, consultados, falhas };
+  } finally {
+    liberar();
+  }
+}
+
+/** Relógio da busca por termos: um termo por chamada, com o Piloto ligado. */
 export async function tickBuscaPorTermos(): Promise<ResultadoColeta | null> {
-  if (rodando) return null;
   const auto = getConfigAutomacao();
   if (!auto.ativo || !auto.coletar_rss) return null;
-  const vez = proximoTermoVencido();
-  if (!vez) return null;
-  rodando = true;
+  const liberar = iniciarExecucao();
+  if (!liberar) return null;
   try {
+    const vez = proximoTermoVencido();
+    if (!vez) return null;
     const res = await buscarTermo(vez.jid, vez.termo);
     if (res?.novas) triarTodos();
     if (res?.erro) console.warn(`[busca] "${vez.termo}": ${res.erro}`);
     else if (res) console.log(`[busca] "${vez.termo}": +${res.novas} nova(s), ${res.duplicadas} repetida(s), ${res.filtradas} filtrada(s)`);
     return res;
   } finally {
-    rodando = false;
+    liberar();
   }
 }
