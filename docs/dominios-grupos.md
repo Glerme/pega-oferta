@@ -14,6 +14,10 @@ Os envios de ofertas para grupos usam `/l/<código>` no corpo da mensagem e na p
 
 O domínio padrão é usado se a seleção estiver vazia, pausada ou indisponível. Para domínios escolhidos, o próximo envio após cinco minutos refaz a checagem, inclusive após uma falha. Entre checagens, vale o último resultado observado. **Verificar agora** atualiza o estado imediatamente. Sem URL HTTPS padrão, uma instalação local conserva o fluxo anterior de encurtamento global ou entrega o link de afiliado.
 
+## Domínio no EasyPanel (instalação com Traefik)
+
+O proxy desta instalação é o Traefik do EasyPanel, que gera as rotas a partir de **Domínios** do serviço `apps_pega-oferta`. Por cada domínio de grupo: **Adicionar domínio** com o host, HTTPS ligado, caminho (Path) `/l/` e porta `3000`. O caminho vira `Host(...) && PathPrefix("/l/")`; a aplicação ainda recusa qualquer rota além de `/l/verificar` e `/l/<7 caracteres>` (GET/HEAD) nesses hosts. Nada muda no Traefik fora do que o EasyPanel gera. O mesmo guia aparece em **Configurações → Domínios**.
+
 ## Proxy e HTTPS
 
 Exemplo de configuração Caddy para uma VPS. Faça o bloco de sites corresponder aos nomes que você administra. Em Docker, use `pega-oferta:3000` como upstream na rede interna do compose. Em túnel, configure nomes explicitamente e mantenha o mesmo isolamento de rotas e de cabeçalhos no último salto.

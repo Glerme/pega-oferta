@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import { Copy, Globe2, Plus } from "lucide-react";
 import { Gaveta } from "@/components/ui/gaveta";
+import { GuiaDominios } from "@/components/guia-dominios";
 import { PageHeader } from "@/components/ui/page-header";
 import type { listarDominios } from "@/lib/dominios";
 
 type Dominio = ReturnType<typeof listarDominios>[number];
-type Painel = { dominios: Dominio[]; origem_padrao: string };
+type Painel = { dominios: Dominio[]; origem_padrao: string; ips_padrao: string[] };
 type Acao = "cadastrar" | "verificar" | "pausar" | "reativar";
 
 const rotulos = { ativo: "Ativo", pendente: "Pendente", indisponivel: "Indisponível", pausado: "Pausado" };
@@ -90,6 +91,8 @@ export default function DominiosPage() {
       {painel && <p className="mb-5 text-sm text-tinta-2">
         Domínio padrão dos links. <strong className="break-all text-tinta">{painel.origem_padrao ? new URL(painel.origem_padrao).hostname : "Configure uma URL HTTPS para o painel"}</strong>
       </p>}
+      {painel?.origem_padrao && <GuiaDominios painelHost={new URL(painel.origem_padrao).hostname} ips={painel.ips_padrao}
+        exemplo={painel.dominios[0] && { host: painel.dominios[0].host, token: painel.dominios[0].token }} />}
       <p role="status" className={aviso || ocupado?.acao === "verificar" || ocupado?.acao === "reativar" ? "mb-4 text-sm text-tinta" : "sr-only"}>
         {ocupado?.acao === "verificar" || ocupado?.acao === "reativar" ? `Verificando ${ocupado.host}…` : aviso}
       </p>
