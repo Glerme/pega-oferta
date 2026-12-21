@@ -25,6 +25,8 @@ interface ConfigOperacao {
   modo_teste: boolean;
   limite_diario: number;
   intervalo_segundos: number;
+  intervalo_max_segundos: number;
+  revezar_grupos: boolean;
   janela_dedup_horas: number;
   expirar_ofertas_horas: number;
   horario_inicio: string;
@@ -67,6 +69,7 @@ function fmt(v: number) {
 
 export default function FilaPage() {
   const [config, setConfig] = useState<ConfigOperacao | null>(null);
+  const intervaloInvalido = Boolean(config && config.intervalo_max_segundos < config.intervalo_segundos);
   const [autoCfg, setAutoCfg] = useState<ConfigAutomacao | null>(null);
   const [ofertas, setOfertas] = useState<OfertaEsteira[]>([]);
   const [enviosHoje, setEnviosHoje] = useState(0);
@@ -283,7 +286,7 @@ export default function FilaPage() {
 
   async function salvarConfig(e: React.FormEvent) {
     e.preventDefault();
-    if (!config || !autoCfg) return;
+    if (!config || !autoCfg || intervaloInvalido) return;
     setSalvando(true);
     try {
       await Promise.all([
@@ -746,28 +749,68 @@ export default function FilaPage() {
               />
             </label>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-tinta-2">Limite diario</label>
-                <input
-                  type="number"
-                  value={config.limite_diario}
-                  onChange={(e) => setConfig({ ...config, limite_diario: Number(e.target.value) })}
-                  className="campo"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-tinta-2">Intervalo (seg)</label>
-                <input
-                  type="number"
-                  value={config.intervalo_segundos}
-                  onChange={(e) =>
-                    setConfig({ ...config, intervalo_segundos: Number(e.target.value) })
-                  }
-                  className="campo"
-                />
-              </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-tinta-2">Limite diario</label>
+              <input
+                type="number"
+                value={config.limite_diario}
+                onChange={(e) => setConfig({ ...config, limite_diario: Number(e.target.value) })}
+                className="campo"
+              />
             </div>
+
+            <div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="intervalo-min" className="mb-1 block text-xs font-semibold text-tinta-2">Intervalo mínimo (seg)</label>
+                  <input
+                    id="intervalo-min"
+                    type="number"
+                    min={0}
+                    max={86400}
+                    value={config.intervalo_segundos}
+                    onChange={(e) => setConfig({ ...config, intervalo_segundos: Number(e.target.value) })}
+                    aria-invalid={intervaloInvalido}
+                    aria-describedby="intervalo-ajuda"
+                    className="campo"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="intervalo-max" className="mb-1 block text-xs font-semibold text-tinta-2">Intervalo máximo (seg)</label>
+                  <input
+                    id="intervalo-max"
+                    type="number"
+                    min={0}
+                    max={86400}
+                    value={config.intervalo_max_segundos}
+                    onChange={(e) => setConfig({ ...config, intervalo_max_segundos: Number(e.target.value) })}
+                    aria-invalid={intervaloInvalido}
+                    aria-describedby="intervalo-ajuda"
+                    className="campo"
+                  />
+                </div>
+              </div>
+              <p id="intervalo-ajuda" className={`mt-1 text-[11px] ${intervaloInvalido ? "font-semibold text-erro" : "text-tinta-3"}`}>
+                {intervaloInvalido
+                  ? "O máximo precisa ser maior ou igual ao mínimo."
+                  : "Após cada envio, sorteia a espera até o próximo, inclusive entre grupos. Valores iguais mantêm o intervalo fixo."}
+              </p>
+            </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[11px] border border-linha bg-fundo/50 p-3.5">
+              <div>
+                <p className="text-sm font-semibold text-tinta">Revezar grupos</p>
+                <p className="text-xs text-tinta-3">
+                  Dá prioridade ao grupo há mais tempo sem vez. Desligado, segue a ordem de criação.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={!!config.revezar_grupos}
+                onChange={(e) => setConfig({ ...config, revezar_grupos: e.target.checked })}
+                className="h-4 w-4 shrink-0 accent-fogo"
+              />
+            </label>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -852,7 +895,7 @@ export default function FilaPage() {
 
             <button
               type="submit"
-              disabled={salvando}
+              disabled={salvando || intervaloInvalido}
               className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao text-sm font-semibold text-acao-texto transition hover:bg-acao-forte disabled:opacity-50"
             >
               <Save className="h-4 w-4" />

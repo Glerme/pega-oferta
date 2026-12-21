@@ -2,6 +2,7 @@ import {
   getConfigOperacao,
   getDb,
   gerarId,
+  type ConfigOperacao,
   type Conexao,
   type Marca,
   type Oferta,
@@ -127,16 +128,52 @@ export function midiaOfertaWhatsApp(oferta: Oferta) {
   };
 }
 
-/** Segundos que ainda faltam para respeitar o intervalo minimo entre envios (0 = pode enviar). */
-function segundosParaProximoEnvio(intervaloSeg: number): number {
-  if (!(intervaloSeg > 0)) return 0;
+/** Intervalo sorteado entre min e max (inteiro, em segundos). */
+export function sortearIntervalo(min: number, max: number, aleatorio = Math.random): number {
+  return min + Math.floor(aleatorio() * (max - min + 1));
+}
+
+/**
+ * Guarda o horário de liberação por envio e faixa, para que cada volta do relógio use o mesmo sorteio.
+ */
+function liberacaoDoUltimoEnvio(id: string, enviadoEm: number, min: number, max: number): number {
+  if (min === max) return enviadoEm + min * 1000;
+  const db = getDb();
+  const salvo = db.prepare("SELECT valor FROM configuracoes WHERE chave = 'intervalo_sorteado'").get() as { valor: string } | undefined;
+  try {
+    const s = JSON.parse(salvo?.valor || "{}") as { id?: string; enviadoEm?: number; min?: number; max?: number; liberaEm?: number };
+    if (s.id === id && s.enviadoEm === enviadoEm && s.min === min && s.max === max && typeof s.liberaEm === "number") {
+      return s.liberaEm;
+    }
+  } catch {
+    /* valor estragado: sorteia de novo */
+  }
+  const liberaEm = enviadoEm + sortearIntervalo(min, max) * 1000;
+  db.prepare(
+    "INSERT INTO configuracoes (chave, valor) VALUES ('intervalo_sorteado', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"
+  ).run(JSON.stringify({ id, enviadoEm, min, max, liberaEm }));
+  return liberaEm;
+}
+
+/** Espera que falta para o proximo envio liberado (falta 0 = pode enviar) e o intervalo que esta valendo. */
+function esperaParaProximoEnvio(cfg: ConfigOperacao): { falta: number; intervalo: number } {
+  if (!(cfg.intervalo_max_segundos > 0)) return { falta: 0, intervalo: 0 };
   const row = getDb()
-    .prepare("SELECT MAX(criado_em) as ultimo FROM envios WHERE status IN ('enviado', 'simulado') AND oferta_id != 'story_grupo' AND conexao_id IS NOT 'feed'")
-    .get() as { ultimo: string | null };
-  const ultimo = row?.ultimo ? Date.parse(row.ultimo) : 0;
-  if (!ultimo) return 0;
-  const falta = intervaloSeg * 1000 - (Date.now() - ultimo);
-  return falta > 0 ? Math.ceil(falta / 1000) : 0;
+    .prepare(
+      `SELECT id, criado_em FROM envios
+       WHERE status IN ('enviado', 'simulado') AND oferta_id != 'story_grupo' AND conexao_id IS NOT 'feed'
+       ORDER BY criado_em DESC, rowid DESC LIMIT 1`
+    )
+    .get() as { id: string; criado_em: string } | undefined;
+  if (!row) return { falta: 0, intervalo: 0 };
+  const enviadoEm = Date.parse(row.criado_em);
+  if (!Number.isFinite(enviadoEm)) return { falta: 0, intervalo: 0 };
+  const liberaEm = liberacaoDoUltimoEnvio(row.id, enviadoEm, cfg.intervalo_segundos, cfg.intervalo_max_segundos);
+  return { falta: Math.max(0, Math.ceil((liberaEm - Date.now()) / 1000)), intervalo: (liberaEm - enviadoEm) / 1000 };
+}
+
+function agendarProximoEnvio(cfg: ConfigOperacao) {
+  if (cfg.intervalo_segundos < cfg.intervalo_max_segundos) esperaParaProximoEnvio(cfg);
 }
 
 async function enviarParaConexao(
@@ -364,6 +401,7 @@ export async function dispararOferta(
       mensagem,
       new Date().toISOString()
     );
+    agendarProximoEnvio(cfg);
 
     db.prepare("UPDATE ofertas SET status = 'enviada', enviada_em = ? WHERE id = ?").run(
       new Date().toISOString(),
@@ -397,7 +435,10 @@ export async function dispararOferta(
       mensagem,
       new Date().toISOString()
     );
-    if (r.ok) sucessos++;
+    if (r.ok) {
+      sucessos++;
+      agendarProximoEnvio(cfg);
+    }
     ultimoDetalhe = r.detalhe;
   }
 
@@ -433,27 +474,28 @@ export function checarImagemObrigatoria(oferta: Pick<Oferta, "id" | "imagem_url"
   return registrarBloqueio(oferta.id, mensagem, "imagem", MSG_OFERTA_SEM_IMAGEM);
 }
 
-/** Trava anti-ban (limite diario + janela de horario + intervalo entre envios). Devolve o bloqueio ou null. */
-export function checarTravas(ofertaId: string, mensagem: string): ResultadoDisparo | null {
+/** Trava global, consultada também pelo relógio antes de escolher uma oferta. */
+export function bloqueioGlobal(): { motivo: "limite" | "horario" | "intervalo"; detalhe: string } | null {
   const cfg = getConfigOperacao();
   if (contarEnviosHoje() >= cfg.limite_diario) {
-    return registrarBloqueio(ofertaId, mensagem, "limite", `Limite diario de ${cfg.limite_diario} envios atingido.`);
+    return { motivo: "limite", detalhe: `Limite diario de ${cfg.limite_diario} envios atingido.` };
   }
   if (!dentroDaJanela(cfg.horario_inicio, cfg.horario_fim)) {
-    return registrarBloqueio(ofertaId, mensagem, "horario", `Fora da janela de envio (${cfg.horario_inicio}–${cfg.horario_fim}).`);
+    return { motivo: "horario", detalhe: `Fora da janela de envio (${cfg.horario_inicio}–${cfg.horario_fim}).` };
   }
-  const falta = segundosParaProximoEnvio(cfg.intervalo_segundos);
-  if (falta > 0) {
-    // Nao grava no historico: o relogio tenta de novo sozinho e isso encheria o log.
-    return {
-      ok: false,
-      status: "bloqueado",
-      detalhe: `Intervalo de ${cfg.intervalo_segundos}s entre envios: faltam ${falta}s.`,
-      mensagem,
-      enviosCriados: 0,
-    };
+  const { falta, intervalo } = esperaParaProximoEnvio(cfg);
+  return falta > 0
+    ? { motivo: "intervalo", detalhe: `Intervalo de ${intervalo}s entre envios: faltam ${falta}s.` }
+    : null;
+}
+
+export function checarTravas(ofertaId: string, mensagem: string): ResultadoDisparo | null {
+  const bloqueio = bloqueioGlobal();
+  if (!bloqueio) return null;
+  if (bloqueio.motivo === "intervalo") {
+    return { ok: false, status: "bloqueado", detalhe: bloqueio.detalhe, mensagem, enviosCriados: 0 };
   }
-  return null;
+  return registrarBloqueio(ofertaId, mensagem, bloqueio.motivo, bloqueio.detalhe);
 }
 
 const WA_URL = (process.env.WHATSAPP_URL || "http://127.0.0.1:4320").replace(/\/+$/, "");
@@ -530,7 +572,7 @@ export async function dispararOfertaEmGrupos(
     }
     // Com as travas ligadas, o intervalo entre envios vale entre um grupo e outro tambem
     if (!opcoes.ignorarTravas && usados > 0) {
-      const falta = segundosParaProximoEnvio(getConfigOperacao().intervalo_segundos);
+      const { falta } = esperaParaProximoEnvio(cfg);
       if (falta > 0) {
         resultados.push({ destino, ok: false, erro: `Intervalo entre envios: tente esse grupo daqui a ${falta}s.` });
         continue;
@@ -553,6 +595,7 @@ export async function dispararOfertaEmGrupos(
       db.prepare(
         "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, ?, ?, 'simulado', ?, ?, ?)"
       ).run(gerarId("env"), oferta.id, viaBuffer ? "buffer" : "whatsapp_baileys", destino, MSG_MODO_TESTE, mensagemCanal, new Date().toISOString());
+      agendarProximoEnvio(cfg);
       usados++;
       resultados.push({ destino, ok: true });
       continue;
@@ -576,6 +619,7 @@ export async function dispararOfertaEmGrupos(
       db.prepare(
         "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'buffer', ?, ?, ?, ?, ?)"
       ).run(gerarId("env"), oferta.id, destino, r.ok ? "enviado" : "erro", r.detalhe, mensagemCanal, new Date().toISOString());
+      if (r.ok) agendarProximoEnvio(cfg);
       continue;
     }
     try {
@@ -606,6 +650,7 @@ export async function dispararOfertaEmGrupos(
         mensagemCanal,
         new Date().toISOString()
       );
+      if (ok) agendarProximoEnvio(cfg);
     } catch (e) {
       enviosGrupoRecentes.delete(chave);
       resultados.push({

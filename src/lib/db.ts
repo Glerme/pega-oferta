@@ -91,7 +91,12 @@ export interface ConfigOperacao {
   substituto_palavras: string;
   bloquear_sem_imagem: boolean;
   limite_diario: number;
+  /** Intervalo minimo entre envios (o sorteio do proximo intervalo vai de min ate intervalo_max_segundos). */
   intervalo_segundos: number;
+  /** Intervalo maximo; sem valor salvo e igual ao minimo (intervalo fixo, como era antes). */
+  intervalo_max_segundos: number;
+  /** Rodada automatica: o grupo ha mais tempo sem enviar tem a vez primeiro (desligado = ordem de criacao). */
+  revezar_grupos: boolean;
   janela_dedup_horas: number;
   expirar_ofertas_horas: number;
   horario_inicio: string;
@@ -114,6 +119,8 @@ const DEFAULT_CONFIG: ConfigOperacao = {
   bloquear_sem_imagem: false,
   limite_diario: 80,
   intervalo_segundos: 45,
+  intervalo_max_segundos: 45,
+  revezar_grupos: false,
   janela_dedup_horas: 24,
   expirar_ofertas_horas: 24,
   horario_inicio: "08:00",
@@ -272,13 +279,16 @@ export function getConfigOperacao(): ConfigOperacao {
     valor: string;
   }>;
   const map = new Map(rows.map((r) => [r.chave, r.valor]));
+  const intervaloMin = numeroSalvo(map.get("intervalo_segundos"), DEFAULT_CONFIG.intervalo_segundos);
   return {
     modo_teste: map.has("modo_teste") ? map.get("modo_teste") === "true" : DEFAULT_CONFIG.modo_teste,
     palavras_bloqueadas: map.get("palavras_bloqueadas") ?? DEFAULT_CONFIG.palavras_bloqueadas,
     substituto_palavras: map.get("substituto_palavras") ?? DEFAULT_CONFIG.substituto_palavras,
     bloquear_sem_imagem: map.has("bloquear_sem_imagem") ? map.get("bloquear_sem_imagem") === "true" : DEFAULT_CONFIG.bloquear_sem_imagem,
     limite_diario: numeroSalvo(map.get("limite_diario"), DEFAULT_CONFIG.limite_diario),
-    intervalo_segundos: numeroSalvo(map.get("intervalo_segundos"), DEFAULT_CONFIG.intervalo_segundos),
+    intervalo_segundos: intervaloMin,
+    intervalo_max_segundos: Math.max(intervaloMin, numeroSalvo(map.get("intervalo_max_segundos"), intervaloMin)),
+    revezar_grupos: map.get("revezar_grupos") === "true",
     janela_dedup_horas: numeroSalvo(map.get("janela_dedup_horas"), DEFAULT_CONFIG.janela_dedup_horas),
     expirar_ofertas_horas: numeroSalvo(map.get("expirar_ofertas_horas"), DEFAULT_CONFIG.expirar_ofertas_horas),
     horario_inicio: map.get("horario_inicio") ?? DEFAULT_CONFIG.horario_inicio,
@@ -325,6 +335,11 @@ export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOp
   const atual = getConfigOperacao();
   const p = (parcial || {}) as Record<string, unknown>;
   const texto = (k: keyof ConfigOperacao) => (typeof p[k] === "string" ? (p[k] as string) : (atual[k] as string));
+  const intervaloMin = numeroNaFaixa(p.intervalo_segundos, atual.intervalo_segundos, 0, 86_400);
+  // Chamadores antigos que só ajustam um intervalo fixo continuam ajustando os dois limites.
+  const maximoPadrao = atual.intervalo_segundos === atual.intervalo_max_segundos
+    ? intervaloMin
+    : atual.intervalo_max_segundos;
   // So as chaves da configuracao (nada de gravar auth_secret ou outra chave interna pelo PATCH)
   const proximo: ConfigOperacao = {
     modo_teste: p.modo_teste === undefined ? atual.modo_teste : p.modo_teste === true || p.modo_teste === "true",
@@ -332,7 +347,10 @@ export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOp
     substituto_palavras: texto("substituto_palavras"),
     bloquear_sem_imagem: p.bloquear_sem_imagem === undefined ? atual.bloquear_sem_imagem : p.bloquear_sem_imagem === true || p.bloquear_sem_imagem === "true",
     limite_diario: numeroNaFaixa(p.limite_diario, atual.limite_diario, 0, 100_000),
-    intervalo_segundos: numeroNaFaixa(p.intervalo_segundos, atual.intervalo_segundos, 0, 86_400),
+    intervalo_segundos: intervaloMin,
+    // Maximo menor que o minimo vira o minimo (intervalo fixo)
+    intervalo_max_segundos: Math.max(intervaloMin, numeroNaFaixa(p.intervalo_max_segundos, maximoPadrao, 0, 86_400)),
+    revezar_grupos: p.revezar_grupos === undefined ? atual.revezar_grupos : p.revezar_grupos === true || p.revezar_grupos === "true",
     janela_dedup_horas: numeroNaFaixa(p.janela_dedup_horas, atual.janela_dedup_horas, 0, 24 * 90),
     expirar_ofertas_horas: numeroNaFaixa(p.expirar_ofertas_horas, atual.expirar_ofertas_horas, 0, 24 * 90),
     horario_inicio: horarioValido(p.horario_inicio, atual.horario_inicio),
