@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { lerPalavrasNicho, LIMITE_PALAVRAS_NICHO, NICHOS } from "@/lib/nichos";
+import { dominioAtivo } from "@/lib/dominios";
 import { emModoTeste } from "@/lib/disparador";
 import {
   adicionarGrupo,
+  grupoPorJid,
   atualizarGrupo,
   enviarDoGrupo,
   esteiraDoGrupo,
@@ -92,9 +94,14 @@ export async function PATCH(req: Request) {
     }
   }
   const jid = String(body.jid || "").trim();
+  const dominio = z.string().max(253).optional().safeParse(body.dominio_links);
+  if (!dominio.success || (dominio.data && dominio.data !== grupoPorJid(jid)?.dominio_links && !dominioAtivo(dominio.data))) {
+    return NextResponse.json({ ok: false, erro: "Escolha o domínio padrão ou um domínio ativo." }, { status: 400 });
+  }
   const n = (k: string) => (body[k] !== undefined && body[k] !== "" ? Number(body[k]) : undefined);
   const grupo = atualizarGrupo(jid, {
     ...termos,
+    dominio_links: dominio.data,
     categorias_ids: categorias_ids && [...new Set(categorias_ids)],
     nome: typeof body.nome === "string" ? body.nome : undefined,
     instancia: typeof body.instancia === "string" ? body.instancia : undefined,

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { urlPadraoDosLinks } from "@/lib/hosts";
 import { getDb } from "@/lib/db";
 import { listarGrupos } from "@/lib/grupos";
 import { credenciaisShopee } from "@/lib/shopee-api";
@@ -136,6 +137,7 @@ function painel(dias: number) {
       awin: Boolean((cfg.awin_api_token || process.env.AWIN_API_TOKEN) && awinId),
     },
     ultima_sync: ultimaSincronizacao(),
+    cliques_de_grupo: Boolean(urlPadraoDosLinks() && grupos.some((g) => !g.jid.startsWith("buffer:"))),
     link_proprio: { ...linkProprio, ativo: linkProprioAtivo(linkProprio) },
   };
 }

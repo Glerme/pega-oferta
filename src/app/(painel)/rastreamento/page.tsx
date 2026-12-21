@@ -52,6 +52,7 @@ export interface Painel {
   lojas: { shopee: boolean; awin: boolean };
   ultima_sync: string;
   sync?: Record<"awin" | "shopee", { ok: boolean; vendas: number; erro?: string; pulado?: string }>;
+  cliques_de_grupo: boolean;
   link_proprio: LinkProprio;
   teste?: { ok: boolean; detalhe: string } | null;
 }
@@ -351,7 +352,7 @@ export default function RastreamentoPage() {
   }, [dias, carregar]);
 
   // Com o link proprio ligado o painel acompanha os cliques ao vivo (a cada 15 s, so com a aba visivel)
-  const aoVivoLigado = Boolean(p?.link_proprio.ativo);
+  const aoVivoLigado = Boolean(p?.link_proprio.ativo || p?.cliques_de_grupo || p?.totais.cliques);
   useEffect(() => {
     if (!aoVivoLigado) return;
     const id = setInterval(() => {
@@ -434,7 +435,7 @@ export default function RastreamentoPage() {
         </div>
       )}
 
-      {p.link_proprio.ativo && <AoVivo dados={p.ao_vivo} />}
+      {aoVivoLigado && <AoVivo dados={p.ao_vivo} />}
 
       {/* NUMEROS */}
       <section aria-label="Resumo" className="caixa grid grid-cols-2 overflow-hidden sm:grid-cols-5">
@@ -448,8 +449,8 @@ export default function RastreamentoPage() {
             ["Vendas", String(t.vendas), t.sem_canal ? `${t.sem_canal} sem canal` : "todas com canal"],
             [
               "Cliques",
-              p.link_proprio.ativo || t.cliques ? t.cliques.toLocaleString("pt-BR") : "—",
-              p.link_proprio.ativo || t.cliques
+              aoVivoLigado ? t.cliques.toLocaleString("pt-BR") : "—",
+              aoVivoLigado
                 ? `${t.unicos.toLocaleString("pt-BR")} únicos · ${t.cliques ? Math.round((t.celular / t.cliques) * 100) : 0}% celular`
                 : "ligue o link próprio",
             ],
@@ -597,7 +598,7 @@ export default function RastreamentoPage() {
           <h2 className="px-5 pt-4 text-[15px] font-bold text-tinta">Campeãs de clique</h2>
           {p.campeas.length === 0 ? (
             <Vazio
-              titulo={p.link_proprio.ativo ? "Nenhum clique ainda" : "Os cliques aparecem com o link próprio"}
+              titulo={aoVivoLigado ? "Nenhum clique ainda" : "Os cliques aparecem com o link próprio"}
               texto={
                 p.link_proprio.ativo
                   ? "Os próximos posts já saem com o link curto. Cada clique aparece aqui em segundos."

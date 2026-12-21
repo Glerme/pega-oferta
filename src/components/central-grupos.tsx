@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, Plus, Search } from "lucide-react";
 import { Gaveta } from "@/components/ui/gaveta";
+import { DominioDosLinks } from "@/components/dominio-dos-links";
 import { BuscaTermosGrupo, type EstadoFormularioBusca } from "@/components/busca-termos-grupo";
 import { formatarCentavos } from "@/lib/busca-termos-regras";
 import { LIMITE_PALAVRAS_NICHO } from "@/lib/nichos";
@@ -17,6 +18,7 @@ export interface GrupoCadastrado {
   jid: string;
   nome: string;
   instancia: string;
+  dominio_links: string;
   nichos: string[];
   palavras_incluir: string[];
   palavras_excluir: string[];
@@ -923,6 +925,7 @@ function Configurar(props: {
     por_ciclo: f.por_ciclo,
     intervalo_envio_min: f.intervalo_envio_min,
     instancia: f.instancia,
+    dominio_links: f.dominio_links,
   };
   const pendenciasFiltros = Object.entries(filtros).filter(([chave, valor]) =>
     JSON.stringify(valor) !== JSON.stringify(base[chave as keyof typeof filtros]),
@@ -1300,6 +1303,8 @@ function Configurar(props: {
                 </div>
               </Pergunta>
             )}
+
+            <DominioDosLinks valor={f.dominio_links} aoMudar={(dominio_links) => setF({ ...f, dominio_links })} />
 
             {erro && <p role="alert" className="text-sm text-erro">{erro}</p>}
             <p role="status" className={salvo && !pendenciasFiltros ? "text-sm text-ok" : "sr-only"}>

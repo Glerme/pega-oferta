@@ -24,6 +24,7 @@ const TELAS: Array<[string, string]> = [
   ["/vitrine", "Vitrine Pública"],
   ["/pedagio", "Pedágio"],
   ["/conta", "Conta"],
+  ["/configuracoes/dominios", "Domínios"],
 ];
 
 function tituloDa(caminho: string) {

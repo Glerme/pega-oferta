@@ -31,6 +31,7 @@ import {
   Send,
   Share2,
   UserCog,
+  Globe2,
   Megaphone,
   X,
 } from "lucide-react";
@@ -424,7 +425,7 @@ export function Sidebar({
       ],
     },
     {
-      nome: "Ajustes",
+      nome: "Configurações",
       itens: [
         {
           href: "/conexoes",
@@ -459,6 +460,13 @@ export function Sidebar({
           href: "/pedagio",
           label: "Pedágio",
           icon: Ticket,
+          corBg: "var(--sec-ajustes-bg)",
+          corFg: "var(--sec-ajustes-fg)",
+        },
+        {
+          href: "/configuracoes/dominios",
+          label: "Domínios",
+          icon: Globe2,
           corBg: "var(--sec-ajustes-bg)",
           corFg: "var(--sec-ajustes-fg)",
         },
