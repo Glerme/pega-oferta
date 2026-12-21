@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { z } from "zod";
 import { NOMES_LOJAS, type LojaDetectada } from "@/lib/mensagem-oferta";
+import { reavaliarSemFoto } from "@/lib/grupos";
+import { temFoto } from "@/lib/disparador";
 
 const urlHttp = (campo: string, genero = "inválido") => z.string({
   invalid_type_error: `${campo} deve ser um texto.`,
@@ -41,6 +43,7 @@ export async function PATCH(
   if (campos.length) {
     const set = campos.map(([campo]) => `${campo} = ?`).join(", ");
     db.prepare(`UPDATE ofertas SET ${set} WHERE id = ?`).run(...campos.map(([, valor]) => valor), id);
+    if (temFoto(validacao.data.imagem_url)) reavaliarSemFoto(id);
   }
 
   const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(id);

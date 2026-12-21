@@ -121,7 +121,7 @@ let n = 0;
 function novaOferta() {
   const id = `ofx${++n}`;
   db.prepare(
-    "INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, hash_dedup, criado_em) VALUES (?, 'm1', ?, 'amazon', '', ?, 50, ?, ?)"
+    "INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, imagem_url, hash_dedup, criado_em) VALUES (?, 'm1', ?, 'amazon', '', ?, 50, 'https://m.media-amazon.com/images/I/foto.jpg', ?, ?)"
   ).run(id, `Produto ${n}`, `https://www.amazon.com.br/dp/B0ABC1234${n}?tag=conta-20`, id, new Date().toISOString());
   return id;
 }

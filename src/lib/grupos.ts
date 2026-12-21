@@ -4,7 +4,7 @@ import {
   FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
   excluiCarroMoto, lerListaNichos, lerPalavrasNicho,
 } from "./nichos";
-import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MSG_OFERTA_SEM_IMAGEM } from "./disparador";
+import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MOTIVO_SEM_FOTO, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
 import { notaOferta, type DadosNota } from "./nota-oferta";
 import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
 
@@ -520,6 +520,7 @@ export function motivoDescarte(
   if (filtro && casa(filtro.exclusoes)) return "Palavra excluída pelo grupo";
   const loja = detectarLoja(o.url_afiliado || "");
   if (!linkDeLojaOficial(o.url_afiliado)) return "Sem link oficial de loja";
+  if (!temFoto(o.imagem_url)) return MOTIVO_SEM_FOTO;
   if (g.lojas.length && !(g.lojas as string[]).includes(loja)) return `${NOME_LOJA[loja] || loja} desmarcada no grupo`;
   if (g.nichos.length || filtro?.temCategorias) {
     const daOferta = (o.nichos || "").split(",").filter(Boolean);
@@ -586,6 +587,13 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
     else fila++;
   }
   return { fila, descartadas };
+}
+
+/** Oferta ganhou foto: tira o descarte automatico "Sem foto" para a proxima triagem reavaliar. */
+export function reavaliarSemFoto(ofertaId: string) {
+  getDbGrupos()
+    .prepare("DELETE FROM grupo_esteira WHERE oferta_id = ? AND status = 'descartada' AND motivo = ? AND manual = 0")
+    .run(ofertaId, MOTIVO_SEM_FOTO);
 }
 
 export function triarTodos() {
@@ -737,7 +745,7 @@ async function enviarUma(
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
   if (r.status === "bloqueado" && r.detalhe === MSG_OFERTA_SEM_IMAGEM) {
-    marcar("descartada", r.detalhe);
+    marcar("descartada", MOTIVO_SEM_FOTO);
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
   // Horario, limite do dia, intervalo ou WhatsApp fora: a oferta fica na fila e tenta depois

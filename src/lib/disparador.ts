@@ -52,6 +52,14 @@ export const MSG_MODO_TESTE = "Modo teste ativo: nada foi enviado de verdade (re
 
 export const MSG_OFERTA_SEM_IMAGEM = "Oferta sem imagem: envio bloqueado para não sair sem prévia no WhatsApp.";
 
+/** Motivo visivel na esteira dos grupos quando a oferta nao tem foto. */
+export const MOTIVO_SEM_FOTO = "Sem foto";
+
+/** Foto utilizavel: URL http(s). Vazio ou qualquer outra coisa nao vale (a pessoa precisa ver o que e). */
+export function temFoto(url: string | null | undefined): boolean {
+  return /^https?:\/\/\S+$/i.test((url || "").trim());
+}
+
 /** Modo teste ligado? Todo envio pro WhatsApp tem que perguntar isso antes de sair. */
 export function emModoTeste(): boolean {
   return getConfigOperacao().modo_teste;
@@ -310,7 +318,7 @@ export async function dispararOferta(
     cfg.palavras_bloqueadas,
     cfg.substituto_palavras
   );
-  const bloqueioImagem = checarImagemObrigatoria(oferta, mensagem, cfg.bloquear_sem_imagem);
+  const bloqueioImagem = checarImagemObrigatoria(oferta, mensagem);
   if (bloqueioImagem) return bloqueioImagem;
 
   const bloqueioLink = motivoBloqueioLink(oferta, marca);
@@ -419,8 +427,9 @@ function registrarBloqueio(ofertaId: string, mensagem: string, destino: string, 
   return { ok: false, status: "bloqueado", detalhe, mensagem, enviosCriados: 1 };
 }
 
-export function checarImagemObrigatoria(oferta: Oferta, mensagem: string, bloquearSemImagem: boolean): ResultadoDisparo | null {
-  if (!bloquearSemImagem || oferta.imagem_url?.trim()) return null;
+/** Trava final: oferta sem foto nunca sai, por nenhum caminho (regra fixa do dono, nao configuravel). */
+export function checarImagemObrigatoria(oferta: Pick<Oferta, "id" | "imagem_url">, mensagem: string): ResultadoDisparo | null {
+  if (temFoto(oferta.imagem_url)) return null;
   return registrarBloqueio(oferta.id, mensagem, "imagem", MSG_OFERTA_SEM_IMAGEM);
 }
 
@@ -491,7 +500,7 @@ export async function dispararOfertaEmGrupos(
     imagem_url: oferta.imagem_url || "",
     total: destinos.length,
   };
-  const bloqueioImagem = checarImagemObrigatoria(oferta, mensagem, cfg.bloquear_sem_imagem);
+  const bloqueioImagem = checarImagemObrigatoria(oferta, mensagem);
   if (bloqueioImagem) {
     return { ...base, ok: false, status: "bloqueado", detalhe: bloqueioImagem.detalhe, enviados: 0, resultados: [] };
   }

@@ -51,7 +51,7 @@ export async function POST(req: Request) {
     if (!oferta) return NextResponse.json({ ok: false, erro: "Oferta não encontrada." }, { status: 404 });
     const cfg = getConfigOperacao();
     texto = aplicarPalavrasBloqueadas(texto || textoDoAviso(contato, oferta), cfg.palavras_bloqueadas, cfg.substituto_palavras);
-    const bloqueioImagem = checarImagemObrigatoria(oferta, texto, cfg.bloquear_sem_imagem);
+    const bloqueioImagem = checarImagemObrigatoria(oferta, texto);
     if (bloqueioImagem) {
       return NextResponse.json({ ok: false, status: bloqueioImagem.status, erro: bloqueioImagem.detalhe }, { status: 422 });
     }

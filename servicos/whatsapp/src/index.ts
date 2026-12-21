@@ -23,7 +23,6 @@ import fsSync from "node:fs";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
-  downloadMediaMessage,
   fetchLatestBaileysVersion,
   isJidGroup,
   S_WHATSAPP_NET,
@@ -33,6 +32,7 @@ import makeWASocket, {
 import pino from "pino";
 import QRCode from "qrcode";
 import { enviarMensagem } from "./envio.js";
+import { fotoDaMensagem } from "./foto.js";
 
 const HOST = process.env.WHATSAPP_HOST || "127.0.0.1";
 const PORT = Number(process.env.WHATSAPP_PORT) || 4320;
@@ -238,22 +238,6 @@ function extrairTextoMsg(msg: { message?: Record<string, unknown> | null }): str
     m?.videoMessage?.caption ||
     ""
   ).trim();
-}
-
-/** Foto da mensagem em base64 ("" se nao tem, passa de 8MB ou o download falha). So baixa quando alguem pede. */
-function fotoDaMensagem(msg: Parameters<typeof downloadMediaMessage>[0], sock: WASocket): MsgCache["baixarFoto"] {
-  if (!msg.message?.imageMessage) return undefined;
-  return async () => {
-    try {
-      const buf = (await downloadMediaMessage(msg, "buffer", {}, {
-        logger,
-        reuploadRequest: sock.updateMediaMessage,
-      })) as Buffer;
-      return buf.length > 0 && buf.length <= 8 * 1024 * 1024 ? buf.toString("base64") : "";
-    } catch {
-      return "";
-    }
-  };
 }
 
 function extrairTimestampMs(raw: unknown): number {
@@ -694,7 +678,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
           jid,
           texto,
           timestampMs: extrairTimestampMs(msg.messageTimestamp),
-          baixarFoto: fotoDaMensagem(msg, s),
+          baixarFoto: fotoDaMensagem(msg, s, logger),
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
@@ -735,7 +719,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
           jid,
           texto,
           timestampMs: extrairTimestampMs(msg.messageTimestamp),
-          baixarFoto: fotoDaMensagem(msg, s),
+          baixarFoto: fotoDaMensagem(msg, s, logger),
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
