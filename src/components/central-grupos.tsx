@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, Plus, Search } from "lucide-react";
 import { Gaveta } from "@/components/ui/gaveta";
-import { BuscaTermosGrupo } from "@/components/busca-termos-grupo";
+import { BuscaTermosGrupo, type EstadoFormularioBusca } from "@/components/busca-termos-grupo";
 import { LIMITE_PALAVRAS_NICHO } from "@/lib/nichos";
 
 // Central de grupos no jeito do WhatsApp: lista de grupos a esquerda, "conversa" do grupo a direita.
@@ -736,18 +736,19 @@ function ConversaDoGrupo(props: {
       {configurando && (
         <Configurar
           aoFechar={() => setConfigurando(false)}
+          key={g.jid}
           grupo={g}
           nome={nome}
           nichos={props.nichos}
           categorias={props.categorias}
           numerosDoGrupo={props.numerosDoGrupo}
+          aoBuscar={() => { void carregar().catch(() => {}); }}
           aoSalvar={async (campos) => {
             const resposta = await api("PATCH", { jid: g.jid, ...campos });
             if (!resposta.ok) throw new Error(resposta.erro || "Não deu para salvar as configurações.");
             setMarcadas([]);
-            setConfigurando(false);
-            aoAvisar(`Pronto, ${nome} configurado.`);
-            await Promise.all([carregar(), aoMudar()]);
+            void Promise.all([carregar(), aoMudar()]).catch(() => {});
+            return { ...g, ...resposta.grupo } as GrupoCadastrado;
           }}
         />
       )}
@@ -810,6 +811,10 @@ function Pergunta({ numero, titulo, ajuda, children }: { numero: number; titulo:
   );
 }
 
+const ABAS_CONFIGURACAO = { filtros: "Filtros e envio", busca: "Busca por termos" } as const;
+type AbaConfiguracao = keyof typeof ABAS_CONFIGURACAO;
+const ABAS = ["filtros", "busca"] as const;
+
 function Configurar(props: {
   aoFechar: () => void;
   grupo: GrupoCadastrado;
@@ -817,289 +822,412 @@ function Configurar(props: {
   nichos: Array<{ id: string; nome: string }>;
   categorias: Categoria[];
   numerosDoGrupo: NumeroWhatsapp[];
-  aoSalvar: (campos: ConfiguracaoGrupo) => Promise<void>;
+  aoSalvar: (campos: ConfiguracaoGrupo) => Promise<GrupoCadastrado>;
+  aoBuscar: () => void;
 }) {
   const { grupo, nichos } = props;
+  const id = useId();
+  const [aba, setAba] = useState<AbaConfiguracao>("filtros");
+  const [destino, setDestino] = useState<AbaConfiguracao | "fechar" | null>(null);
+  const [estadoBusca, setEstadoBusca] = useState<EstadoFormularioBusca>({ pendencias: 0, salvando: false, pronto: false });
+  const botoes = useRef<Partial<Record<AbaConfiguracao, HTMLButtonElement | null>>>({});
+  const continuar = useRef<HTMLButtonElement>(null);
+  const [base, setBase] = useState(grupo);
   const [f, setF] = useState(grupo);
   const [incluir, setIncluir] = useState(grupo.palavras_incluir.join("\n"));
   const [excluir, setExcluir] = useState(grupo.palavras_excluir.join("\n"));
   const [novaCategoria, setNovaCategoria] = useState<{ nome: string; palavras: string } | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
+  const [salvo, setSalvo] = useState(false);
+  const filtros = {
+    nichos: f.nichos,
+    categorias_ids: f.categorias_ids,
+    desconto_min: f.desconto_min,
+    preco_min: f.preco_min,
+    preco_max: f.preco_max,
+    lojas: f.lojas,
+    por_ciclo: f.por_ciclo,
+    intervalo_envio_min: f.intervalo_envio_min,
+    instancia: f.instancia,
+  };
+  const pendenciasFiltros = Object.entries(filtros).filter(([chave, valor]) =>
+    JSON.stringify(valor) !== JSON.stringify(base[chave as keyof typeof filtros]),
+  ).length + Number(incluir !== base.palavras_incluir.join("\n"))
+    + Number(excluir !== base.palavras_excluir.join("\n")) + Number(Boolean(novaCategoria));
+  const pendencias = aba === "filtros" ? pendenciasFiltros : estadoBusca.pendencias;
+  const ocupado = aba === "filtros" ? salvando : estadoBusca.salvando;
+  const formulario = `${id}-${aba}-form`;
+
+  useEffect(() => {
+    if (!destino) return;
+    if (pendencias) continuar.current?.focus();
+    else setDestino(null);
+  }, [destino, pendencias]);
+
+  function sair(alvo: AbaConfiguracao | "fechar") {
+    if (ocupado || alvo === aba) return;
+    if (pendencias) setDestino(alvo);
+    else if (alvo === "fechar") props.aoFechar();
+    else trocarAba(alvo);
+  }
+
+  function trocarAba(alvo: AbaConfiguracao) {
+    setEstadoBusca({ pendencias: 0, salvando: false, pronto: false });
+    setAba(alvo);
+    botoes.current[alvo]?.focus();
+  }
+
+  function descartar() {
+    if (destino === "fechar") {
+      props.aoFechar();
+    } else if (destino) {
+      if (aba === "filtros") {
+        setF(base);
+        setIncluir(base.palavras_incluir.join("\n"));
+        setExcluir(base.palavras_excluir.join("\n"));
+        setNovaCategoria(null);
+        setErro("");
+        setSalvo(false);
+      }
+      trocarAba(destino);
+    }
+    setDestino(null);
+  }
 
   const lojasMarcadas = f.lojas.length ? f.lojas : LOJAS.map((l) => l.id);
   const numero = (v: string) => (v === "" ? 0 : Math.max(0, Number(v) || 0));
 
   return (
-    <Gaveta aberta onFechar={props.aoFechar} titulo={`Configurar ${props.nome}`}>
-      <form
-        className="space-y-5 pb-6"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setErro("");
-          setSalvando(true);
-          try {
-            await props.aoSalvar({
-              nichos: f.nichos,
-              categorias_ids: f.categorias_ids,
-              palavras_incluir: incluir,
-              palavras_excluir: excluir,
-              nova_categoria: novaCategoria ?? undefined,
-              desconto_min: f.desconto_min,
-              preco_min: f.preco_min,
-              preco_max: f.preco_max,
-              lojas: f.lojas,
-              por_ciclo: Math.max(1, f.por_ciclo),
-              intervalo_envio_min: Math.max(1, f.intervalo_envio_min),
-              instancia: f.instancia,
-            });
-          } catch (e) {
-            setErro(e instanceof Error ? e.message : "Não deu para salvar as configurações.");
-          } finally {
-            setSalvando(false);
-          }
-        }}
-      >
-        <Pergunta numero={1} titulo="Que tipo de oferta vai para este grupo?" ajuda="A oferta pode combinar com qualquer nicho ou categoria marcada.">
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              aria-pressed={!f.nichos.length && !f.categorias_ids.length && !novaCategoria}
-              onClick={() => {
-                setF({ ...f, nichos: [], categorias_ids: [] });
-                setNovaCategoria(null);
+    <Gaveta
+      aberta
+      onFechar={() => sair("fechar")}
+      sobrelinha="Configurar grupo"
+      titulo={props.nome}
+      navegacao={
+        <div role="tablist" aria-label="Configurar grupo" className="grid shrink-0 grid-cols-2 gap-2 border-b border-linha px-4 py-2 md:px-5">
+          {ABAS.map((item) => (
+            <button key={item} type="button" role="tab"
+              ref={(el) => { botoes.current[item] = el; }}
+              id={`${id}-${item}-tab`}
+              aria-controls={`${id}-${item}-panel`}
+              aria-selected={aba === item} tabIndex={aba === item ? 0 : -1}
+              onClick={() => sair(item)}
+              onKeyDown={(e) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+                e.preventDefault();
+                const alvo = e.key === "Home" ? "filtros" : e.key === "End" ? "busca" : item === "filtros" ? "busca" : "filtros";
+                botoes.current[alvo]?.focus();
               }}
-              className={`h-10 rounded-full border px-4 text-sm font-semibold transition ${
-                !f.nichos.length && !f.categorias_ids.length && !novaCategoria
-                  ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
-              }`}
-            >
-              Todos os tipos
+              className={`flex min-h-10 items-center justify-center gap-1.5 rounded-[10px] px-2 text-sm font-bold ${aba === item ? "bg-rebaixo text-tinta" : "text-tinta-2 hover:bg-fundo"}`}>
+              {ABAS_CONFIGURACAO[item]}
+              {aba === item && pendencias > 0 && (
+                <><span aria-hidden="true" className="size-1.5 rounded-full bg-fogo" /><span className="sr-only">, alterações pendentes</span></>
+              )}
             </button>
-            {nichos.map((n) => {
-              const on = f.nichos.includes(n.id);
-              return (
+          ))}
+        </div>
+      }
+      rodape={
+        <footer className="shrink-0 space-y-2 border-t border-linha bg-superficie px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-5">
+          {pendencias > 0 && <p className="text-center text-xs font-bold text-fogo">
+            {pendencias === 1 ? "1 alteração pendente" : `${pendencias} alterações pendentes`} nesta aba
+          </p>}
+          <button form={formulario} type="submit" disabled={ocupado || (aba === "busca" && !estadoBusca.pronto)}
+            className="btn-primario !min-h-12 w-full !rounded-full">
+            {ocupado ? "Salvando..." : aba === "filtros" ? "Salvar filtros e envio" : "Salvar busca por termos"}
+          </button>
+        </footer>
+      }
+    >
+      {destino && pendencias > 0 && (
+        <div role="alert" className="mb-3 space-y-2 rounded-[14px] border border-alerta/40 bg-alerta-suave p-3 text-fogo-forte">
+          <p className="text-sm font-bold">Alterações não salvas em {ABAS_CONFIGURACAO[aba]}</p>
+          <p className="text-xs text-tinta-2">Salve as alterações ou descarte as edições para {destino === "fechar" ? "fechar a configuração" : `ir para ${ABAS_CONFIGURACAO[destino]}`}.</p>
+          <div className="flex flex-wrap gap-2">
+            <button ref={continuar} type="button" className="btn-primario !rounded-full !px-3"
+              onClick={() => { setDestino(null); botoes.current[aba]?.focus(); }}>Continuar editando</button>
+            <button type="button" className="btn-secundario !rounded-full !px-3" onClick={descartar}>
+              {destino === "fechar" ? "Descartar e fechar" : "Descartar e trocar"}
+            </button>
+          </div>
+        </div>
+      )}
+      <section role="tabpanel" id={`${id}-filtros-panel`} aria-labelledby={`${id}-filtros-tab`} hidden={aba !== "filtros"}>
+        <form
+          id={aba === "filtros" ? formulario : undefined}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (salvando) return;
+            setErro("");
+            setSalvo(false);
+            setSalvando(true);
+            try {
+              const atualizado = await props.aoSalvar({
+                ...filtros,
+                palavras_incluir: incluir,
+                palavras_excluir: excluir,
+                nova_categoria: novaCategoria ?? undefined,
+                por_ciclo: Math.max(1, f.por_ciclo),
+                intervalo_envio_min: Math.max(1, f.intervalo_envio_min),
+              });
+              setF(atualizado);
+              setBase(atualizado);
+              setIncluir(atualizado.palavras_incluir.join("\n"));
+              setExcluir(atualizado.palavras_excluir.join("\n"));
+              setNovaCategoria(null);
+              setDestino(null);
+              setSalvo(true);
+            } catch (e) {
+              setErro(e instanceof Error ? e.message : "Não deu para salvar as configurações.");
+            } finally {
+              setSalvando(false);
+            }
+          }}
+        >
+          <fieldset disabled={salvando} className="space-y-5 pb-2">
+            <legend className="sr-only">Filtros e envio</legend>
+            <Pergunta numero={1} titulo="Que tipo de oferta vai para este grupo?" ajuda="A oferta pode combinar com qualquer nicho ou categoria marcada.">
+              <div className="flex flex-wrap gap-2">
                 <button
-                  key={n.id}
                   type="button"
-                  aria-pressed={on}
-                  onClick={() =>
-                    setF({ ...f, nichos: on ? f.nichos.filter((x) => x !== n.id) : [...f.nichos, n.id] })
-                  }
+                  aria-pressed={!f.nichos.length && !f.categorias_ids.length && !novaCategoria}
+                  onClick={() => {
+                    setF({ ...f, nichos: [], categorias_ids: [] });
+                    setNovaCategoria(null);
+                  }}
                   className={`h-10 rounded-full border px-4 text-sm font-semibold transition ${
-                    on ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
+                    !f.nichos.length && !f.categorias_ids.length && !novaCategoria
+                      ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
                   }`}
                 >
-                  {n.nome}
+                  Todos os tipos
                 </button>
-              );
-            })}
-          </div>
-          <fieldset className="mt-4 space-y-2">
-            <legend className="mb-2 text-sm font-semibold text-tinta">Categorias personalizadas</legend>
-            <p className="text-xs text-tinta-3">Você pode usar a mesma categoria em vários grupos.</p>
-            <div className="flex flex-wrap gap-2">
-              {props.categorias.map((c) => {
-                const on = f.categorias_ids.includes(c.id);
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => setF({
-                      ...f,
-                      categorias_ids: on ? f.categorias_ids.filter((id) => id !== c.id) : [...f.categorias_ids, c.id],
-                    })}
-                    className={`min-h-10 max-w-full break-words rounded-full border px-4 text-sm font-semibold transition ${
-                      on ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
-                    }`}
-                  >
-                    {c.nome}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              aria-expanded={Boolean(novaCategoria)}
-              onClick={() => setNovaCategoria(novaCategoria ? null : { nome: "", palavras: "" })}
-              className="min-h-10 rounded-full border border-linha-forte px-4 text-sm font-semibold text-tinta hover:bg-rebaixo"
-            >
-              {novaCategoria ? "Cancelar nova categoria" : "Criar categoria"}
-            </button>
-            {novaCategoria && (
-              <div className="space-y-3 rounded-xl border border-linha p-3">
-                <label className="block text-sm font-medium text-tinta">
-                  Nome da categoria
-                  <input
-                    required maxLength={80} className="campo mt-1 w-full" value={novaCategoria.nome}
-                    onChange={(e) => setNovaCategoria({ ...novaCategoria, nome: e.target.value })}
-                  />
-                </label>
-                <label className="block text-sm font-medium text-tinta">
-                  Termos da categoria
-                  <textarea
-                    required maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
-                    className="campo mt-1 !h-auto w-full py-2" placeholder="monitor, teclado, pc!"
-                    value={novaCategoria.palavras}
-                    onChange={(e) => setNovaCategoria({ ...novaCategoria, palavras: e.target.value })}
-                  />
-                </label>
-                <p className="text-xs text-tinta-3">Separe os termos por vírgula ou quebra de linha. Use ! para palavra inteira. Ao salvar, a categoria fica marcada neste grupo.</p>
-              </div>
-            )}
-          </fieldset>
-        </Pergunta>
-
-        <Pergunta numero={2} titulo="Quais ofertas podem ir?" ajuda="Deixe em branco o que não importa.">
-          <div className="mb-4 space-y-3">
-            <p id="sintaxe-palavras-grupo" className="text-xs text-tinta-3">
-              Separe os termos por vírgula ou quebra de linha. Use ! no fim para casar a palavra inteira, como pc!.
-            </p>
-            <label className="block text-sm font-medium text-tinta">
-              Incluir pelo menos um termo
-              <textarea
-                aria-describedby="sintaxe-palavras-grupo" maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
-                className="campo mt-1 !h-auto w-full py-2" value={incluir} onChange={(e) => setIncluir(e.target.value)}
-              />
-            </label>
-            <label className="block text-sm font-medium text-tinta">
-              Excluir se aparecer qualquer termo
-              <textarea
-                aria-describedby="sintaxe-palavras-grupo prioridade-exclusao-grupo"
-                maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
-                className="campo mt-1 !h-auto w-full py-2" value={excluir} onChange={(e) => setExcluir(e.target.value)}
-              />
-            </label>
-            <p id="prioridade-exclusao-grupo" className="text-xs text-tinta-3">A exclusão tem prioridade sobre a inclusão.</p>
-          </div>
-          <div className="space-y-3 text-[15px] text-tinta">
-            <label className="flex flex-wrap items-center gap-2">
-              Só com desconto de pelo menos
-              <input
-                type="number"
-                min={0}
-                inputMode="numeric"
-                value={f.desconto_min || ""}
-                placeholder="0"
-                onChange={(e) => setF({ ...f, desconto_min: numero(e.target.value) })}
-                className="campo !h-11 !w-20 text-center text-[15px]"
-              />
-              %
-            </label>
-            <label className="flex flex-wrap items-center gap-2">
-              Preço entre R$
-              <input
-                type="number"
-                min={0}
-                inputMode="decimal"
-                value={f.preco_min || ""}
-                placeholder="0"
-                onChange={(e) => setF({ ...f, preco_min: numero(e.target.value) })}
-                className="campo !h-11 !w-24 text-center text-[15px]"
-              />
-              e R$
-              <input
-                type="number"
-                min={0}
-                inputMode="decimal"
-                value={f.preco_max || ""}
-                placeholder="sem limite"
-                onChange={(e) => setF({ ...f, preco_max: numero(e.target.value) })}
-                className="campo !h-11 !w-28 text-center text-[15px]"
-              />
-            </label>
-            <div>
-              <p>Das lojas:</p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {LOJAS.map((l) => {
-                  const on = lojasMarcadas.includes(l.id);
+                {nichos.map((n) => {
+                  const on = f.nichos.includes(n.id);
                   return (
-                    <label
-                      key={l.id}
-                      className={`flex h-11 cursor-pointer items-center gap-2 rounded-[10px] border px-3 ${
-                        on ? "border-tinta" : "border-linha-forte"
+                    <button
+                      key={n.id}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() =>
+                        setF({ ...f, nichos: on ? f.nichos.filter((x) => x !== n.id) : [...f.nichos, n.id] })
+                      }
+                      className={`h-10 rounded-full border px-4 text-sm font-semibold transition ${
+                        on ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={on}
-                        onChange={() => {
-                          const novas = on ? lojasMarcadas.filter((x) => x !== l.id) : [...lojasMarcadas, l.id];
-                          if (novas.length === 0) return;
-                          setF({ ...f, lojas: novas.length === LOJAS.length ? [] : novas });
-                        }}
-                        className="h-5 w-5 accent-[var(--wa-verde)]"
-                      />
-                      {l.nome}
-                    </label>
+                      {n.nome}
+                    </button>
                   );
                 })}
               </div>
-            </div>
-          </div>
-        </Pergunta>
-
-        <Pergunta numero={3} titulo="Com que ritmo?" ajuda="Vale quando o envio automático está ligado.">
-          <label className="flex flex-wrap items-center gap-2 text-[15px] text-tinta">
-            Enviar
-            <input
-              type="number"
-              min={1}
-              inputMode="numeric"
-              value={f.por_ciclo || ""}
-              onChange={(e) => setF({ ...f, por_ciclo: numero(e.target.value) })}
-              className="campo !h-11 !w-20 text-center text-[15px]"
-            />
-            oferta(s) a cada
-            <input
-              type="number"
-              min={1}
-              inputMode="numeric"
-              value={f.intervalo_envio_min || ""}
-              onChange={(e) => setF({ ...f, intervalo_envio_min: numero(e.target.value) })}
-              className="campo !h-11 !w-20 text-center text-[15px]"
-            />
-            minuto(s)
-          </label>
-        </Pergunta>
-
-        {props.numerosDoGrupo.length > 1 && (
-          <Pergunta numero={4} titulo="Por qual WhatsApp enviar?" ajuda="Este grupo está em mais de um número seu.">
-            <div className="space-y-2">
-              {props.numerosDoGrupo.map((n) => (
-                <label
-                  key={n.id}
-                  className={`flex h-12 cursor-pointer items-center gap-3 rounded-[10px] border px-3 text-[15px] ${
-                    f.instancia === n.id ? "border-tinta" : "border-linha-forte"
-                  }`}
+              <fieldset className="mt-4 space-y-2">
+                <legend className="mb-2 text-sm font-semibold text-tinta">Categorias personalizadas</legend>
+                <p className="text-xs text-tinta-3">Você pode usar a mesma categoria em vários grupos.</p>
+                <div className="flex flex-wrap gap-2">
+                  {props.categorias.map((c) => {
+                    const on = f.categorias_ids.includes(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setF({
+                          ...f,
+                          categorias_ids: on ? f.categorias_ids.filter((id) => id !== c.id) : [...f.categorias_ids, c.id],
+                        })}
+                        className={`min-h-10 max-w-full break-words rounded-full border px-4 text-sm font-semibold transition ${
+                          on ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
+                        }`}
+                      >
+                        {c.nome}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  aria-expanded={Boolean(novaCategoria)}
+                  onClick={() => setNovaCategoria(novaCategoria ? null : { nome: "", palavras: "" })}
+                  className="min-h-10 rounded-full border border-linha-forte px-4 text-sm font-semibold text-tinta hover:bg-rebaixo"
                 >
-                  <input
-                    type="radio"
-                    name="numero"
-                    checked={f.instancia === n.id}
-                    onChange={() => setF({ ...f, instancia: n.id })}
-                    className="h-5 w-5 accent-[var(--wa-verde)]"
-                  />
-                  {rotuloNumero(n)}
-                </label>
-              ))}
-            </div>
-          </Pergunta>
-        )}
+                  {novaCategoria ? "Cancelar nova categoria" : "Criar categoria"}
+                </button>
+                {novaCategoria && (
+                  <div className="space-y-3 rounded-xl border border-linha p-3">
+                    <label className="block text-sm font-medium text-tinta">
+                      Nome da categoria
+                      <input
+                        required maxLength={80} className="campo mt-1 w-full" value={novaCategoria.nome}
+                        onChange={(e) => setNovaCategoria({ ...novaCategoria, nome: e.target.value })}
+                      />
+                    </label>
+                    <label className="block text-sm font-medium text-tinta">
+                      Termos da categoria
+                      <textarea
+                        required maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
+                        className="campo mt-1 !h-auto w-full py-2" placeholder="monitor, teclado, pc!"
+                        value={novaCategoria.palavras}
+                        onChange={(e) => setNovaCategoria({ ...novaCategoria, palavras: e.target.value })}
+                      />
+                    </label>
+                    <p className="text-xs text-tinta-3">Separe os termos por vírgula ou quebra de linha. Use ! para palavra inteira. Ao salvar, a categoria fica marcada neste grupo.</p>
+                  </div>
+                )}
+              </fieldset>
+            </Pergunta>
 
-        {erro && <p role="alert" className="text-sm text-fogo">{erro}</p>}
-        <button
-          type="submit"
-          disabled={salvando}
-          className="h-12 w-full rounded-full bg-[var(--wa-verde)] text-base font-bold text-[var(--wa-verde-texto)] hover:brightness-95 disabled:opacity-50"
-        >
-          {salvando ? "Salvando..." : "Salvar"}
-        </button>
-      </form>
-      <div className="pb-6">
-        <BuscaTermosGrupo jid={grupo.jid} grupoAtivo={grupo.ativo} />
-      </div>
+            <Pergunta numero={2} titulo="Quais ofertas podem ir?" ajuda="Deixe em branco o que não importa.">
+              <div className="mb-4 space-y-3">
+                <p id="sintaxe-palavras-grupo" className="text-xs text-tinta-3">
+                  Separe os termos por vírgula ou quebra de linha. Use ! no fim para casar a palavra inteira, como pc!.
+                </p>
+                <label className="block text-sm font-medium text-tinta">
+                  Incluir pelo menos um termo
+                  <textarea
+                    aria-describedby="sintaxe-palavras-grupo" maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
+                    className="campo mt-1 !h-auto w-full py-2" value={incluir} onChange={(e) => setIncluir(e.target.value)}
+                  />
+                </label>
+                <label className="block text-sm font-medium text-tinta">
+                  Excluir se aparecer qualquer termo
+                  <textarea
+                    aria-describedby="sintaxe-palavras-grupo prioridade-exclusao-grupo"
+                    maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
+                    className="campo mt-1 !h-auto w-full py-2" value={excluir} onChange={(e) => setExcluir(e.target.value)}
+                  />
+                </label>
+                <p id="prioridade-exclusao-grupo" className="text-xs text-tinta-3">A exclusão tem prioridade sobre a inclusão.</p>
+              </div>
+              <div className="space-y-3 text-[15px] text-tinta">
+                <label className="flex flex-wrap items-center gap-2">
+                  Só com desconto de pelo menos
+                  <input
+                    type="number"
+                    min={0}
+                    inputMode="numeric"
+                    value={f.desconto_min || ""}
+                    placeholder="0"
+                    onChange={(e) => setF({ ...f, desconto_min: numero(e.target.value) })}
+                    className="campo !h-11 !w-20 text-center text-[15px]"
+                  />
+                  %
+                </label>
+                <label className="flex flex-wrap items-center gap-2">
+                  Preço entre R$
+                  <input
+                    type="number"
+                    min={0}
+                    inputMode="decimal"
+                    value={f.preco_min || ""}
+                    placeholder="0"
+                    onChange={(e) => setF({ ...f, preco_min: numero(e.target.value) })}
+                    className="campo !h-11 !w-24 text-center text-[15px]"
+                  />
+                  e R$
+                  <input
+                    type="number"
+                    min={0}
+                    inputMode="decimal"
+                    value={f.preco_max || ""}
+                    placeholder="sem limite"
+                    onChange={(e) => setF({ ...f, preco_max: numero(e.target.value) })}
+                    className="campo !h-11 !w-28 text-center text-[15px]"
+                  />
+                </label>
+                <div>
+                  <p>Das lojas:</p>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    {LOJAS.map((l) => {
+                      const on = lojasMarcadas.includes(l.id);
+                      return (
+                        <label
+                          key={l.id}
+                          className={`flex h-11 cursor-pointer items-center gap-2 rounded-[10px] border px-3 ${
+                            on ? "border-tinta" : "border-linha-forte"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            onChange={() => {
+                              const novas = on ? lojasMarcadas.filter((x) => x !== l.id) : [...lojasMarcadas, l.id];
+                              if (novas.length === 0) return;
+                              setF({ ...f, lojas: novas.length === LOJAS.length ? [] : novas });
+                            }}
+                            className="h-5 w-5 accent-[var(--wa-verde)]"
+                          />
+                          {l.nome}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </Pergunta>
+
+            <Pergunta numero={3} titulo="Com que ritmo?" ajuda="Vale quando o envio automático está ligado.">
+              <label className="flex flex-wrap items-center gap-2 text-[15px] text-tinta">
+                Enviar
+                <input
+                  type="number"
+                  min={1}
+                  inputMode="numeric"
+                  value={f.por_ciclo || ""}
+                  onChange={(e) => setF({ ...f, por_ciclo: numero(e.target.value) })}
+                  className="campo !h-11 !w-20 text-center text-[15px]"
+                />
+                oferta(s) a cada
+                <input
+                  type="number"
+                  min={1}
+                  inputMode="numeric"
+                  value={f.intervalo_envio_min || ""}
+                  onChange={(e) => setF({ ...f, intervalo_envio_min: numero(e.target.value) })}
+                  className="campo !h-11 !w-20 text-center text-[15px]"
+                />
+                minuto(s)
+              </label>
+            </Pergunta>
+
+            {props.numerosDoGrupo.length > 1 && (
+              <Pergunta numero={4} titulo="Por qual WhatsApp enviar?" ajuda="Este grupo está em mais de um número seu.">
+                <div className="space-y-2">
+                  {props.numerosDoGrupo.map((n) => (
+                    <label
+                      key={n.id}
+                      className={`flex h-12 cursor-pointer items-center gap-3 rounded-[10px] border px-3 text-[15px] ${
+                        f.instancia === n.id ? "border-tinta" : "border-linha-forte"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="numero"
+                        checked={f.instancia === n.id}
+                        onChange={() => setF({ ...f, instancia: n.id })}
+                        className="h-5 w-5 accent-[var(--wa-verde)]"
+                      />
+                      {rotuloNumero(n)}
+                    </label>
+                  ))}
+                </div>
+              </Pergunta>
+            )}
+
+            {erro && <p role="alert" className="text-sm text-erro">{erro}</p>}
+            <p role="status" className={salvo && !pendenciasFiltros ? "text-sm text-ok" : "sr-only"}>
+              {salvo && !pendenciasFiltros ? "Filtros e envio salvos." : ""}
+            </p>
+          </fieldset>
+        </form>
+      </section>
+      <section role="tabpanel" id={`${id}-busca-panel`} aria-labelledby={`${id}-busca-tab`} hidden={aba !== "busca"}>
+        {aba === "busca" && (
+          <BuscaTermosGrupo jid={grupo.jid} grupoAtivo={grupo.ativo}
+            formulario={formulario} aoMudarEstado={setEstadoBusca} aoBuscar={props.aoBuscar} />
+        )}
+      </section>
     </Gaveta>
   );
 }

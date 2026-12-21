@@ -1,25 +1,27 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { usuarioAtual } from "@/lib/auth";
-import { credenciaisAliExpress } from "@/lib/aliexpress-api";
-import { credenciaisShopee } from "@/lib/shopee-api";
-import { LIMITES_BUSCA, LOJAS_BUSCA, lerBuscaDoGrupo, lerTermosBusca, padraoBusca, salvarBuscaDoGrupo } from "@/lib/busca-termos";
+import {
+  LIMITES_BUSCA, LOJAS_BUSCA, buscarAgora, credenciaisBusca, disponibilidadeBusca,
+  lerBuscaDoGrupo, lerTermosBusca, padraoBusca, salvarBuscaDoGrupo,
+} from "@/lib/busca-termos";
 
 export const dynamic = "force-dynamic";
 
-function credenciais() {
-  return { aliexpress: Boolean(credenciaisAliExpress()), shopee: Boolean(credenciaisShopee()) };
+function dadosBusca(jid: string) {
+  const busca = lerBuscaDoGrupo(jid);
+  return {
+    busca: busca ?? { ...padraoBusca(jid), estado: [] },
+    credenciais: credenciaisBusca(),
+    disponibilidade: disponibilidadeBusca(jid, busca),
+  };
 }
 
 export async function GET(req: Request) {
   if (!(await usuarioAtual())) return NextResponse.json({ erro: "Entre no painel." }, { status: 401 });
   const jid = new URL(req.url).searchParams.get("jid") || "";
   if (!jid) return NextResponse.json({ erro: "Grupo sem identificador." }, { status: 400 });
-  return NextResponse.json({
-    busca: lerBuscaDoGrupo(jid) ?? { ...padraoBusca(jid), estado: [] },
-    credenciais: credenciais(),
-    limites: LIMITES_BUSCA,
-  });
+  return NextResponse.json({ ...dadosBusca(jid), limites: LIMITES_BUSCA });
 }
 
 const n = (max: number) => z.coerce.number().min(0).max(max);
@@ -49,5 +51,19 @@ export async function PUT(req: Request) {
     lojas: lojas as Array<"aliexpress" | "shopee"> | undefined,
   });
   if (!salvo) return NextResponse.json({ erro: "Grupo não encontrado." }, { status: 404 });
-  return NextResponse.json({ busca: lerBuscaDoGrupo(jid), credenciais: credenciais() });
+  return NextResponse.json(dadosBusca(jid));
+}
+
+export async function POST(req: Request) {
+  if (!(await usuarioAtual())) return NextResponse.json({ erro: "Entre no painel." }, { status: 401 });
+  const lido = corpo.pick({ jid: true }).safeParse(await req.json().catch(() => null));
+  if (!lido.success) return NextResponse.json({ erro: "Grupo sem identificador." }, { status: 400 });
+  const { jid } = lido.data;
+  const resultado = await buscarAgora(jid);
+  if ("disponibilidade" in resultado) {
+    return NextResponse.json({ ...dadosBusca(jid), disponibilidade: resultado.disponibilidade }, {
+      status: resultado.disponibilidade.estado === "espera" ? 429 : 409,
+    });
+  }
+  return NextResponse.json({ ...dadosBusca(jid), ...resultado });
 }

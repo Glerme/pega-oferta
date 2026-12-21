@@ -1,3 +1,4 @@
+import { esperaCota } from "./espera-cota";
 import crypto from "node:crypto";
 import { setTimeout as esperar } from "node:timers/promises";
 import { getDb } from "./db";
@@ -60,6 +61,7 @@ interface FalhaShopee {
   motivo: "credenciais" | "graphql" | "http" | "resposta" | "tempo" | "rede";
   status?: number;
   codigo?: number;
+  cotaAte?: number;
 }
 
 /** Chamada assinada na Open API da Shopee (o mesmo jeito do link curto). */
@@ -98,9 +100,11 @@ export async function consultaShopee<T>(
         motivo: "graphql",
         status: res.status,
         codigo,
+        cotaAte: codigo === 10030 || res.status === 429 ? esperaCota(res) : undefined,
         erro: (codigo && ERROS_SHOPEE[codigo]) || "A Shopee não conseguiu processar a consulta.",
       };
     }
+    if (res.status === 429) return { ok: false, motivo: "http", status: res.status, erro: ERROS_SHOPEE[10030]!, cotaAte: esperaCota(res) };
     if (!res.ok) return { ok: false, motivo: "http", status: res.status, erro: "A Shopee está indisponível para consultas." };
     if (!d?.data) return { ok: false, motivo: "resposta", status: res.status, erro: "A Shopee enviou uma resposta inesperada." };
     return { ok: true, data: d.data };
@@ -200,7 +204,7 @@ export async function buscarProdutosShopee(
   palavras: string,
   { pagina = 1, porPagina = 20, ordem = 2 }: { pagina?: number; porPagina?: number; ordem?: 1 | 2 | 3 | 4 | 5 } = {},
   cred = credenciaisShopee()
-): Promise<{ ok: true; produtos: ProdutoShopee[]; temMais: boolean } | { ok: false; erro: string }> {
+): Promise<{ ok: true; produtos: ProdutoShopee[]; temMais: boolean } | { ok: false; erro: string; cotaAte?: number }> {
   const keyword = palavras.trim();
   if (!keyword) return { ok: false, erro: "Informe um termo para a busca." };
   if (![pagina, porPagina].every((n) => Number.isInteger(n) && n >= 1 && n <= 2_147_483_647)) {
@@ -222,6 +226,7 @@ export async function buscarProdutosShopee(
     console.warn("[busca] Shopee productOfferV2", {
       pagina, porPagina, ordem, tentativa, motivo: r.motivo, status: r.status, codigo: r.codigo,
     });
+    if (r.cotaAte) return { ok: false, erro: r.erro, cotaAte: r.cotaAte };
     if (r.codigo !== 10000 || tentativa === 2) return { ok: false, erro: r.erro };
     await esperar(1_000);
   }
