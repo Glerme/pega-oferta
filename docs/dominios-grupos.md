@@ -16,7 +16,7 @@ O domínio padrão é usado se a seleção estiver vazia, pausada ou indisponív
 
 ## Domínio no EasyPanel (instalação com Traefik)
 
-O proxy desta instalação é o Traefik do EasyPanel, que gera as rotas a partir de **Domínios** do serviço `apps_pega-oferta`. Por cada domínio de grupo: **Adicionar domínio** com o host, HTTPS ligado, caminho (Path) `/l/` e porta `3000`. O caminho vira `Host(...) && PathPrefix("/l/")`; a aplicação ainda recusa qualquer rota além de `/l/verificar` e `/l/<7 caracteres>` (GET/HEAD) nesses hosts. Nada muda no Traefik fora do que o EasyPanel gera. O mesmo guia aparece em **Configurações → Domínios**.
+O proxy desta instalação é o Traefik do EasyPanel, que gera as rotas a partir de **Domínios** do serviço `apps_pega-oferta`. Por cada domínio de grupo: **Adicionar domínio** com o host, HTTPS ligado, caminho (Path) `/l/` e porta `3000`. O caminho vira `Host(...) && PathPrefix("/l/")`; a aplicação ainda recusa qualquer rota além de `/l/verificar` e `/l/<7 caracteres>` (GET/HEAD) nesses hosts. Nada muda no Traefik fora do que o EasyPanel gera. O mesmo guia aparece em **Configurações → Domínios**, sempre com exemplos fixos (`meudominio.com.br`, `painel.exemplo.com.br`, `203.0.113.10`); os valores reais (TXT, destino do CNAME e IP) ficam só no cartão de cada domínio.
 
 ## Registro.br
 

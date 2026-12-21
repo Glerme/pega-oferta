@@ -91,8 +91,7 @@ export default function DominiosPage() {
       {painel && <p className="mb-5 text-sm text-tinta-2">
         Domínio padrão dos links. <strong className="break-all text-tinta">{painel.origem_padrao ? new URL(painel.origem_padrao).hostname : "Configure uma URL HTTPS para o painel"}</strong>
       </p>}
-      {painel?.origem_padrao && <GuiaDominios painelHost={new URL(painel.origem_padrao).hostname} ips={painel.ips_padrao}
-        exemplo={painel.dominios[0] && { host: painel.dominios[0].host, token: painel.dominios[0].token }} />}
+      {painel?.origem_padrao && <GuiaDominios />}
       <p role="status" className={aviso || ocupado?.acao === "verificar" || ocupado?.acao === "reativar" ? "mb-4 text-sm text-tinta" : "sr-only"}>
         {ocupado?.acao === "verificar" || ocupado?.acao === "reativar" ? `Verificando ${ocupado.host}…` : aviso}
       </p>
@@ -142,6 +141,7 @@ export default function DominiosPage() {
                     <div className="mt-2 space-y-2">
                       <p className="text-sm text-tinta-2">Aponte o domínio para o mesmo proxy do painel. Para o domínio raiz, use A/AAAA ou o equivalente a CNAME do seu provedor.</p>
                       <Registro rotulo="Destino para CNAME" valor={new URL(painel.origem_padrao).hostname} copiar={copiar} />
+                      {painel.ips_padrao.map((ip) => <Registro key={ip} rotulo="IP para A (domínio raiz)" valor={ip} copiar={copiar} />)}
                     </div>
                   )}
                   {chave === "https" && <p className="mt-1 text-sm text-tinta-2">Configure o certificado no proxy e encaminhe o host <strong className="break-all">{d.host}</strong> para o mesmo serviço.</p>}
