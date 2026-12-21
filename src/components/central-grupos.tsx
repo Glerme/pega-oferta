@@ -1098,7 +1098,7 @@ function Configurar(props: {
         </button>
       </form>
       <div className="pb-6">
-        <BuscaTermosGrupo jid={grupo.jid} />
+        <BuscaTermosGrupo jid={grupo.jid} grupoAtivo={grupo.ativo} />
       </div>
     </Gaveta>
   );

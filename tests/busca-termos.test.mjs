@@ -22,7 +22,7 @@ const { adicionarGrupo, atualizarGrupo, esteiraDoGrupo } = await import("../src/
 const { assinarAliExpress, buscarProdutosAliExpress, statusAliExpressApi, salvarCredenciaisAliExpress } = await import(
   "../src/lib/aliexpress-api.ts"
 );
-const { salvarCredenciaisShopee } = await import("../src/lib/shopee-api.ts");
+const { buscarProdutosShopee, salvarCredenciaisShopee } = await import("../src/lib/shopee-api.ts");
 const { linkComTagDoUsuario, linkDeLojaOficial } = await import("../src/lib/afiliado.ts");
 const busca = await import("../src/lib/busca-termos.ts");
 
@@ -40,7 +40,7 @@ function mockFetch() {
   chamadas = [];
   globalThis.fetch = async (url, init = {}) => {
     const corpo = String(init.body || "");
-    chamadas.push({ url: String(url), corpo });
+    chamadas.push({ url: String(url), corpo, headers: init.headers });
     if (String(url) === "https://api-sg.aliexpress.com/sync") return Response.json(respostaAli(new URLSearchParams(corpo)));
     if (String(url) === "https://open-api.affiliate.shopee.com.br/graphql") {
       if (corpo.includes("generateShortLink")) {
@@ -108,7 +108,50 @@ test("product.query manda os parametros do Brasil e le os produtos", async () =>
 
   respostaAli = () => ({ error_response: { code: 15, msg: "Invalid signature" } });
   const erro = await buscarProdutosAliExpress("pokemon");
-  assert.deepEqual(erro, { ok: false, erro: "AliExpress: Invalid signature" });
+  assert.deepEqual(erro, { ok: false, erro: "O AliExpress recusou a assinatura. Confira as credenciais em Afiliados." });
+
+  respostaAli = () => ({ aliexpress_affiliate_product_query_response: { resp_result: { resp_code: 405 } } });
+  assert.deepEqual(await buscarProdutosAliExpress("pokemon chaveiro"), { ok: true, produtos: [] });
+});
+
+test("productOfferV2 repete apenas o erro de sistema e assina cada corpo enviado", async (t) => {
+  const logs = t.mock.method(console, "warn", () => {});
+  const cred = { appId: "123456", secret: "segredo-shopee-falso" };
+  respostaShopee = () => chamadas.length === 1
+    ? { errors: [{ message: "mensagem externa com segredo-shopee-falso", extensions: { code: 10000 } }] }
+    : { data: { productOfferV2: { nodes: [], pageInfo: { hasNextPage: false } } } };
+  assert.deepEqual(
+    await buscarProdutosShopee(" pokemon pelucia ", { pagina: 2, porPagina: 50 }, cred),
+    { ok: true, produtos: [], temMais: false },
+  );
+  assert.equal(chamadas.length, 2);
+  assert.equal(chamadas[0].corpo, chamadas[1].corpo);
+  assert.equal(
+    JSON.parse(chamadas[0].corpo).query,
+    '{productOfferV2(keyword:"pokemon pelucia",sortType:2,page:2,limit:50){nodes{itemId productName priceMin priceDiscountRate sales ratingStar imageUrl productLink} pageInfo{hasNextPage}}}',
+  );
+  for (const { headers, corpo } of chamadas) {
+    assert.equal(headers["Content-Type"], "application/json");
+    const auth = /^SHA256 Credential=123456, Timestamp=(\d{10}), Signature=([0-9a-f]{64})$/.exec(headers.Authorization);
+    assert.ok(auth);
+    const [, timestamp, assinatura] = auth;
+    assert.ok(Math.abs(Date.now() / 1000 - Number(timestamp)) < 10);
+    assert.equal(assinatura, crypto.createHash("sha256").update(cred.appId + timestamp + corpo + cred.secret).digest("hex"));
+    assert.ok(!corpo.includes(cred.secret));
+  }
+  assert.deepEqual(logs.mock.calls[0].arguments[1], {
+    pagina: 2, porPagina: 50, ordem: 2, tentativa: 1, motivo: "graphql", status: 200, codigo: 10000,
+  });
+  assert.ok(!JSON.stringify(logs.mock.calls[0].arguments).includes(cred.secret));
+
+  chamadas = [];
+  respostaShopee = () => ({ errors: [{ extensions: { code: 10030 } }] });
+  const limitada = await buscarProdutosShopee('Pokémon "chaveiro"', {}, cred);
+  assert.equal(limitada.erro, "A Shopee atingiu o limite de consultas.");
+  assert.equal(chamadas.length, 1);
+  assert.ok(JSON.parse(chamadas[0].corpo).query.includes('keyword:"Pokémon \\"chaveiro\\""'));
+  assert.equal((await buscarProdutosShopee("pokemon chaveiro", { pagina: 1.5 }, cred)).ok, false);
+  assert.equal(chamadas.length, 1);
 });
 
 test("credenciais do AliExpress: painel primeiro, ambiente de reserva, Secret nunca sai", () => {
@@ -152,13 +195,13 @@ test("itens das APIs viram oferta comum (preco, desconto, vendas, nota)", () => 
   assert.deepEqual(busca.lerTermosBusca("Pokemon Pelucia\npokemon pelucia, pikachu\n\n"), ["pokemon pelucia", "pikachu"]);
 });
 
-test("busca do grupo: entra na fila do grupo, sem repetir, com filtros e erro registrado", async () => {
+test("busca do grupo: entra na fila e registra erro por loja com a próxima tentativa", async (t) => {
   salvarCredenciaisShopee("app-falso", "segredo-shopee-falso");
   adicionarGrupo("grama@g.us", "Grama Alta • Ofertas Pokémon", "principal");
   atualizarGrupo("grama@g.us", { palavras_incluir: ["pokemon", "pikachu"], palavras_excluir: ["capinha"] });
 
   const salvo = busca.salvarBuscaDoGrupo("grama@g.us", {
-    termos: ["pokemon pelucia", "pikachu"],
+    termos: ["pokemon pelucia", "pokemon chaveiro"],
     desconto_min: 30,
     vendas_min: 10,
   });
@@ -215,21 +258,63 @@ test("busca do grupo: entra na fila do grupo, sem repetir, com filtros e erro re
   const estado = busca.lerBuscaDoGrupo("grama@g.us").estado.find((e) => e.termo === "pokemon pelucia");
   const espera = Date.parse(estado.proxima_busca) - Date.parse(estado.ultima_busca);
   assert.ok(espera >= 2 * 3_600_000 && espera <= 3 * 3_600_000, `espera de ${espera} ms`);
-  assert.deepEqual(busca.proximoTermoVencido(), { jid: "grama@g.us", termo: "pikachu" });
+  assert.deepEqual(busca.proximoTermoVencido(), { jid: "grama@g.us", termo: "pokemon chaveiro" });
 
   // Mesmos produtos de novo: tudo repetido; e o erro da Shopee fica registrado no termo
-  respostaShopee = () => ({ errors: [{ message: "Rate limit" }] });
+  const logs = t.mock.method(console, "warn", () => {});
+  respostaShopee = () => ({ errors: [{ message: "[10000] System Error segredo-shopee-falso" }] });
+  chamadas = [];
   const r2 = await busca.tickBuscaPorTermos();
   assert.equal(r2.novas, 0);
   assert.equal(r2.duplicadas, 2);
-  assert.equal(r2.erro, "Shopee: Rate limit");
-  const est2 = busca.lerBuscaDoGrupo("grama@g.us").estado.find((e) => e.termo === "pikachu");
-  assert.equal(est2.erro, "Shopee: Rate limit");
+  assert.equal(r2.erro, "Shopee: A Shopee teve um erro interno ao processar a consulta.");
+  const consultasShopee = chamadas.filter((c) => c.corpo.includes("productOfferV2"));
+  assert.equal(consultasShopee.length, 2);
+  assert.match(JSON.parse(consultasShopee[1].corpo).query, /keyword:"pokemon chaveiro"/);
+  const est2 = busca.lerBuscaDoGrupo("grama@g.us").estado.find((e) => e.termo === "pokemon chaveiro");
+  assert.equal(est2.erro, r2.erro);
+  assert.deepEqual(est2.erros_lojas, { shopee: "A Shopee teve um erro interno ao processar a consulta." });
+  assert.ok(Date.parse(est2.proxima_busca) > Date.parse(est2.ultima_busca));
+  assert.ok(!JSON.stringify(est2).includes("segredo-shopee-falso"));
+  assert.ok(logs.mock.calls.every(({ arguments: args }) => !JSON.stringify(args).includes("segredo-shopee-falso")));
 
   // Tudo em dia: nao chama API nenhuma
   chamadas = [];
   assert.equal(await busca.tickBuscaPorTermos(), null);
   assert.equal(chamadas.length, 0);
+
+  db.prepare("UPDATE buscas_termos_estado SET erro = ? WHERE jid = ? AND termo = ?")
+    .run("AliExpress: segredo-antigo | Shopee: [10000] System Error", "grama@g.us", "pokemon chaveiro");
+  const legado = busca.lerBuscaDoGrupo("grama@g.us").estado.find((e) => e.termo === "pokemon chaveiro");
+  assert.deepEqual(legado.erros_lojas, {
+    aliexpress: "A última consulta ao catálogo falhou.",
+    shopee: "A última consulta ao catálogo falhou.",
+  });
+  assert.ok(!JSON.stringify(legado).includes("segredo-antigo"));
+});
+
+test("Shopee usa hasNextPage, preserva as ofertas da primeira página e limpa falhas após sucesso", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const jid = "grama@g.us";
+  const termo = "pokemon pelucia";
+  busca.salvarBuscaDoGrupo(jid, { lojas: ["shopee"], paginas: 3, por_pagina: 5 });
+  const produto = {
+    itemId: 556, productName: "Pelúcia Pokémon", priceMin: "60", priceDiscountRate: 40,
+    sales: 50, imageUrl: "https://cf.shopee.com.br/a", productLink: "https://shopee.com.br/product/9/556",
+  };
+  respostaShopee = (corpo) => JSON.parse(corpo).query.includes("page:1")
+    ? { data: { productOfferV2: { nodes: [produto], pageInfo: { hasNextPage: true } } } }
+    : { errors: [{ extensions: { code: 10020 } }] };
+  const primeira = await busca.buscarTermo(jid, termo);
+  assert.equal(primeira.novas, 1);
+  assert.equal(primeira.erro, "Shopee: A Shopee recusou as credenciais. Confira a configuração em Afiliados.");
+  assert.deepEqual(chamadas.filter((chamada) => chamada.corpo.includes("productOfferV2"))
+    .map(({ corpo }) => JSON.parse(corpo).query.match(/page:(\d),limit:5/)?.[1]), ["1", "2"]);
+  chamadas = [];
+  respostaShopee = () => ({ data: { productOfferV2: { nodes: [], pageInfo: { hasNextPage: false } } } });
+  await busca.buscarTermo(jid, termo);
+  assert.equal(chamadas.length, 1);
+  assert.deepEqual(busca.lerBuscaDoGrupo(jid).estado.find((e) => e.termo === termo).erros_lojas, {});
 });
 
 test("busca desligada ou Piloto desligado nao chama as APIs", async () => {

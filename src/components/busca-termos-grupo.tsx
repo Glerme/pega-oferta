@@ -2,31 +2,17 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import type { BuscaTermos, EstadoTermo, LojaBusca } from "@/lib/busca-termos";
 
-type Loja = "aliexpress" | "shopee";
-
-interface Busca {
-  termos: string[];
-  lojas: Loja[];
-  desconto_min: number;
-  preco_min: number;
-  preco_max: number;
-  vendas_min: number;
-  avaliacao_min: number;
-  intervalo_horas: number;
-  paginas: number;
-  por_pagina: number;
-  ativa: boolean;
-  estado: Array<{ termo: string; ultima_busca: string; proxima_busca: string; novas: number; erro: string }>;
-}
+type Busca = BuscaTermos & { estado: EstadoTermo[] };
 
 interface Resposta {
   busca?: Busca;
-  credenciais?: Record<Loja, boolean>;
+  credenciais?: Record<LojaBusca, boolean>;
   erro?: string;
 }
 
-const LOJAS: Array<{ id: Loja; nome: string }> = [
+const LOJAS: Array<{ id: LojaBusca; nome: string }> = [
   { id: "aliexpress", nome: "AliExpress" },
   { id: "shopee", nome: "Shopee" },
 ];
@@ -37,10 +23,10 @@ function quando(iso: string) {
 }
 
 /** Busca ativa nas lojas pelos termos do grupo. Salva separado do resto da configuracao. */
-export function BuscaTermosGrupo({ jid }: { jid: string }) {
+export function BuscaTermosGrupo({ jid, grupoAtivo }: { jid: string; grupoAtivo: boolean }) {
   const [b, setB] = useState<Busca | null>(null);
   const [termos, setTermos] = useState("");
-  const [cred, setCred] = useState<Record<Loja, boolean>>({ aliexpress: false, shopee: false });
+  const [cred, setCred] = useState<Record<LojaBusca, boolean>>({ aliexpress: false, shopee: false });
   const [salvando, setSalvando] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 
@@ -128,12 +114,21 @@ export function BuscaTermosGrupo({ jid }: { jid: string }) {
                 <span className="font-semibold text-tinta-2">{t}</span>
                 {e?.ultima_busca ? (
                   <span>
-                    última {quando(e.ultima_busca)} · +{e.novas} · próxima {quando(e.proxima_busca)}
+                    Última busca em {quando(e.ultima_busca)} · +{e.novas}
                   </span>
                 ) : (
                   <span>ainda não buscado</span>
                 )}
-                {e?.erro && <span className="w-full text-fogo">{e.erro}</span>}
+                {e?.erro && !Object.keys(e.erros_lojas ?? {}).length && <span className="w-full text-fogo">{e.erro}</span>}
+                {LOJAS.map(({ id, nome }) => {
+                  const erro = e?.erros_lojas?.[id];
+                  return erro && b.lojas.includes(id) && (
+                    <span key={id} className="w-full text-fogo"><strong>{nome}</strong> · {erro}</span>
+                  );
+                })}
+                {b.ativa && grupoAtivo && b.lojas.length > 0 && e?.proxima_busca && (
+                  <span className="w-full">Próxima tentativa a partir de {quando(e.proxima_busca)}</span>
+                )}
               </li>
             );
           })}

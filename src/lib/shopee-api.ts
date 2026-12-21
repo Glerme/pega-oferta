@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { setTimeout as esperar } from "node:timers/promises";
 import { getDb } from "./db";
 import { detectarLoja, type LojaDetectada } from "./afiliado";
 
@@ -45,13 +46,29 @@ export function salvarCredenciaisShopee(appId: string, secret?: string) {
   cache.clear();
 }
 
+const ERROS_SHOPEE: Readonly<Partial<Record<number, string>>> = {
+  10000: "A Shopee teve um erro interno ao processar a consulta.",
+  10010: "A Shopee rejeitou o formato da consulta.",
+  10020: "A Shopee recusou as credenciais. Confira a configuração em Afiliados.",
+  10030: "A Shopee atingiu o limite de consultas.",
+  11000: "A Shopee não conseguiu processar a consulta.",
+};
+
+interface FalhaShopee {
+  ok: false;
+  erro: string;
+  motivo: "credenciais" | "graphql" | "http" | "resposta" | "tempo" | "rede";
+  status?: number;
+  codigo?: number;
+}
+
 /** Chamada assinada na Open API da Shopee (o mesmo jeito do link curto). */
 export async function consultaShopee<T>(
   query: string,
   cred = credenciaisShopee(),
   tempoMs = 15_000
-): Promise<{ ok: true; data: T } | { ok: false; erro: string }> {
-  if (!cred) return { ok: false, erro: "AppID e Secret da Shopee não configurados." };
+): Promise<{ ok: true; data: T } | FalhaShopee> {
+  if (!cred) return { ok: false, motivo: "credenciais", erro: "Configure o AppID e o Secret em Afiliados." };
   const payload = JSON.stringify({ query });
   const timestamp = Math.floor(Date.now() / 1000);
   const assinatura = crypto.createHash("sha256").update(`${cred.appId}${timestamp}${payload}${cred.secret}`).digest("hex");
@@ -65,12 +82,32 @@ export async function consultaShopee<T>(
       },
       body: payload,
     });
-    const d = (await res.json().catch(() => ({}))) as { data?: T; errors?: Array<{ message?: string }> };
-    if (d.errors?.length) return { ok: false, erro: d.errors[0].message || "Erro na Shopee." };
-    if (!res.ok || !d.data) return { ok: false, erro: `Shopee respondeu ${res.status}.` };
+    const d = (await res.json().catch(() => null)) as {
+      data?: T;
+      errors?: Array<{ message?: unknown; extensions?: { code?: unknown } }>;
+    } | null;
+    if (d?.errors?.length) {
+      const { extensions, message } = d.errors[0] ?? {};
+      const codigoExt = typeof extensions?.code === "number" || typeof extensions?.code === "string"
+        ? String(extensions.code).match(/^\d{5}$/)?.[0]
+        : undefined;
+      const codigoTexto = typeof message === "string" ? message.match(/^\[(\d{5})\]/)?.[1] : undefined;
+      const codigo = Number(codigoExt ?? codigoTexto) || undefined;
+      return {
+        ok: false,
+        motivo: "graphql",
+        status: res.status,
+        codigo,
+        erro: (codigo && ERROS_SHOPEE[codigo]) || "A Shopee não conseguiu processar a consulta.",
+      };
+    }
+    if (!res.ok) return { ok: false, motivo: "http", status: res.status, erro: "A Shopee está indisponível para consultas." };
+    if (!d?.data) return { ok: false, motivo: "resposta", status: res.status, erro: "A Shopee enviou uma resposta inesperada." };
     return { ok: true, data: d.data };
   } catch (e) {
-    return { ok: false, erro: e instanceof Error ? e.message : "Falha ao falar com a Shopee." };
+    return e instanceof Error && e.name === "TimeoutError"
+      ? { ok: false, motivo: "tempo", erro: "A Shopee demorou demais para responder." }
+      : { ok: false, motivo: "rede", erro: "Não foi possível conectar à Shopee." };
   }
 }
 
@@ -152,31 +189,42 @@ export interface ProdutoShopee {
   ratingStar?: string | number;
   imageUrl?: string;
   productLink?: string;
-  shopName?: string;
 }
 
 /**
- * Busca por palavra na API de afiliados (productOfferV2). sortType 2 = mais vendidos.
+ * https://affiliate.shopee.com.br/open_api/document
+ * productOfferV2: keyword busca pelo nome e sortType 2 ordena por vendas.
  * O link de afiliado sai depois pelo fluxo de sempre (finalizarLinkAfiliado).
  */
 export async function buscarProdutosShopee(
   palavras: string,
-  opcoes: { pagina?: number; porPagina?: number; ordem?: number } = {},
+  { pagina = 1, porPagina = 20, ordem = 2 }: { pagina?: number; porPagina?: number; ordem?: 1 | 2 | 3 | 4 | 5 } = {},
   cred = credenciaisShopee()
 ): Promise<{ ok: true; produtos: ProdutoShopee[]; temMais: boolean } | { ok: false; erro: string }> {
-  const query = `{productOfferV2(keyword:${JSON.stringify(palavras)},sortType:${opcoes.ordem || 2},page:${opcoes.pagina || 1},limit:${
-    opcoes.porPagina || 20
-  }){nodes{itemId productName priceMin priceDiscountRate sales ratingStar imageUrl productLink shopName} pageInfo{hasNextPage}}}`;
-  const r = await consultaShopee<{ productOfferV2?: { nodes?: ProdutoShopee[]; pageInfo?: { hasNextPage?: boolean } } }>(
-    query,
-    cred
-  );
-  if (!r.ok) return r;
-  return {
-    ok: true,
-    produtos: r.data.productOfferV2?.nodes || [],
-    temMais: Boolean(r.data.productOfferV2?.pageInfo?.hasNextPage),
-  };
+  const keyword = palavras.trim();
+  if (!keyword) return { ok: false, erro: "Informe um termo para a busca." };
+  if (![pagina, porPagina].every((n) => Number.isInteger(n) && n >= 1 && n <= 2_147_483_647)) {
+    return { ok: false, erro: "A página e o limite precisam ser inteiros positivos válidos." };
+  }
+  const query = `{productOfferV2(keyword:${JSON.stringify(keyword)},sortType:${ordem},page:${pagina},limit:${porPagina}){nodes{itemId productName priceMin priceDiscountRate sales ratingStar imageUrl productLink} pageInfo{hasNextPage}}}`;
+  for (let tentativa = 1; ; tentativa++) {
+    const r = await consultaShopee<{
+      productOfferV2?: { nodes?: Array<ProdutoShopee | null>; pageInfo?: { hasNextPage?: boolean } };
+    }>(query, cred);
+    if (r.ok) {
+      const oferta = r.data.productOfferV2;
+      if (Array.isArray(oferta?.nodes) && typeof oferta.pageInfo?.hasNextPage === "boolean") {
+        return { ok: true, produtos: oferta.nodes.filter((node) => node !== null), temMais: oferta.pageInfo.hasNextPage };
+      }
+      console.warn("[busca] Shopee productOfferV2", { pagina, porPagina, ordem, tentativa, motivo: "resposta" });
+      return { ok: false, erro: "A Shopee enviou uma resposta incompleta." };
+    }
+    console.warn("[busca] Shopee productOfferV2", {
+      pagina, porPagina, ordem, tentativa, motivo: r.motivo, status: r.status, codigo: r.codigo,
+    });
+    if (r.codigo !== 10000 || tentativa === 2) return { ok: false, erro: r.erro };
+    await esperar(1_000);
+  }
 }
 
 /**

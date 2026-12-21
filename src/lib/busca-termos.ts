@@ -2,8 +2,8 @@ import { gerarId, type Fonte, type Marca } from "./db";
 import { getConfigAutomacao } from "./db-v4";
 import { getDbGrupos, listarGrupos, triarTodos } from "./grupos";
 import { salvarItensBuscados, type FiltrosBusca, type ItemBuscado, type ResultadoColeta } from "./coletor";
-import { buscarProdutosAliExpress, credenciaisAliExpress, type ProdutoAliExpress } from "./aliexpress-api";
-import { buscarProdutosShopee, credenciaisShopee, type ProdutoShopee } from "./shopee-api";
+import { buscarProdutosAliExpress, type ProdutoAliExpress } from "./aliexpress-api";
+import { buscarProdutosShopee, type ProdutoShopee } from "./shopee-api";
 
 /**
  * Busca por termos: o grupo diz o que procurar (ex.: "pokemon pelucia") e o sistema pergunta
@@ -14,6 +14,8 @@ import { buscarProdutosShopee, credenciaisShopee, type ProdutoShopee } from "./s
 
 export type LojaBusca = "aliexpress" | "shopee";
 export const LOJAS_BUSCA: LojaBusca[] = ["aliexpress", "shopee"];
+const NOMES_LOJAS = { aliexpress: "AliExpress", shopee: "Shopee" };
+type ErrosLojas = Partial<Record<LojaBusca, string>>;
 
 export interface BuscaTermos extends FiltrosBusca {
   jid: string;
@@ -32,6 +34,14 @@ export interface EstadoTermo {
   proxima_busca: string;
   novas: number;
   erro: string;
+  erros_lojas: ErrosLojas;
+}
+
+const ERRO_FONTE = "Fonte ou marca da busca não encontrada.";
+const PREFIXO_ERROS_LOJAS = "lojas:";
+
+function resumirErrosLojas(erros: ErrosLojas): string {
+  return LOJAS_BUSCA.filter((loja) => erros[loja]).map((loja) => `${NOMES_LOJAS[loja]}: ${erros[loja]}`).join(" | ");
 }
 
 export const LIMITES_BUSCA = {
@@ -121,8 +131,8 @@ function paraBusca(l: LinhaBusca): BuscaTermos {
     vendas_min: Number(l.vendas_min) || 0,
     avaliacao_min: Number(l.avaliacao_min) || 0,
     intervalo_horas: Number(l.intervalo_horas) || PADRAO.intervalo_horas,
-    paginas: Number(l.paginas) || 1,
-    por_pagina: Number(l.por_pagina) || PADRAO.por_pagina,
+    paginas: Math.round(faixa(l.paginas, PADRAO.paginas, 1, LIMITES_BUSCA.paginas)),
+    por_pagina: Math.round(faixa(l.por_pagina, PADRAO.por_pagina, 1, LIMITES_BUSCA.porPagina)),
     ativa: Boolean(l.ativa),
   };
 }
@@ -141,9 +151,28 @@ export function lerBuscaDoGrupo(jid: string): (BuscaTermos & { estado: EstadoTer
   const d = db();
   const l = d.prepare("SELECT * FROM buscas_termos WHERE jid = ?").get(jid) as LinhaBusca | undefined;
   if (!l) return null;
-  const estado = d
+  const linhas = d
     .prepare("SELECT termo, ultima_busca, proxima_busca, novas, erro FROM buscas_termos_estado WHERE jid = ?")
-    .all(jid) as unknown as EstadoTermo[];
+    .all(jid) as unknown as Omit<EstadoTermo, "erros_lojas">[];
+  const estado = linhas.map(({ erro, ...linha }): EstadoTermo => {
+    if (!erro || erro === ERRO_FONTE) return { ...linha, erro, erros_lojas: {} };
+    if (erro.startsWith(PREFIXO_ERROS_LOJAS)) {
+      try {
+        const erros_lojas = (JSON.parse(erro.slice(PREFIXO_ERROS_LOJAS.length)) as ErrosLojas | null) ?? {};
+        return { ...linha, erro: resumirErrosLojas(erros_lojas), erros_lojas };
+      } catch {
+        return { ...linha, erro: "A última busca falhou.", erros_lojas: {} };
+      }
+    }
+    // As versões anteriores persistiam texto bruto da API, às vezes com o nome da loja.
+    const erros_lojas: ErrosLojas = {};
+    for (const loja of LOJAS_BUSCA) {
+      if (erro.split(" | ").some((v) => v.startsWith(NOMES_LOJAS[loja]))) {
+        erros_lojas[loja] = "A última consulta ao catálogo falhou.";
+      }
+    }
+    return { ...linha, erro: resumirErrosLojas(erros_lojas) || "A última busca falhou.", erros_lojas };
+  });
   return { ...paraBusca(l), estado };
 }
 
@@ -300,7 +329,7 @@ async function buscarNaLoja(loja: LojaBusca, termo: string, b: BuscaTermos): Pro
       if (r.produtos.length < b.por_pagina) break;
     } else {
       const r = await buscarProdutosShopee(termo, { pagina, porPagina: b.por_pagina });
-      if (!r.ok) return { itens, erro: `Shopee: ${r.erro}` };
+      if (!r.ok) return { itens, erro: r.erro };
       itens.push(...r.produtos.map(itemDaShopee).filter((i): i is ItemBuscado => Boolean(i)));
       if (!r.temMais) break;
     }
@@ -316,18 +345,16 @@ export async function buscarTermo(jid: string, termo: string): Promise<Resultado
   const fonte = d.prepare("SELECT * FROM fontes WHERE id = ?").get(b.fonte_id) as unknown as Fonte | undefined;
   const marca = fonte && (d.prepare("SELECT * FROM marcas WHERE id = ?").get(fonte.marca_id) as unknown as Marca | undefined);
   const res: ResultadoColeta = { fonte_id: b.fonte_id, fonte_nome: fonte?.nome || "", lidas: 0, novas: 0, duplicadas: 0, filtradas: 0 };
-  const erros: string[] = [];
+  const erros: ErrosLojas = {};
   if (!fonte || !marca) {
-    erros.push("Fonte ou marca da busca não encontrada.");
+    res.erro = ERRO_FONTE;
   } else {
     for (const loja of b.lojas) {
-      const temCred = loja === "aliexpress" ? credenciaisAliExpress() : credenciaisShopee();
-      if (!temCred) {
-        erros.push(loja === "aliexpress" ? "AliExpress: App Key e Secret não configurados." : "Shopee: AppID e Secret não configurados.");
-        continue;
-      }
       const { itens, erro } = await buscarNaLoja(loja, termo, b);
-      if (erro) erros.push(erro);
+      if (erro) {
+        erros[loja] = erro;
+        if (!itens.length) continue;
+      }
       const r = await salvarItensBuscados(fonte, marca, termo, itens, b);
       res.lidas += r.lidas;
       res.novas += r.novas;
@@ -335,7 +362,8 @@ export async function buscarTermo(jid: string, termo: string): Promise<Resultado
       res.filtradas += r.filtradas;
     }
   }
-  if (erros.length) res.erro = erros.join(" | ");
+  const resumo = resumirErrosLojas(erros);
+  if (resumo) res.erro = resumo;
 
   const agora = Date.now();
   // 2 h (padrao) + ate 1 h de folga: os termos nao batem na API todos juntos
@@ -344,7 +372,8 @@ export async function buscarTermo(jid: string, termo: string): Promise<Resultado
     `INSERT INTO buscas_termos_estado (jid, termo, ultima_busca, proxima_busca, novas, erro) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(jid, termo) DO UPDATE SET ultima_busca = excluded.ultima_busca, proxima_busca = excluded.proxima_busca,
        novas = excluded.novas, erro = excluded.erro`
-  ).run(jid, termo, new Date(agora).toISOString(), proxima, res.novas, (res.erro || "").slice(0, 500));
+  ).run(jid, termo, new Date(agora).toISOString(), proxima, res.novas,
+    resumo ? PREFIXO_ERROS_LOJAS + JSON.stringify(erros) : res.erro || "");
   return res;
 }
 
