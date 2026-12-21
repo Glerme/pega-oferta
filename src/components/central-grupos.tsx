@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Check, Plus, Search } from "lucide-react";
+import { ArrowLeft, Check, Plus, Search, Sparkles, Target, TrendingDown } from "lucide-react";
 import { Gaveta } from "@/components/ui/gaveta";
 import { BuscaTermosGrupo, type EstadoFormularioBusca } from "@/components/busca-termos-grupo";
 import { LIMITE_PALAVRAS_NICHO } from "@/lib/nichos";
@@ -63,6 +63,8 @@ function rotuloNumero(n?: NumeroWhatsapp | null) {
 interface ItemEsteira {
   oferta_id: string;
   motivo: string;
+  /** Por que a busca por termos puxou a oferta para a frente (vazio = ordem normal). */
+  motivo_rank?: string;
   atualizado_em: string;
   titulo: string;
   loja: string;
@@ -642,6 +644,14 @@ function ConversaDoGrupo(props: {
                             : "border-[var(--wa-proxima-borda)] bg-[var(--wa-proxima)]"
                         }`}
                       >
+                        {i.motivo_rank && (
+                          <p className="mb-1.5 flex items-start gap-1.5 rounded-[7px] bg-ok-suave px-2.5 py-1 text-xs font-semibold leading-snug text-ok">
+                            {i.motivo_rank.includes("Preço-alvo") ? <Target className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+                              : i.motivo_rank.includes("Menor preço") ? <TrendingDown className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+                              : <Sparkles className="mt-px size-3.5 shrink-0" aria-hidden="true" />}
+                            {i.motivo_rank}
+                          </p>
+                        )}
                         {i.imagem_url && (
                           <img src={i.imagem_url} alt="" loading="lazy" className="mb-1.5 h-36 w-full rounded-[7px] bg-white object-contain" />
                         )}

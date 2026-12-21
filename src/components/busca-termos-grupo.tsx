@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { AlertCircle, Check, ChevronDown, KeyRound, Plus, RotateCw, Trash2 } from "lucide-react";
-import type { BuscaTermos, DisponibilidadeBusca, EstadoTermo, LojaBusca } from "@/lib/busca-termos";
+import { AlertCircle, Check, ChevronDown, KeyRound, Lock, Plus, RotateCw, SlidersHorizontal, Trash2 } from "lucide-react";
+import type { BuscaTermos, DisponibilidadeBusca, EstadoTermo, FiltrosTermo, LojaBusca } from "@/lib/busca-termos";
 import { LIMITES_BUSCA, LOJAS_BUSCA, NOMES_LOJAS, lerTermosBusca } from "@/lib/termos-busca";
 
 type Busca = BuscaTermos & { estado: EstadoTermo[] };
@@ -12,6 +12,7 @@ type Rascunho = Omit<Busca, Numerico> & Record<Numerico, number | undefined>;
 type Resposta = {
   busca: Busca;
   credenciais: Record<LojaBusca, boolean>;
+  motivos_lojas?: Partial<Record<LojaBusca, string>>;
   disponibilidade: DisponibilidadeBusca;
   novas?: number;
   consultados?: number;
@@ -26,6 +27,17 @@ const dataCurta = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-d
 const horaCurta = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const diaCurto = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" });
 const numeroLocal = new Intl.NumberFormat("pt-BR");
+const reais = (n: number) => `R$ ${numeroLocal.format(n)}`;
+
+type CampoTermo = "preco_alvo" | "desconto_min" | "preco_min" | "preco_max" | "vendas_min" | "avaliacao_min";
+const SEM_AJUSTE: FiltrosTermo = { lojas: null, desconto_min: null, preco_min: null, preco_max: null, vendas_min: null, avaliacao_min: null, preco_alvo: null };
+const CAMPOS_TERMO: Array<{ chave: CampoTermo; rotulo: string; max: number; step: number | "any"; herdado: (v: number) => string }> = [
+  { chave: "desconto_min", rotulo: "Desconto mín. (%)", max: 99, step: 1, herdado: (v) => `${v}%` },
+  { chave: "preco_min", rotulo: "Preço mín. (R$)", max: 1_000_000, step: "any", herdado: reais },
+  { chave: "preco_max", rotulo: "Preço máx. (R$)", max: 1_000_000, step: "any", herdado: reais },
+  { chave: "vendas_min", rotulo: "Vendas mín.", max: 10_000_000, step: 1, herdado: (v) => String(v) },
+  { chave: "avaliacao_min", rotulo: "Nota mín. (0–5)", max: 5, step: "any", herdado: (v) => String(v) },
+];
 const quando = (iso: string) => dataCurta.format(new Date(iso));
 function proximaEm(iso: string) {
   const data = new Date(iso);
@@ -48,6 +60,7 @@ export function BuscaTermosGrupo({
   const [buscando, setBuscando] = useState(false);
   const [avisoTermo, setAvisoTermo] = useState("");
   const [mensagem, setMensagem] = useState<{ erro?: boolean; texto: string } | null>(null);
+  const [abertos, setAbertos] = useState<string[]>([]);
   const salvos = dados?.busca.termos;
   const pendencias = dados && rascunho
     ? Object.keys(rascunho).filter((chave) =>
@@ -86,7 +99,10 @@ export function BuscaTermosGrupo({
   if (!dados || !rascunho) return <p role={mensagem?.erro ? "alert" : "status"} className="text-sm text-tinta-2">{mensagem?.texto || "Carregando busca por termos..."}</p>;
 
   const b = rascunho;
-  const { busca, credenciais, disponibilidade } = dados;
+  const { busca, credenciais, disponibilidade, motivos_lojas } = dados;
+  const conflito = (f: { preco_min: number | null | undefined; preco_max: number | null | undefined }) =>
+    Boolean(f.preco_min && f.preco_max && f.preco_min > f.preco_max);
+  const grupoEmConflito = conflito(b);
   const estadoDe = new Map(busca.estado.map((e) => [e.termo, e]));
   const estados = busca.termos.flatMap((termo) => estadoDe.get(termo) ?? []);
   const ultima = estados.reduce<EstadoTermo | undefined>((maisRecente, e) =>
@@ -171,6 +187,90 @@ export function BuscaTermosGrupo({
     } finally {
       setBuscando(false);
     }
+  }
+
+  function ajustarTermo(termo: string, mudanca: Partial<FiltrosTermo>) {
+    const proximo = { ...(b.filtros_termos[termo] ?? SEM_AJUSTE), ...mudanca };
+    const { [termo]: _antigo, ...resto } = b.filtros_termos;
+    setRascunho({ ...b, filtros_termos: Object.values(proximo).every((v) => v === null) ? resto : { ...resto, [termo]: proximo } });
+  }
+
+  function campoDoTermo(termo: string, chave: CampoTermo, rotulo: string, max: number, step: number | "any", herdado: (v: number) => string) {
+    const proprio = b.filtros_termos[termo]?.[chave] ?? null;
+    const doGrupo = (chave === "preco_alvo" ? b.preco_alvo : b[chave]) || 0;
+    const desligado = proprio === 0;
+    const rotuloFixo = chave === "preco_alvo" ? "Sem alvo neste termo" : "Desligado neste termo";
+    return (
+      <div className="min-w-0 text-xs font-semibold text-tinta-2">
+        <label htmlFor={`${formulario}-${termo}-${chave}`}>{rotulo}</label>
+        {desligado ? (
+          <p id={`${formulario}-${termo}-${chave}`} className="campo mt-1 flex !h-11 w-full items-center bg-rebaixo px-2 text-xs text-tinta-2 md:!h-10">{rotuloFixo}</p>
+        ) : (
+          <input id={`${formulario}-${termo}-${chave}`} type="number" min={0} max={max} step={step} inputMode={step === 1 ? "numeric" : "decimal"}
+            value={proprio ?? ""}
+            placeholder={proprio === null ? (doGrupo > 0 ? `Herdado: ${herdado(doGrupo)}` : "Herdado: —") : undefined}
+            className={`campo mt-1 !h-11 w-full px-2 text-sm md:!h-10 ${proprio === null ? "border-dashed border-linha-forte bg-fundo" : chave === "preco_alvo" ? "border-ok" : ""}`}
+            onChange={(e) => ajustarTermo(termo, { [chave]: e.target.value === "" ? null : Number(e.target.value) })} />
+        )}
+        <span className="mt-1 flex flex-wrap items-center gap-x-2">
+          <span className={proprio === null ? "" : desligado ? "text-tinta-2" : "text-fogo"}>{proprio === null ? "Herdado" : desligado ? "Desligado" : "Próprio"}</span>
+          {proprio === null && doGrupo > 0 && <button type="button" className="font-semibold underline" onClick={() => ajustarTermo(termo, { [chave]: 0 })}>Desligar aqui</button>}
+          {proprio !== null && <button type="button" className="font-semibold underline" onClick={() => ajustarTermo(termo, { [chave]: null })}>Herdar</button>}
+          {desligado && <button type="button" className="font-semibold underline" onClick={() => ajustarTermo(termo, { [chave]: doGrupo || 1 })}>Definir valor</button>}
+        </span>
+      </div>
+    );
+  }
+
+  function ajustesDoTermo(termo: string) {
+    const f = b.filtros_termos[termo] ?? SEM_AJUSTE;
+    const disponiveis = LOJAS_BUSCA.filter((loja) => credenciais[loja]);
+    const emConflito = conflito({ preco_min: f.preco_min ?? b.preco_min, preco_max: f.preco_max ?? b.preco_max });
+    return (
+      <div className="mt-1 space-y-3 border-t border-linha-forte pt-3">
+        {campoDoTermo(termo, "preco_alvo", "Preço-alvo (R$)", 1_000_000, "any", reais)}
+        <div className="grid grid-cols-2 gap-2">
+          {CAMPOS_TERMO.slice(0, 3).map((c) => <Fragment key={c.chave}>{campoDoTermo(termo, c.chave, c.rotulo, c.max, c.step, c.herdado)}</Fragment>)}
+        </div>
+        <details className="rounded-[10px] bg-fundo">
+          <summary className="min-h-10 cursor-pointer px-3 py-2 text-xs font-bold">Vendas e nota</summary>
+          <div className="grid grid-cols-2 gap-2 px-3 pb-3">
+            {CAMPOS_TERMO.slice(3).map((c) => <Fragment key={c.chave}>{campoDoTermo(termo, c.chave, c.rotulo, c.max, c.step, c.herdado)}</Fragment>)}
+          </div>
+        </details>
+        <div className="text-xs font-semibold text-tinta-2">
+          <p>Lojas neste termo</p>
+          <div className="mt-1 flex flex-wrap gap-2">
+            <button type="button" aria-pressed={f.lojas === null} className={`min-h-10 rounded-full border px-3 ${f.lojas === null ? "border-tinta text-tinta" : "border-linha-forte"}`}
+              onClick={() => ajustarTermo(termo, { lojas: null })}>Herdar do grupo</button>
+            <button type="button" aria-pressed={f.lojas !== null} disabled={!disponiveis.length}
+              className={`min-h-10 rounded-full border px-3 disabled:opacity-55 ${f.lojas !== null ? "border-tinta text-tinta" : "border-linha-forte"}`}
+              onClick={() => ajustarTermo(termo, { lojas: b.lojas.filter((l) => credenciais[l]).length ? b.lojas.filter((l) => credenciais[l]) : disponiveis })}>Escolher neste termo</button>
+          </div>
+          {f.lojas !== null && (
+            <div className="mt-2 flex flex-wrap gap-3">
+              {disponiveis.map((loja) => (
+                <label key={loja} className="flex min-h-10 items-center gap-2 font-bold text-tinta">
+                  <input type="checkbox" className="size-4 accent-[var(--wa-verde)]" checked={f.lojas!.includes(loja)}
+                    onChange={() => {
+                      const novas = LOJAS_BUSCA.filter((l) => (l === loja ? !f.lojas!.includes(l) : f.lojas!.includes(l)));
+                      ajustarTermo(termo, { lojas: novas.length ? novas : f.lojas });
+                    }} />
+                  {NOMES_LOJAS[loja]}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+        {emConflito && <p role="alert" className="rounded-[8px] bg-erro-suave px-2.5 py-1.5 text-xs text-erro">O preço mínimo não pode passar do máximo neste termo.</p>}
+        {b.filtros_termos[termo] && (
+          <button type="button" className="text-xs font-semibold underline" onClick={() => {
+            const { [termo]: _antigo, ...resto } = b.filtros_termos;
+            setRascunho({ ...b, filtros_termos: resto });
+          }}>Voltar ao padrão do grupo</button>
+        )}
+      </div>
+    );
   }
 
   function campo(chave: Numerico, rotulo: string, max: number, min = 0, step: number | "any" = 1) {
@@ -282,16 +382,28 @@ export function BuscaTermosGrupo({
               const mostrarProxima = podeAgendar && e?.proxima_busca;
               return (
                 <li key={termo} className={`rounded-[12px] border px-3 pb-2 ${
-                  novo ? "border-dashed border-fogo bg-fogo-suave" : "border-linha-forte"
+                  novo ? "border-dashed border-fogo bg-fogo-suave" : abertos.includes(termo) ? "border-[1.5px] border-fogo" : "border-linha-forte"
                 }`}>
                   <div className="flex min-h-11 items-center justify-between gap-2 md:min-h-9">
                     <div className="min-w-0">
                       <p className="break-words text-sm font-bold">{termo}</p>
+                      <p className="mt-0.5 flex flex-wrap gap-1 text-xs font-bold">
+                        {b.filtros_termos[termo]
+                          ? <span className="rounded-full bg-fogo-suave px-2 py-0.5 text-fogo">Personalizado</span>
+                          : <span className="rounded-full bg-rebaixo px-2 py-0.5 text-tinta-2">Herda do grupo</span>}
+                        {b.filtros_termos[termo]?.preco_alvo ? <span className="rounded-full bg-ok-suave px-2 py-0.5 text-ok">Alvo ≤ {reais(b.filtros_termos[termo]!.preco_alvo!)}</span> : null}
+                        {b.filtros_termos[termo]?.preco_alvo === 0 ? <span className="rounded-full bg-rebaixo px-2 py-0.5 text-tinta-2">Sem alvo</span> : null}
+                      </p>
                       {!novo && <p className="text-xs text-tinta-2">{e?.ultima_busca ? `Última ${quando(e.ultima_busca)} · +${e.novas} novas` : "Ainda não buscado"}</p>}
                     </div>
                     <div className="flex shrink-0 items-center">
                       {novo && <span className="rounded-full bg-alerta-suave px-2 py-0.5 text-xs font-bold text-alerta">Não salvo</span>}
                       {!novo && e?.lojas_ok?.length && !e.erro ? <span className="rounded-full bg-ok-suave px-2 py-0.5 text-xs font-bold text-ok">Ok</span> : null}
+                      <button type="button" aria-expanded={abertos.includes(termo)} aria-controls={`${formulario}-${termo}-ajustes`}
+                        className="ml-1 inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs font-bold text-tinta-2 hover:bg-rebaixo md:min-h-[34px]"
+                        onClick={() => setAbertos(abertos.includes(termo) ? abertos.filter((t) => t !== termo) : [...abertos, termo])}>
+                        <SlidersHorizontal size={14} aria-hidden="true" />Filtros
+                      </button>
                       <button type="button" aria-label={`Remover termo ${termo}`}
                         className="grid min-h-11 min-w-11 place-items-center rounded-lg text-tinta-2 hover:bg-erro-suave hover:text-erro md:min-h-9 md:min-w-9"
                         onClick={() => {
@@ -302,6 +414,7 @@ export function BuscaTermosGrupo({
                       </button>
                     </div>
                   </div>
+                  {abertos.includes(termo) && <div id={`${formulario}-${termo}-ajustes`}>{ajustesDoTermo(termo)}</div>}
                   {erros.filter((loja) => b.lojas.includes(loja)).map((loja) => (
                     <p key={loja} className="mt-1 rounded-lg bg-erro-suave px-2 py-1.5 text-xs text-erro">
                       <strong>{NOMES_LOJAS[loja]}</strong> · {e?.erros_lojas[loja]}
@@ -322,17 +435,38 @@ export function BuscaTermosGrupo({
           <legend className="sr-only">Lojas de busca</legend>
           {LOJAS_BUSCA.map((loja) => {
             const marcada = b.lojas.includes(loja);
+            const indisponivel = !credenciais[loja];
             return (
-              <label key={loja} className={`flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[10px] border p-2 text-sm font-bold md:min-h-10 ${marcada ? "border-tinta" : "border-linha-forte"}`}>
-                <input type="checkbox" checked={marcada} className="size-4 accent-[var(--wa-verde)]"
-                  onChange={() => setRascunho({ ...b, lojas: LOJAS_BUSCA.filter((l) => l === loja ? !marcada : b.lojas.includes(l)) })} />
+              <label key={loja} className={`flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[10px] border p-2 text-sm font-bold md:min-h-10 ${
+                indisponivel && !marcada ? "cursor-not-allowed border-dashed border-linha-forte bg-fundo" : `cursor-pointer ${marcada ? "border-tinta" : "border-linha-forte"}`
+              }`}>
+                {indisponivel && !marcada
+                  ? <Lock size={14} aria-hidden="true" className="text-tinta-2" />
+                  : <input type="checkbox" checked={marcada} className="size-4 accent-[var(--wa-verde)]"
+                    onChange={() => setRascunho({ ...b, lojas: LOJAS_BUSCA.filter((l) => l === loja ? !marcada : b.lojas.includes(l)) })} />}
                 {NOMES_LOJAS[loja]}
-                <span className={`ml-auto text-[11px] ${credenciais[loja] ? "text-ok" : "text-alerta"}`}>{credenciais[loja] ? "Chave ok" : "Sem chave"}</span>
+                <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] ${indisponivel ? "bg-rebaixo text-tinta-2" : "bg-ok-suave text-ok"}`}>{indisponivel ? "Indisponível" : "Ok"}</span>
+                {indisponivel && <span className="basis-full text-xs font-normal leading-snug text-tinta-2">
+                  {motivos_lojas?.[loja] || "Sem chave da API."}{" "}
+                  <Link href="/marcas" className="font-semibold underline">Configurar em Afiliados</Link>
+                </span>}
               </label>
             );
           })}
         </fieldset>
 
+        <div className="flex flex-col gap-2 rounded-[10px] bg-fundo p-2.5 md:flex-row md:items-center md:justify-between md:gap-3">
+          <label htmlFor={`${formulario}-alvo`} className="min-w-0 text-xs font-semibold text-tinta-2">
+            <span className="block text-sm font-bold text-tinta">Preço-alvo do grupo (opcional · teto inclusivo)</span>
+            Ofertas nesse valor ou abaixo vão para a frente da fila. Vazio = sem alvo.
+          </label>
+          <span className="flex items-center gap-1 text-sm font-bold text-tinta-2">R$
+            <input id={`${formulario}-alvo`} type="number" min={0} max={1_000_000} step="any" inputMode="decimal" placeholder="Sem alvo"
+              value={b.preco_alvo ?? ""} className={`campo !h-11 w-full px-2 text-sm md:!h-10 md:w-[120px] ${b.preco_alvo ? "border-ok" : ""}`}
+              onChange={(e) => setRascunho({ ...b, preco_alvo: e.target.value === "" ? null : Number(e.target.value) })} />
+          </span>
+        </div>
+        {grupoEmConflito && <p role="alert" className="rounded-[8px] bg-erro-suave px-2.5 py-1.5 text-xs text-erro">O preço mínimo não pode passar do máximo.</p>}
         <div className="grid grid-cols-3 gap-2">
           {campo("desconto_min", "Desconto mín. (%)", 99)}
           {campo("preco_min", "Preço mín. (R$)", 1_000_000, 0, "any")}
