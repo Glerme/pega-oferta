@@ -127,7 +127,7 @@ function novaOferta() {
 }
 adicionarGrupo("buffer:ig1", "Instagram (story) · perfil", "instagram");
 assert.equal(salvarRastreio("buffer:ig1", { amazon_tag: "canalig-20" }), null);
-salvarConfigOperacao({ horario_inicio: "00:00", horario_fim: "23:59", intervalo_segundos: 0, limite_diario: 1000 });
+salvarConfigOperacao({ horario_inicio: "00:00", horario_fim: "00:00", intervalo_segundos: 0, limite_diario: 1000 });
 
 test("lembrete pela Esteira: o texto e o link do destino, com o rastreio do canal", async () => {
   posts = [];
