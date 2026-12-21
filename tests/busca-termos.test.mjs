@@ -396,3 +396,267 @@ test("limite informado pela Shopee bloqueia outros grupos que usam a mesma loja"
   assert.deepEqual(await busca.buscarAgora(outro), { novas: 0, consultados: 1, falhas: 0 });
   assert.deepEqual(busca.lerBuscaDoGrupo(outro).estado[0].lojas_ok, ["aliexpress"]);
 });
+
+test("ENG-23: isolamento entre grupos impede vazamento em triarGrupo e vincula item compartilhado sem duplicar", async () => {
+  const jidA = "eng23-grupo-a@g.us";
+  const jidB = "eng23-grupo-b@g.us";
+  const jidC = "eng23-grupo-c@g.us";
+  adicionarGrupo(jidA, "Grupo A Pokémon", "principal");
+  adicionarGrupo(jidB, "Grupo B Todos os Tipos", "principal");
+  adicionarGrupo(jidC, "Grupo C Também Busca", "principal");
+
+  busca.salvarBuscaDoGrupo(jidA, { lojas: ["aliexpress"], termos: ["pelucia exclusiva"] });
+  busca.salvarBuscaDoGrupo(jidC, { lojas: ["aliexpress"], termos: ["pelucia compartilhada"] });
+
+  respostaAli = () => respostaAliOk([produtoAli(7001, { product_title: "Pelúcia Exclusiva Eevee 30cm", target_sale_price: "39.90" })]);
+  const rA = await busca.buscarTermo(jidA, "pelucia exclusiva");
+  assert.equal(rA.novas, 1);
+
+  const estA = esteiraDoGrupo(jidA);
+  const estB = esteiraDoGrupo(jidB);
+  assert.ok(estA.fila.some((i) => i.titulo.includes("Eevee")), "Grupo A recebe sua propria oferta de busca");
+  assert.ok(!estB.fila.some((i) => i.titulo.includes("Eevee")), "Grupo B (sem busca) NAO recebe oferta da busca do Grupo A");
+  assert.ok(!estB.descartadas.some((i) => i.titulo.includes("Eevee")), "Grupo B nem tria oferta da busca do Grupo A");
+
+  // Grupo C busca o MESMO produto (ja existe em ofertas): vincula ao Grupo C sem duplicar oferta nem reenfileirar Grupo A
+  const rC = await busca.buscarTermo(jidC, "pelucia compartilhada");
+  assert.equal(rC.novas, 0);
+  assert.equal(rC.duplicadas, 1);
+  assert.equal(rC.vinculadas_grupo, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ofertas WHERE hash_dedup = 'aliexpress:7001'").get().n, 1);
+
+  const estC = esteiraDoGrupo(jidC);
+  assert.ok(estC.fila.some((i) => i.titulo.includes("Eevee")), "Grupo C recebe a oferta compartilhada na propria fila");
+  assert.equal(esteiraDoGrupo(jidA).fila.filter((i) => i.titulo.includes("Eevee")).length, 1, "Grupo A nao duplica");
+});
+
+test("ENG-23: preco-alvo inclusivo, preco desconhecido retido, filtros por termo com heranca e validacao no servidor", async () => {
+  const jid = "eng23-alvo@g.us";
+  adicionarGrupo(jid, "Alvo e Filtros", "principal");
+
+  // Validacao servidor bloqueia faixa invertida, alvo < preco_min e lojas vazias
+  assert.throws(
+    () => busca.salvarBuscaDoGrupo(jid, { termos: ["pelucia"], preco_min: 50, preco_max: 30 }),
+    /preço mínimo/i
+  );
+  assert.throws(
+    () =>
+      busca.salvarBuscaDoGrupo(jid, {
+        termos: ["pelucia"],
+        preco_min: 30,
+        regras: [{ termo: "pelucia", preco_alvo_centavos: 2000 }],
+      }),
+    /abaixo do preço mínimo/i
+  );
+  assert.throws(
+    () =>
+      busca.salvarBuscaDoGrupo(jid, {
+        termos: ["pelucia"],
+        regras: [{ termo: "pelucia", lojas: [] }],
+      }),
+    /pelo menos uma loja/i
+  );
+
+  // Salva padrao do grupo + sobrescrita parcial no termo (herda desconto_min e vendas_min do grupo)
+  const salvo = busca.salvarBuscaDoGrupo(jid, {
+    lojas: ["aliexpress", "shopee"],
+    desconto_min: 20,
+    preco_min: 10,
+    preco_max: 200,
+    vendas_min: 50,
+    termos: ["pelucia pokemon", "chaveiro"],
+    regras: [{ termo: "pelucia pokemon", preco_alvo_centavos: 4000, lojas: ["aliexpress"] }],
+  });
+  assert.equal(salvo.regras.length, 1);
+  assert.equal(salvo.regras[0].preco_alvo_centavos, 4000);
+  assert.deepEqual(salvo.regras[0].lojas, ["aliexpress"]);
+  assert.equal(salvo.regras[0].desconto_min, null, "campo omitido fica null para herdar do grupo");
+
+  respostaAli = () =>
+    respostaAliOk([
+      produtoAli(8001, { product_title: "Pelúcia Pikachu Exata R$ 40", target_sale_price: "40.00", target_original_price: "80.00", discount: "50%", lastest_volume: 100 }),
+      produtoAli(8002, { product_title: "Pelúcia Pikachu Acima R$ 40,01", target_sale_price: "40.01", target_original_price: "80.00", discount: "50%", lastest_volume: 100 }),
+      produtoAli(8003, { product_title: "Pelúcia Sem Preço", target_sale_price: "", target_original_price: "", discount: "50%", lastest_volume: 100 }),
+      produtoAli(8004, { product_title: "Pelúcia Poucas Vendas Herdado", target_sale_price: "30.00", target_original_price: "60.00", discount: "50%", lastest_volume: 5 }),
+    ]);
+
+  const r = await busca.buscarTermo(jid, "pelucia pokemon");
+  assert.equal(r.novas, 1, "apenas o item <= R$ 40,00 com vendas >= 50 (herdado) entra");
+  assert.equal(r.retidos_sem_preco, 1, "item sem preco e contabilizado como retido");
+  assert.equal(chamadas.filter((c) => c.url.includes("shopee.com.br")).length, 0, "sobrescrita de lojas consultou apenas AliExpress");
+
+  const est = esteiraDoGrupo(jid);
+  const item = est.fila.find((i) => i.titulo.includes("Exata R$ 40"));
+  assert.ok(item?.busca_meta);
+  assert.equal(item.busca_meta.preco_alvo_centavos, 4000);
+  assert.equal(item.busca_meta.prioridade.atingiu_alvo, true);
+  assert.equal(item.busca_meta.historico.status, "insuficiente");
+  assert.equal(busca.lerBuscaDoGrupo(jid).estado.find((e) => e.termo === "pelucia pokemon").retidos_sem_preco, 1);
+});
+
+test("ENG-23: historico em repetidos sem duplicar, ranking apenas nos slots de busca e ordem preservada no envio", async () => {
+  const { getDbV3 } = await import("../src/lib/db-v3.ts");
+  const { enviarDoGrupo } = await import("../src/lib/grupos.ts");
+  const { salvarConfigOperacao } = await import("../src/lib/db.ts");
+  salvarConfigOperacao({ modo_teste: true, intervalo_segundos: 0, limite_diario: 500, horario_inicio: "00:00", horario_fim: "00:00" });
+
+  const jid = "eng23-ranking@g.us";
+  adicionarGrupo(jid, "Grupo Ranking", "principal");
+  busca.salvarBuscaDoGrupo(jid, {
+    lojas: ["aliexpress"],
+    termos: ["pikachu rank"],
+    regras: [{ termo: "pikachu rank", preco_alvo_centavos: 5000 }],
+  });
+
+  // Pre-popula 2 observacoes ANTERIORES no historico_precos para o produto 9001 (identidade exata com sku)
+  const dbV3 = getDbV3();
+  dbV3.prepare("INSERT INTO historico_precos (id, hash_dedup, preco, criado_em) VALUES (?, ?, ?, ?)").run(
+    "hst_pre_1", "aliexpress:9001:sku-amarelo", 90.0, "2026-12-01T10:00:00.000Z"
+  );
+  dbV3.prepare("INSERT INTO historico_precos (id, hash_dedup, preco, criado_em) VALUES (?, ?, ?, ?)").run(
+    "hst_pre_2", "aliexpress:9001:sku-amarelo", 80.0, "2026-12-10T10:00:00.000Z"
+  );
+
+  // Busca traz item 9001 (com historico excelente + alvo) e item 9002 (sem historico, desconto baixo)
+  respostaAli = () =>
+    respostaAliOk([
+      produtoAli(9001, { sku_id: "sku-amarelo", product_title: "Pelúcia Pikachu Top Histórico", target_sale_price: "45.00", target_original_price: "90.00", discount: "50%" }),
+      produtoAli(9002, { product_title: "Chaveiro Pikachu Comum Sem Histórico", target_sale_price: "49.00", target_original_price: "52.00", discount: "5%" }),
+    ]);
+  const r1 = await busca.buscarTermo(jid, "pikachu rank");
+  assert.equal(r1.novas, 2);
+
+  // Repete a busca com novo preco valido do 9001 -> registra em historico_precos SEM duplicar oferta
+  const antesHist = dbV3.prepare("SELECT COUNT(*) AS n FROM historico_precos WHERE hash_dedup = 'aliexpress:9001:sku-amarelo'").get().n;
+  respostaAli = () =>
+    respostaAliOk([
+      produtoAli(9001, { sku_id: "sku-amarelo", product_title: "Pelúcia Pikachu Top Histórico", target_sale_price: "43.50", target_original_price: "90.00", discount: "52%" }),
+    ]);
+  const rRep = await busca.buscarTermo(jid, "pikachu rank");
+  assert.equal(rRep.novas, 0);
+  assert.equal(rRep.duplicadas, 1);
+  const depoisHist = dbV3.prepare("SELECT COUNT(*) AS n FROM historico_precos WHERE hash_dedup = 'aliexpress:9001:sku-amarelo'").get().n;
+  assert.equal(depoisHist, antesHist + 1, "preco valido de repetido foi registrado em historico_precos");
+
+  // Ajusta timestamps para simular fila mista: [RSS mais nova, busca fraca (mais nova que top), busca top]
+  const ofrTop = db.prepare("SELECT id FROM ofertas WHERE hash_dedup = 'aliexpress:9001:sku-amarelo'").get().id;
+  const ofrFraca = db.prepare("SELECT id FROM ofertas WHERE hash_dedup = 'aliexpress:9002'").get().id;
+  const tBase = Date.now();
+  db.prepare("UPDATE ofertas SET criado_em = ? WHERE id = ?").run(new Date(tBase - 30_000).toISOString(), ofrTop);
+  db.prepare("UPDATE ofertas SET criado_em = ? WHERE id = ?").run(new Date(tBase - 20_000).toISOString(), ofrFraca);
+
+  // Insere oferta RSS mais recente (nao-busca) com tag valida de Amazon
+  db.prepare("UPDATE marcas SET amazon_tag = 'meucanal-20' WHERE id = 'mrc_principal'").run();
+  const ofrRss = "ofr_rss_topo";
+  db.prepare(`
+    INSERT INTO ofertas (id, marca_id, fonte_id, titulo, loja, preco, preco_antigo, desconto_pct, cupom,
+      url_original, url_afiliado, imagem_url, hash_dedup, status, cliques, exemplo, origem_label, texto_original, criado_em)
+    VALUES (?, 'mrc_principal', 'fnt_promobit', 'Oferta RSS Recente', 'amazon', 100, 120, 17, '',
+      'https://www.amazon.com.br/dp/B0RSSTEST1', 'https://www.amazon.com.br/dp/B0RSSTEST1?tag=meucanal-20',
+      'https://m.media-amazon.com/images/I/rss.jpg', 'amazon:B0RSSTEST1', 'nova', 0, 0, 'Promobit', 'RSS', ?)
+  `).run(ofrRss, new Date(tBase - 5_000).toISOString());
+
+  const est = esteiraDoGrupo(jid);
+  const idsFila = est.fila.map((i) => i.oferta_id);
+  // RSS permanece na posicao 0 (nao reordenada); entre os 2 slots de busca, ofrTop sobe antes de ofrFraca!
+  assert.equal(idsFila[0], ofrRss, "oferta de outra fonte preserva sua posicao exata");
+  assert.equal(idsFila[1], ofrTop, "melhor oferta da busca sobe para o 1o slot de busca");
+  assert.equal(idsFila[2], ofrFraca);
+
+  const metaTop = est.fila[1].busca_meta;
+  assert.equal(metaTop.historico.status, "suficiente");
+  assert.equal(metaTop.historico.eh_menor_historico, true);
+  assert.equal(metaTop.prioridade.prioridade, "alta");
+  assert.equal(est.fila[0].busca_meta, undefined, "oferta nao-busca nao recebe busca_meta");
+
+  // Envio em modo teste envia na mesma ordem: primeiro RSS (slot 0), depois ofrTop (slot 1)!
+  const env1 = await enviarDoGrupo(jid, { quantidade: 1 });
+  assert.equal(env1.enviadas, 1);
+  const env2 = await enviarDoGrupo(jid, { quantidade: 1 });
+  assert.equal(env2.enviadas, 1);
+  const enviados = db.prepare("SELECT oferta_id FROM envios WHERE destino = ? ORDER BY rowid ASC").all(jid).map((r) => r.oferta_id);
+  assert.deepEqual(enviados.slice(-2), [ofrRss, ofrTop]);
+});
+
+test("ENG-23: erro parcial isola ML 403 PolicyAgent e Amazon indisponivel sem parar AliExpress, e Amazon respeita link direto sem historico", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { getDbV3 } = await import("../src/lib/db-v3.ts");
+  const { salvarCredenciaisMercadoLivre } = await import("../src/lib/mercadolivre-api.ts");
+  const { salvarCredenciaisAmazon, limparCacheTokenAmazon } = await import("../src/lib/amazon-api.ts");
+
+  db.prepare("UPDATE marcas SET amazon_tag = 'meucanal-20', mercadolivre_tag = 'usuario:12345678' WHERE id = 'mrc_principal'").run();
+  salvarCredenciaisMercadoLivre("ml-app-teste", "ml-sec-teste", "TG-ref-teste");
+  salvarCredenciaisAmazon("");
+  limparCacheTokenAmazon();
+
+  const jid = "eng23-parcial@g.us";
+  adicionarGrupo(jid, "Grupo 4 Lojas", "principal");
+  busca.salvarBuscaDoGrupo(jid, {
+    lojas: ["aliexpress", "mercadolivre", "amazon"],
+    termos: ["pikachu 4 lojas"],
+  });
+
+  // ML devolve 403 PolicyAgent, Amazon esta sem credenciais, AliExpress devolve item ok
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u === "https://api-sg.aliexpress.com/sync") {
+      return Response.json(respostaAliOk([produtoAli(9501, { product_title: "Pelúcia Pikachu AliExpress OK" })]));
+    }
+    if (u.endsWith("/oauth/token")) {
+      return Response.json({ access_token: "APP_USR-tok", refresh_token: "TG-2", expires_in: 21600 });
+    }
+    if (u.includes("/sites/MLB/search")) {
+      return new Response(JSON.stringify({ code: "PA_UNAUTHORIZED_RESULT_FROM_POLICIES", blocked_by: "PolicyAgent" }), { status: 403 });
+    }
+    throw new Error(`fetch inesperado: ${u} ${String(init.body || "")}`);
+  };
+
+  const r1 = await busca.buscarTermo(jid, "pikachu 4 lojas");
+  assert.equal(r1.novas, 1, "AliExpress continua salvando mesmo com falha do ML e Amazon indisponivel");
+  const estado1 = busca.lerBuscaDoGrupo(jid).estado.find((e) => e.termo === "pikachu 4 lojas");
+  assert.deepEqual(estado1.lojas_ok, ["aliexpress"]);
+  assert.match(estado1.erros_lojas.mercadolivre, /PolicyAgent/i);
+  assert.match(estado1.erros_lojas.amazon, /Creators API/i);
+
+  // Agora configura Amazon Creators API (mockada): link direto amazon.com.br/dp/<ASIN>?tag=... e ZERO linhas em historico_precos
+  salvarCredenciaisAmazon("amz-cred-id", "amz-cred-sec");
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u === "https://api.amazon.com/auth/o2/token") {
+      return Response.json({ access_token: "Atc|amz-tok", expires_in: 3600 });
+    }
+    if (u === "https://creatorsapi.amazon/catalog/v1/searchItems") {
+      return Response.json({
+        itemsResult: {
+          totalResultCount: 1,
+          items: [
+            {
+              asin: "B0AMZBUSCA",
+              itemInfo: { title: { displayValue: "Pelúcia Pikachu Amazon Oficial" } },
+              images: { primary: { large: { url: "https://m.media-amazon.com/images/I/pika.jpg" } } },
+              offersV2: { listings: [{ isBuyBoxWinner: true, price: { money: { amount: 79.9 } } }] },
+            },
+          ],
+        },
+      });
+    }
+    throw new Error(`fetch inesperado: ${u}`);
+  };
+
+  busca.salvarBuscaDoGrupo(jid, { lojas: ["amazon"], termos: ["pikachu amazon"] });
+  const rAmz = await busca.buscarTermo(jid, "pikachu amazon");
+  assert.equal(rAmz.novas, 1);
+  const ofrAmz = db.prepare("SELECT * FROM ofertas WHERE hash_dedup = 'amazon:B0AMZBUSCA'").get();
+  assert.equal(ofrAmz.url_afiliado, "https://www.amazon.com.br/dp/B0AMZBUSCA?tag=meucanal-20");
+  assert.equal(
+    getDbV3().prepare("SELECT COUNT(*) AS n FROM historico_precos WHERE hash_dedup = 'amazon:B0AMZBUSCA'").get().n,
+    0,
+    "Amazon nunca grava precos em historico_precos"
+  );
+  const estAmz = esteiraDoGrupo(jid).fila.find((i) => i.oferta_id === ofrAmz.id);
+  assert.equal(estAmz.busca_meta.historico.status, "restrito_api");
+
+  // Limpa credenciais de teste para nao interferir em outros testes
+  salvarCredenciaisMercadoLivre("");
+  salvarCredenciaisAmazon("");
+});
