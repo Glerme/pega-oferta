@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
+import { Resolver } from "node:dns/promises";
 import { z } from "zod";
 import { cadastrarDominio, checarDominio, listarDominios, normalizarDominio, pausarDominio, tokenDoDominio } from "@/lib/dominios";
 import { urlPadraoDosLinks } from "@/lib/hosts";
 
 export const dynamic = "force-dynamic";
 
-function painel() {
-  return NextResponse.json({ dominios: listarDominios(), origem_padrao: urlPadraoDosLinks() });
+// IPs do painel, mostrados no guia para o registro A do domínio raiz. Falha de DNS só omite a dica.
+async function painel() {
+  const origem = urlPadraoDosLinks();
+  const ips = origem ? await new Resolver({ timeout: 1500, tries: 1 }).resolve4(new URL(origem).hostname).catch(() => []) : [];
+  return NextResponse.json({ dominios: listarDominios(), origem_padrao: origem, ips_padrao: ips });
 }
 
 export const GET = painel;
