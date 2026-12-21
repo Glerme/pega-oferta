@@ -143,6 +143,42 @@ export async function buscarImagemShopee(urlProduto: string): Promise<string> {
   return typeof foto === "string" && foto.startsWith("https://") && URL.canParse(foto) ? foto : "";
 }
 
+export interface ProdutoShopee {
+  itemId: number | string;
+  productName?: string;
+  priceMin?: string | number;
+  priceDiscountRate?: number;
+  sales?: number;
+  ratingStar?: string | number;
+  imageUrl?: string;
+  productLink?: string;
+  shopName?: string;
+}
+
+/**
+ * Busca por palavra na API de afiliados (productOfferV2). sortType 2 = mais vendidos.
+ * O link de afiliado sai depois pelo fluxo de sempre (finalizarLinkAfiliado).
+ */
+export async function buscarProdutosShopee(
+  palavras: string,
+  opcoes: { pagina?: number; porPagina?: number; ordem?: number } = {},
+  cred = credenciaisShopee()
+): Promise<{ ok: true; produtos: ProdutoShopee[]; temMais: boolean } | { ok: false; erro: string }> {
+  const query = `{productOfferV2(keyword:${JSON.stringify(palavras)},sortType:${opcoes.ordem || 2},page:${opcoes.pagina || 1},limit:${
+    opcoes.porPagina || 20
+  }){nodes{itemId productName priceMin priceDiscountRate sales ratingStar imageUrl productLink shopName} pageInfo{hasNextPage}}}`;
+  const r = await consultaShopee<{ productOfferV2?: { nodes?: ProdutoShopee[]; pageInfo?: { hasNextPage?: boolean } } }>(
+    query,
+    cred
+  );
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    produtos: r.data.productOfferV2?.nodes || [],
+    temMais: Boolean(r.data.productOfferV2?.pageInfo?.hasNextPage),
+  };
+}
+
 /**
  * Passo final da troca de link: na Shopee, se tiver API configurada, troca pelo link
  * curto oficial. Se a API falhar, mantem o link com utm_source=an_<id>.

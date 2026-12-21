@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ShopeeApiCard } from "@/components/shopee-api-card";
+import { AliExpressApiCard } from "@/components/aliexpress-api-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
 import { IdentidadeMarcaCard } from "@/components/identidade-marca";
@@ -676,6 +677,7 @@ export default function MarcasPage() {
                   placeholder="ex: _Dm9x1A"
                   className="campo font-mono"
                 />
+                <AliExpressApiCard />
               </div>
             )}
             {(lojaFocada === "todas" || lojaFocada === "awin") && (

@@ -100,7 +100,8 @@ export function linkDeLojaOficial(url: string | null | undefined): boolean {
   const host = hostDoLink(u);
   if (!host) return false;
   if (/^s\.shopee\.com\.br$/.test(host)) return true;
-  if (/^s\.click\.aliexpress\.com$/.test(host)) return /\/deep_link\.htm/i.test(u);
+  // deep_link.htm (sua aff_short_key) ou /e/ (promotion_link da API de afiliados): a tag e conferida em linkComTagDoUsuario
+  if (/^s\.click\.aliexpress\.com$/.test(host)) return /\/(deep_link\.htm|e\/)/i.test(u);
   if (!hostDeLoja(host)) return false;
   if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/(sec|social)\//i.test(u)) return false;
   return true;
@@ -551,7 +552,7 @@ export function linkCurtoShopee(url: string): boolean {
 export function linkComTagDoUsuario(
   url: string | null | undefined,
   marca: Pick<Marca, "amazon_tag" | "shopee_id" | "mercadolivre_tag" | "aliexpress_id"> | null | undefined,
-  opcoes: { shopeeApiAtiva: boolean; urlOriginal?: string | null }
+  opcoes: { shopeeApiAtiva: boolean; aliexpressApiAtiva?: boolean; urlOriginal?: string | null }
 ): boolean {
   if (!url || !marca) return false;
   let u: URL;
@@ -585,6 +586,11 @@ export function linkComTagDoUsuario(
     return Boolean(id) && u.searchParams.get("utm_source") === `an_${id}`;
   }
   if (loja === "aliexpress") {
+    // promotion_link (s.click.aliexpress.com/e/...): aceito so com a API do AliExpress ligada e o produto aberto
+    // (mesma regra do link curto da Shopee; link /e/ de terceiro chega sem a pagina do produto e cai aqui)
+    if (u.hostname === "s.click.aliexpress.com" && u.pathname.startsWith("/e/")) {
+      return Boolean(opcoes.aliexpressApiAtiva) && ehPaginaDeProduto(opcoes.urlOriginal || "");
+    }
     const id = tagValida(marca.aliexpress_id);
     return (
       Boolean(id) &&

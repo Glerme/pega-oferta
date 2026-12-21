@@ -12,6 +12,7 @@ import { linkDoDestino } from "./rastreio";
 import { EnderecoBloqueado, fetchConexao } from "./rede-segura";
 import { linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
 import { credenciaisShopee } from "./shopee-api";
+import { credenciaisAliExpress } from "./aliexpress-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
 import { PREFIXO_BUFFER, publicarOfertaNoBuffer } from "./buffer";
 import type { TemaArte } from "./arte-temas";
@@ -37,6 +38,7 @@ export function motivoBloqueioLink(oferta: Oferta, marca: Marca | undefined): st
   if (linkDeAgregador(oferta.url_afiliado)) return MSG_LINK_AGREGADOR;
   const comTag = linkComTagDoUsuario(oferta.url_afiliado, marca, {
     shopeeApiAtiva: Boolean(credenciaisShopee()),
+    aliexpressApiAtiva: Boolean(credenciaisAliExpress()),
     urlOriginal: oferta.url_original,
   });
   return comTag ? null : MSG_SEM_SUA_TAG;

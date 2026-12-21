@@ -24,7 +24,7 @@ export interface Marca {
 export interface Fonte {
   id: string;
   nome: string;
-  tipo: "rss" | "manual" | "espelho" | "webhook";
+  tipo: "rss" | "manual" | "espelho" | "webhook" | "busca";
   url: string;
   loja_padrao: string;
   marca_id: string;
