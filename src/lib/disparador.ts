@@ -15,6 +15,7 @@ import { credenciaisShopee } from "./shopee-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
 import { PREFIXO_BUFFER, publicarOfertaNoBuffer } from "./buffer";
 import type { TemaArte } from "./arte-temas";
+import { ehGrupoGramaAltaPokemon, MOTIVO_TEMA_POKEMON, temTemaPokemon } from "./nichos";
 
 export interface ResultadoDisparo {
   ok: boolean;
@@ -528,6 +529,10 @@ export async function dispararOfertaEmGrupos(
     const viaBuffer = destino.startsWith(PREFIXO_BUFFER);
     // Rastreamento: o link sai com a identificacao deste destino (tag, etiqueta, sub-ID)
     const infoDestino = db.prepare("SELECT nome, instancia FROM grupos_auto WHERE jid = ?").get(destino) as { nome: string; instancia: string } | undefined;
+    if (infoDestino && ehGrupoGramaAltaPokemon(infoDestino.nome) && !temTemaPokemon(oferta.titulo)) {
+      resultados.push({ destino, ok: false, erro: MOTIVO_TEMA_POKEMON });
+      continue;
+    }
     const urlCanal = await linkDoDestino(oferta, destino, infoDestino?.nome || "", viaBuffer ? infoDestino?.instancia || "" : "whatsapp");
     const ofertaCanal = urlCanal === oferta.url_afiliado ? oferta : { ...oferta, url_afiliado: urlCanal };
     const textoCanal =

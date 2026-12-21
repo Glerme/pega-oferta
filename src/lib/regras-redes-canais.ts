@@ -3,7 +3,7 @@
  * ("com essas regras, quantas ofertas passariam") para a tela de regras.
  */
 import { getDb } from "./db";
-import { atualizarGrupo, classificarOfertasPendentes, ehDestinoRede, listarGrupos, motivoDescarte, type GrupoAuto } from "./grupos";
+import { atualizarGrupo, classificarOfertasPendentes, ehDestinoRede, listarGrupos, motivoDescarte } from "./grupos";
 import { notaOferta } from "./nota-oferta";
 import type { RegrasRedes } from "./regras-redes";
 
@@ -56,13 +56,12 @@ export function previaDasRegras(regras: RegrasRedes): PreviaRegras {
     nichos: string | null;
   }>;
   const canal = {
-    jid: "buffer:previa",
     nichos: regras.nichos,
     lojas: regras.lojas,
     desconto_min: regras.desconto_min,
     preco_min: regras.preco_min,
     preco_max: regras.preco_max,
-  } as GrupoAuto;
+  };
   const motivos = new Map<string, number>();
   const passaram: PreviaRegras["melhores"] = [];
   // Quantas ofertas em cada faixa de nota (0-9, 10-19 ... 90-100), para o grafico

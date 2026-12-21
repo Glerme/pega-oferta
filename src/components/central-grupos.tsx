@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, Plus, Search } from "lucide-react";
 import { Gaveta } from "@/components/ui/gaveta";
+import { LIMITE_PALAVRAS_NICHO } from "@/lib/nichos";
 
 // Central de grupos no jeito do WhatsApp: lista de grupos a esquerda, "conversa" do grupo a direita.
 // A conversa mostra as ofertas como mensagens: as que ja foram e as proximas a sair.
@@ -15,6 +16,10 @@ export interface GrupoCadastrado {
   nome: string;
   instancia: string;
   nichos: string[];
+  palavras_incluir: string[];
+  palavras_excluir: string[];
+  categorias_ids: string[];
+  exige_tema_pokemon: boolean;
   modo: ModoGrupo;
   desconto_min: number;
   por_ciclo: number;
@@ -27,6 +32,13 @@ export interface GrupoCadastrado {
   na_fila: number;
   descartadas: number;
 }
+
+type Categoria = { id: string; nome: string };
+type ConfiguracaoGrupo = Partial<Omit<GrupoCadastrado, "palavras_incluir" | "palavras_excluir">> & {
+  palavras_incluir: string;
+  palavras_excluir: string;
+  nova_categoria?: { nome: string; palavras: string };
+};
 
 export interface GrupoWhatsapp {
   jid: string;
@@ -179,8 +191,9 @@ function Interruptor({ ligado, aoTrocar, rotulo }: { ligado: boolean; aoTrocar: 
 }
 
 function resumoDoGrupo(g: GrupoCadastrado, nomeNicho: (id: string) => string) {
-  const nicho = g.nichos.length ? g.nichos.map(nomeNicho).join(", ") : "Todos os tipos de oferta";
-  const partes = [nicho];
+  const tipos = [...g.nichos, ...g.categorias_ids].map(nomeNicho);
+  const partes = [tipos.join(", ") || (g.exige_tema_pokemon ? "Tema Pokémon" : "Todos os tipos de oferta")];
+  if (g.palavras_incluir.length || g.palavras_excluir.length) partes.push("com filtro de palavras");
   if (g.desconto_min > 0) partes.push(`a partir de ${g.desconto_min}% de desconto`);
   if (g.preco_min > 0 || g.preco_max > 0)
     partes.push(g.preco_max > 0 ? `de R$ ${g.preco_min || 0} a R$ ${g.preco_max}` : `a partir de R$ ${g.preco_min}`);
@@ -193,6 +206,7 @@ function resumoDoGrupo(g: GrupoCadastrado, nomeNicho: (id: string) => string) {
 export function CentralGrupos(props: {
   grupos: GrupoCadastrado[];
   nichos: Array<{ id: string; nome: string }>;
+  categorias: Categoria[];
   gruposWa: GrupoWhatsapp[];
   waConectado: boolean;
   instanciaPadrao: string;
@@ -214,7 +228,8 @@ export function CentralGrupos(props: {
   const variosNumeros = numeros.length > 1;
   const numeroPorId = (id?: string) => numeros.find((n) => n.id === id) || null;
   const nomeDe = (g: GrupoCadastrado) => g.nome || infoWa.get(g.jid)?.nome || "Grupo";
-  const nomeNicho = (id: string) => nichos.find((n) => n.id === id)?.nome || id;
+  const nomeNicho = (id: string) => nichos.find((n) => n.id === id)?.nome ||
+    props.categorias.find((c) => c.id === id)?.nome || id;
 
   // Abre o primeiro grupo sozinho
   useEffect(() => {
@@ -344,6 +359,7 @@ export function CentralGrupos(props: {
             nome={nomeDe(atual)}
             membros={infoWa.get(atual.jid)?.participantes}
             nichos={nichos}
+            categorias={props.categorias}
             nomeNicho={nomeNicho}
             numero={numeroPorId(atual.instancia) || numeros[0] || null}
             numerosDoGrupo={numeros.filter((n) => gruposWa.some((w) => w.jid === atual.jid && w.instancia === n.id))}
@@ -418,6 +434,7 @@ function ConversaDoGrupo(props: {
   nome: string;
   membros?: number;
   nichos: Array<{ id: string; nome: string }>;
+  categorias: Categoria[];
   nomeNicho: (id: string) => string;
   numero: NumeroWhatsapp | null;
   numerosDoGrupo: NumeroWhatsapp[];
@@ -716,20 +733,24 @@ function ConversaDoGrupo(props: {
         )}
       </footer>
 
-      <Configurar
-        aberto={configurando}
-        aoFechar={() => setConfigurando(false)}
-        grupo={g}
-        nome={nome}
-        nichos={props.nichos}
-        numerosDoGrupo={props.numerosDoGrupo}
-        aoSalvar={async (campos) => {
-          await api("PATCH", { jid: g.jid, ...campos });
-          setConfigurando(false);
-          aoAvisar(`Pronto, ${nome} configurado.`);
-          await Promise.all([carregar(), aoMudar()]);
-        }}
-      />
+      {configurando && (
+        <Configurar
+          aoFechar={() => setConfigurando(false)}
+          grupo={g}
+          nome={nome}
+          nichos={props.nichos}
+          categorias={props.categorias}
+          numerosDoGrupo={props.numerosDoGrupo}
+          aoSalvar={async (campos) => {
+            const resposta = await api("PATCH", { jid: g.jid, ...campos });
+            if (!resposta.ok) throw new Error(resposta.erro || "Não deu para salvar as configurações.");
+            setMarcadas([]);
+            setConfigurando(false);
+            aoAvisar(`Pronto, ${nome} configurado.`);
+            await Promise.all([carregar(), aoMudar()]);
+          }}
+        />
+      )}
 
       <Gaveta
         aberta={vendoIgnoradas}
@@ -790,53 +811,67 @@ function Pergunta({ numero, titulo, ajuda, children }: { numero: number; titulo:
 }
 
 function Configurar(props: {
-  aberto: boolean;
   aoFechar: () => void;
   grupo: GrupoCadastrado;
   nome: string;
   nichos: Array<{ id: string; nome: string }>;
+  categorias: Categoria[];
   numerosDoGrupo: NumeroWhatsapp[];
-  aoSalvar: (campos: Partial<GrupoCadastrado>) => Promise<void>;
+  aoSalvar: (campos: ConfiguracaoGrupo) => Promise<void>;
 }) {
   const { grupo, nichos } = props;
   const [f, setF] = useState(grupo);
+  const [incluir, setIncluir] = useState(grupo.palavras_incluir.join("\n"));
+  const [excluir, setExcluir] = useState(grupo.palavras_excluir.join("\n"));
+  const [novaCategoria, setNovaCategoria] = useState<{ nome: string; palavras: string } | null>(null);
   const [salvando, setSalvando] = useState(false);
-
-  useEffect(() => {
-    if (props.aberto) setF(grupo);
-  }, [props.aberto, grupo]);
+  const [erro, setErro] = useState("");
 
   const lojasMarcadas = f.lojas.length ? f.lojas : LOJAS.map((l) => l.id);
   const numero = (v: string) => (v === "" ? 0 : Math.max(0, Number(v) || 0));
 
   return (
-    <Gaveta aberta={props.aberto} onFechar={props.aoFechar} titulo={`Configurar ${props.nome}`} subtitulo="Três perguntas. Depois é só salvar.">
+    <Gaveta aberta onFechar={props.aoFechar} titulo={`Configurar ${props.nome}`}>
       <form
         className="space-y-5 pb-6"
         onSubmit={async (e) => {
           e.preventDefault();
+          setErro("");
           setSalvando(true);
-          await props.aoSalvar({
-            nichos: f.nichos,
-            desconto_min: f.desconto_min,
-            preco_min: f.preco_min,
-            preco_max: f.preco_max,
-            lojas: f.lojas,
-            por_ciclo: Math.max(1, f.por_ciclo),
-            intervalo_envio_min: Math.max(1, f.intervalo_envio_min),
-            instancia: f.instancia,
-          });
-          setSalvando(false);
+          try {
+            await props.aoSalvar({
+              nichos: f.nichos,
+              categorias_ids: f.categorias_ids,
+              palavras_incluir: incluir,
+              palavras_excluir: excluir,
+              nova_categoria: novaCategoria ?? undefined,
+              desconto_min: f.desconto_min,
+              preco_min: f.preco_min,
+              preco_max: f.preco_max,
+              lojas: f.lojas,
+              por_ciclo: Math.max(1, f.por_ciclo),
+              intervalo_envio_min: Math.max(1, f.intervalo_envio_min),
+              instancia: f.instancia,
+            });
+          } catch (e) {
+            setErro(e instanceof Error ? e.message : "Não deu para salvar as configurações.");
+          } finally {
+            setSalvando(false);
+          }
         }}
       >
-        <Pergunta numero={1} titulo="Que tipo de oferta vai para este grupo?" ajuda="Marque quantos quiser.">
+        <Pergunta numero={1} titulo="Que tipo de oferta vai para este grupo?" ajuda="A oferta pode combinar com qualquer nicho ou categoria marcada.">
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              aria-pressed={f.nichos.length === 0}
-              onClick={() => setF({ ...f, nichos: [] })}
+              aria-pressed={!f.nichos.length && !f.categorias_ids.length && !novaCategoria}
+              onClick={() => {
+                setF({ ...f, nichos: [], categorias_ids: [] });
+                setNovaCategoria(null);
+              }}
               className={`h-10 rounded-full border px-4 text-sm font-semibold transition ${
-                f.nichos.length === 0 ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
+                !f.nichos.length && !f.categorias_ids.length && !novaCategoria
+                  ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
               }`}
             >
               Todos os tipos
@@ -860,9 +895,89 @@ function Configurar(props: {
               );
             })}
           </div>
+          <fieldset className="mt-4 space-y-2">
+            <legend className="mb-2 text-sm font-semibold text-tinta">Categorias personalizadas</legend>
+            <p className="text-xs text-tinta-3">Você pode usar a mesma categoria em vários grupos.</p>
+            <div className="flex flex-wrap gap-2">
+              {props.categorias.map((c) => {
+                const on = f.categorias_ids.includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setF({
+                      ...f,
+                      categorias_ids: on ? f.categorias_ids.filter((id) => id !== c.id) : [...f.categorias_ids, c.id],
+                    })}
+                    className={`min-h-10 max-w-full break-words rounded-full border px-4 text-sm font-semibold transition ${
+                      on ? "border-tinta bg-tinta text-superficie" : "border-linha-forte text-tinta hover:bg-rebaixo"
+                    }`}
+                  >
+                    {c.nome}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              aria-expanded={Boolean(novaCategoria)}
+              onClick={() => setNovaCategoria(novaCategoria ? null : { nome: "", palavras: "" })}
+              className="min-h-10 rounded-full border border-linha-forte px-4 text-sm font-semibold text-tinta hover:bg-rebaixo"
+            >
+              {novaCategoria ? "Cancelar nova categoria" : "Criar categoria"}
+            </button>
+            {novaCategoria && (
+              <div className="space-y-3 rounded-xl border border-linha p-3">
+                <label className="block text-sm font-medium text-tinta">
+                  Nome da categoria
+                  <input
+                    required maxLength={80} className="campo mt-1 w-full" value={novaCategoria.nome}
+                    onChange={(e) => setNovaCategoria({ ...novaCategoria, nome: e.target.value })}
+                  />
+                </label>
+                <label className="block text-sm font-medium text-tinta">
+                  Termos da categoria
+                  <textarea
+                    required maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
+                    className="campo mt-1 !h-auto w-full py-2" placeholder="monitor, teclado, pc!"
+                    value={novaCategoria.palavras}
+                    onChange={(e) => setNovaCategoria({ ...novaCategoria, palavras: e.target.value })}
+                  />
+                </label>
+                <p className="text-xs text-tinta-3">Separe os termos por vírgula ou quebra de linha. Use ! para palavra inteira. Ao salvar, a categoria fica marcada neste grupo.</p>
+              </div>
+            )}
+          </fieldset>
         </Pergunta>
 
         <Pergunta numero={2} titulo="Quais ofertas podem ir?" ajuda="Deixe em branco o que não importa.">
+          {f.exige_tema_pokemon && (
+            <p className="mb-3 rounded-lg border border-linha px-3 py-2 text-sm text-tinta">
+              Este grupo exige tema Pokémon. Cartas e produtos TCG genéricos ficam fora.
+            </p>
+          )}
+          <div className="mb-4 space-y-3">
+            <p id="sintaxe-palavras-grupo" className="text-xs text-tinta-3">
+              Separe os termos por vírgula ou quebra de linha. Use ! no fim para casar a palavra inteira, como pc!.
+            </p>
+            <label className="block text-sm font-medium text-tinta">
+              Incluir pelo menos um termo
+              <textarea
+                aria-describedby="sintaxe-palavras-grupo" maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
+                className="campo mt-1 !h-auto w-full py-2" value={incluir} onChange={(e) => setIncluir(e.target.value)}
+              />
+            </label>
+            <label className="block text-sm font-medium text-tinta">
+              Excluir se aparecer qualquer termo
+              <textarea
+                aria-describedby="sintaxe-palavras-grupo prioridade-exclusao-grupo"
+                maxLength={LIMITE_PALAVRAS_NICHO} rows={2}
+                className="campo mt-1 !h-auto w-full py-2" value={excluir} onChange={(e) => setExcluir(e.target.value)}
+              />
+            </label>
+            <p id="prioridade-exclusao-grupo" className="text-xs text-tinta-3">A exclusão tem prioridade sobre a inclusão.</p>
+          </div>
           <div className="space-y-3 text-[15px] text-tinta">
             <label className="flex flex-wrap items-center gap-2">
               Só com desconto de pelo menos
@@ -978,6 +1093,7 @@ function Configurar(props: {
           </Pergunta>
         )}
 
+        {erro && <p role="alert" className="text-sm text-fogo">{erro}</p>}
         <button
           type="submit"
           disabled={salvando}
@@ -996,6 +1112,7 @@ function Configurar(props: {
 export function CrmGrupos() {
   const [grupos, setGrupos] = useState<GrupoCadastrado[]>([]);
   const [nichos, setNichos] = useState<Array<{ id: string; nome: string }>>([]);
+  const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [gruposWa, setGruposWa] = useState<GrupoWhatsapp[]>([]);
   const [waConectado, setWaConectado] = useState(false);
   const [instancia, setInstancia] = useState("principal");
@@ -1009,9 +1126,14 @@ export function CrmGrupos() {
       fetch("/api/whatsapp/baileys").catch(() => null),
       fetch("/api/fila").catch(() => null),
     ]);
-    const g = (await rg.json()) as { grupos: GrupoCadastrado[]; nichos: Array<{ id: string; nome: string }> };
+    const g = (await rg.json()) as {
+      grupos: GrupoCadastrado[];
+      nichos: Array<{ id: string; nome: string }>;
+      categorias_personalizadas: Categoria[];
+    };
     setGrupos(g.grupos || []);
     setNichos(g.nichos || []);
+    setCategorias(g.categorias_personalizadas || []);
     if (rw && rw.ok) {
       const w = (await rw.json()) as {
         estado?: string;
@@ -1057,6 +1179,7 @@ export function CrmGrupos() {
       <CentralGrupos
         grupos={grupos}
         nichos={nichos}
+        categorias={categorias}
         gruposWa={gruposWa}
         waConectado={waConectado}
         instanciaPadrao={instancia}

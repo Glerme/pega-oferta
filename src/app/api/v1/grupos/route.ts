@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { autenticarApiV1 } from "@/lib/api-tokens";
+import { listarCategoriasGrupo, listarGrupos } from "@/lib/grupos";
 import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,16 @@ export async function GET(req: Request) {
       { status: 401 }
     );
   }
+  const filtros = {
+    grupos_configurados: listarGrupos().map(({
+      jid, nome, instancia, nichos, palavras_incluir, palavras_excluir, categorias_ids, exige_tema_pokemon,
+      lojas, desconto_min, preco_min, preco_max,
+    }) => ({
+      jid, nome, instancia, nichos, palavras_incluir, palavras_excluir, categorias_ids, exige_tema_pokemon,
+      lojas, desconto_min, preco_min, preco_max,
+    })),
+    categorias_personalizadas: listarCategoriasGrupo(),
+  };
   try {
     const [stRes, grRes] = await Promise.all([
       fetch(`${WA_URL}/status`, { cache: "no-store", headers: cabecalhosWhatsapp() }),
@@ -23,8 +34,9 @@ export async function GET(req: Request) {
     return NextResponse.json({
       instancias: st.instancias || [],
       grupos: gr.grupos || [],
+      ...filtros,
     });
   } catch {
-    return NextResponse.json({ erro: "Servico WhatsApp offline.", instancias: [], grupos: [] }, { status: 503 });
+    return NextResponse.json({ erro: "Servico WhatsApp offline.", instancias: [], grupos: [], ...filtros }, { status: 503 });
   }
 }

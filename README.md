@@ -321,10 +321,15 @@ Cole em **Contas de Afiliado**. Não sabe qual é a sua? Gere um link no portal 
 | Método | Rota | Faz |
 | --- | --- | --- |
 | `GET` | `/api/v1/status` | saúde da operação, WhatsApp conectados e contadores |
-| `GET` | `/api/v1/grupos` | grupos do WhatsApp conectados |
+| `GET` | `/api/v1/grupos` | instâncias, grupos do WhatsApp e filtros configurados |
 | `GET` / `POST` | `/api/v1/ofertas` | lista ou manda ofertas novas para o catálogo |
 | `POST` | `/api/v1/disparar` | dispara uma oferta nos grupos escolhidos |
 | `GET` / `POST` | `/api/v1/cupons` | lista ou cadastra cupons no Radar |
+
+O GET autenticado de grupos traz `grupos_configurados` com nichos, `palavras_incluir`,
+`palavras_excluir`, `categorias_ids`, `exige_tema_pokemon`, lojas, preços e desconto.
+`categorias_personalizadas` é o catálogo da instalação, com `id`, `nome` e `palavras`.
+Os campos `instancias` e `grupos` continuam trazendo os dados do serviço de WhatsApp.
 
 ## Subir em produção
 

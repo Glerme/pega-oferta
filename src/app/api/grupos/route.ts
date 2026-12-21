@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { NICHOS } from "@/lib/nichos";
+import { z } from "zod";
+import { lerPalavrasNicho, LIMITE_PALAVRAS_NICHO, NICHOS } from "@/lib/nichos";
 import { emModoTeste } from "@/lib/disparador";
 import {
   adicionarGrupo,
@@ -7,6 +8,7 @@ import {
   enviarDoGrupo,
   esteiraDoGrupo,
   esteiraUnica,
+  listarCategoriasGrupo,
   listarGrupos,
   moverNaEsteira,
   removerGrupo,
@@ -15,6 +17,17 @@ import {
 } from "@/lib/grupos";
 
 export const dynamic = "force-dynamic";
+
+const palavras = z.string().max(LIMITE_PALAVRAS_NICHO).transform(lerPalavrasNicho);
+const filtrosPersonalizados = z.object({
+  palavras_incluir: palavras.optional(),
+  palavras_excluir: palavras.optional(),
+  categorias_ids: z.array(z.string().max(80)).optional(),
+  nova_categoria: z.object({
+    nome: z.string().trim().min(1).max(80),
+    palavras: palavras.refine((termos) => termos.length > 0),
+  }).optional(),
+});
 
 export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
@@ -30,6 +43,7 @@ export async function GET(req: Request) {
       descartadas: resumo.get(g.jid)?.descartadas ?? 0,
     })),
     nichos: NICHOS.map((n) => ({ id: n.id, nome: n.nome })),
+    categorias_personalizadas: listarCategoriasGrupo(),
   });
 }
 
@@ -65,10 +79,23 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = (await req.json().catch(() => null)) as Record<string, unknown>;
+  const filtros = filtrosPersonalizados.safeParse(body);
+  if (!filtros.success) {
+    return NextResponse.json({ ok: false, erro: "Confira as palavras e informe nome e termos para a nova categoria." }, { status: 400 });
+  }
+  const { nova_categoria, categorias_ids, ...termos } = filtros.data;
+  if (categorias_ids?.length) {
+    const disponiveis = new Set(listarCategoriasGrupo().map((categoria) => categoria.id));
+    if (categorias_ids.some((id) => !disponiveis.has(id))) {
+      return NextResponse.json({ ok: false, erro: "Categoria personalizada não encontrada." }, { status: 400 });
+    }
+  }
   const jid = String(body.jid || "").trim();
   const n = (k: string) => (body[k] !== undefined && body[k] !== "" ? Number(body[k]) : undefined);
   const grupo = atualizarGrupo(jid, {
+    ...termos,
+    categorias_ids: categorias_ids && [...new Set(categorias_ids)],
     nome: typeof body.nome === "string" ? body.nome : undefined,
     instancia: typeof body.instancia === "string" ? body.instancia : undefined,
     nichos: Array.isArray(body.nichos) ? body.nichos.map(String) : undefined,
@@ -80,7 +107,7 @@ export async function PATCH(req: Request) {
     preco_min: n("preco_min"),
     preco_max: n("preco_max"),
     ativo: typeof body.ativo === "boolean" ? body.ativo : undefined,
-  });
+  }, nova_categoria);
   if (!grupo) return NextResponse.json({ ok: false, erro: "Grupo nao encontrado." }, { status: 404 });
   return NextResponse.json({ ok: true, grupo });
 }
