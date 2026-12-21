@@ -1,260 +1,370 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import type { BuscaTermos, EstadoTermo, LojaBusca } from "@/lib/busca-termos";
+import { AlertCircle, Check, ChevronDown, KeyRound, Plus, RotateCw, Trash2 } from "lucide-react";
+import type { BuscaTermos, DisponibilidadeBusca, EstadoTermo, LojaBusca } from "@/lib/busca-termos";
+import { LIMITES_BUSCA, LOJAS_BUSCA, NOMES_LOJAS, lerTermosBusca } from "@/lib/termos-busca";
 
 type Busca = BuscaTermos & { estado: EstadoTermo[] };
-
-interface Resposta {
-  busca?: Busca;
-  credenciais?: Record<LojaBusca, boolean>;
+type Numerico = "desconto_min" | "preco_min" | "preco_max" | "vendas_min" | "avaliacao_min" | "intervalo_horas" | "paginas" | "por_pagina";
+type Rascunho = Omit<Busca, Numerico> & Record<Numerico, number | undefined>;
+type Resposta = {
+  busca: Busca;
+  credenciais: Record<LojaBusca, boolean>;
+  disponibilidade: DisponibilidadeBusca;
+  novas?: number;
+  consultados?: number;
+  falhas?: number;
   erro?: string;
+};
+
+export type EstadoFormularioBusca = { pendencias: number; salvando: boolean; pronto: boolean };
+
+const endpoint = "/api/grupos/busca";
+const dataCurta = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const horaCurta = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const diaCurto = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" });
+const numeroLocal = new Intl.NumberFormat("pt-BR");
+const quando = (iso: string) => dataCurta.format(new Date(iso));
+function proximaEm(iso: string) {
+  const data = new Date(iso);
+  return diaCurto.format(data) === diaCurto.format(new Date()) ? horaCurta.format(data) : quando(iso);
 }
 
-const LOJAS: Array<{ id: LojaBusca; nome: string }> = [
-  { id: "aliexpress", nome: "AliExpress" },
-  { id: "shopee", nome: "Shopee" },
-];
-
-function quando(iso: string) {
-  if (!iso) return "";
-  return new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-}
-
-/** Busca ativa nas lojas pelos termos do grupo. Salva separado do resto da configuracao. */
-export function BuscaTermosGrupo({ jid, grupoAtivo }: { jid: string; grupoAtivo: boolean }) {
-  const [b, setB] = useState<Busca | null>(null);
-  const [termos, setTermos] = useState("");
-  const [cred, setCred] = useState<Record<LojaBusca, boolean>>({ aliexpress: false, shopee: false });
+export function BuscaTermosGrupo({
+  jid, grupoAtivo, formulario, aoMudarEstado, aoBuscar,
+}: {
+  jid: string;
+  grupoAtivo: boolean;
+  formulario: string;
+  aoMudarEstado: (estado: EstadoFormularioBusca) => void;
+  aoBuscar: () => void;
+}) {
+  const [dados, setDados] = useState<Resposta | null>(null);
+  const [rascunho, setRascunho] = useState<Rascunho | null>(null);
+  const [entrada, setEntrada] = useState("");
   const [salvando, setSalvando] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
-
-  function aplicar(d: Resposta) {
-    if (d.busca) {
-      setB(d.busca);
-      setTermos(d.busca.termos.join("\n"));
-    }
-    if (d.credenciais) setCred(d.credenciais);
-  }
+  const [buscando, setBuscando] = useState(false);
+  const [avisoTermo, setAvisoTermo] = useState("");
+  const [mensagem, setMensagem] = useState<{ erro?: boolean; texto: string } | null>(null);
+  const salvos = dados?.busca.termos;
+  const pendencias = dados && rascunho
+    ? Object.keys(rascunho).filter((chave) =>
+      chave !== "estado" && JSON.stringify(rascunho[chave as keyof Busca]) !== JSON.stringify(dados.busca[chave as keyof Busca]),
+    ).length + Number(Boolean(entrada.trim()))
+    : 0;
+  const pronto = Boolean(rascunho);
 
   useEffect(() => {
-    fetch(`/api/grupos/busca?jid=${encodeURIComponent(jid)}`)
-      .then((r) => r.json())
-      .then(aplicar)
-      .catch(() => setMsg({ ok: false, texto: "Não deu para carregar a busca por termos." }));
-  }, [jid]);
+    aoMudarEstado({ pendencias, salvando, pronto });
+  }, [aoMudarEstado, pendencias, salvando, pronto]);
 
-  if (!b) return <p className="py-4 text-sm text-tinta-3">{msg?.texto || "Carregando busca por termos..."}</p>;
+  useEffect(() => {
+    if (salvando || buscando) return;
+    const controller = new AbortController();
+    async function consultar() {
+      try {
+        const r = await fetch(`${endpoint}?jid=${encodeURIComponent(jid)}`, { signal: controller.signal });
+        const d = (await r.json()) as Resposta;
+        if (!r.ok) throw new Error(d.erro || "Não deu para carregar a busca por termos.");
+        if (controller.signal.aborted) return;
+        setDados(d);
+        setRascunho((atual) => atual ?? d.busca);
+      } catch (e) {
+        if (!controller.signal.aborted) setMensagem({ erro: true, texto: e instanceof Error ? e.message : "Não deu para carregar a busca por termos." });
+      }
+    }
+    void consultar();
+    const timer = window.setInterval(consultar, 10_000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [jid, salvando, buscando]);
 
-  const numero = (v: string) => (v === "" ? 0 : Math.max(0, Number(v) || 0));
-  const estadoDe = new Map(b.estado.map((e) => [e.termo, e]));
-  const lojasSemChave = b.lojas.filter((l) => !cred[l]);
+  if (!dados || !rascunho) return <p role={mensagem?.erro ? "alert" : "status"} className="text-sm text-tinta-2">{mensagem?.texto || "Carregando busca por termos..."}</p>;
 
-  async function salvar() {
-    if (!b) return;
+  const b = rascunho;
+  const { busca, credenciais, disponibilidade } = dados;
+  const estadoDe = new Map(busca.estado.map((e) => [e.termo, e]));
+  const estados = busca.termos.flatMap((termo) => estadoDe.get(termo) ?? []);
+  const ultima = estados.reduce<EstadoTermo | undefined>((maisRecente, e) =>
+    e.ultima_busca && (!maisRecente || e.ultima_busca > maisRecente.ultima_busca) ? e : maisRecente, undefined);
+  const podeAgendar = b.ativa && busca.ativa && grupoAtivo && b.lojas.some((loja) => credenciais[loja]);
+  const proxima = podeAgendar && busca.termos.length && busca.termos.every((termo) => estadoDe.get(termo)?.proxima_busca)
+    ? estados.map((e) => e.proxima_busca).filter(Boolean).sort()[0] : "";
+  const lojasSemChave = b.lojas.filter((loja) => !credenciais[loja]);
+  const emAndamento = buscando || disponibilidade.estado === "buscando";
+  const espera = disponibilidade.estado === "espera" ? Math.max(1, Math.ceil((disponibilidade.ate - Date.now()) / 60_000)) : 0;
+  const precisaSalvar = pendencias > 0;
+  const bloqueio = precisaSalvar ? "Salve as alterações antes de buscar."
+    : !b.ativa ? "Ligue a busca automática para buscar."
+    : disponibilidade.estado === "bloqueada" ? disponibilidade.motivo : "";
+
+  function adicionarTermo() {
+    const candidatos = lerTermosBusca(entrada);
+    const novos = candidatos.filter((termo) => !b.termos.includes(termo));
+    if (!candidatos.length) {
+      setAvisoTermo("Digite um termo para adicionar.");
+      return null;
+    }
+    if (!novos.length) {
+      setAvisoTermo("Esse termo já está na lista.");
+      return null;
+    }
+    if (b.termos.length + novos.length > LIMITES_BUSCA.termos) {
+      setAvisoTermo(`O limite é de ${LIMITES_BUSCA.termos} termos.`);
+      return null;
+    }
+    setEntrada("");
+    setAvisoTermo(novos.length === 1 ? `${novos[0]} adicionado.` : `${novos.length} termos adicionados.`);
+    return [...b.termos, ...novos];
+  }
+
+  async function salvar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    if (salvando) return;
+    const termos = entrada.trim() ? adicionarTermo() : b.termos;
+    if (!termos) return;
+    setRascunho({ ...b, termos });
     setSalvando(true);
-    setMsg(null);
+    setMensagem(null);
     try {
-      const r = await fetch("/api/grupos/busca", {
+      const r = await fetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...b, estado: undefined, jid, termos }),
+        body: JSON.stringify({ ...b, estado: undefined, jid, termos: termos.join("\n") }),
       });
       const d = (await r.json()) as Resposta;
       if (!r.ok) throw new Error(d.erro || "Não deu para salvar a busca.");
-      aplicar(d);
-      setMsg({ ok: true, texto: "Busca salva. Cada termo novo é procurado no próximo minuto livre." });
+      setDados(d);
+      setRascunho(d.busca);
+      setMensagem({ texto: "Busca por termos salva." });
     } catch (e) {
-      setMsg({ ok: false, texto: e instanceof Error ? e.message : "Não deu para salvar a busca." });
+      setMensagem({ erro: true, texto: e instanceof Error ? e.message : "Não deu para salvar a busca." });
     } finally {
       setSalvando(false);
     }
   }
 
-  return (
-    <fieldset className="space-y-4 border-t border-linha pt-5">
-      <legend className="sr-only">Buscar nas lojas por termos</legend>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-base font-bold text-tinta">Buscar nas lojas por termos</p>
-          <p className="mt-1 text-sm text-tinta-2">
-            Além das fontes, o sistema procura estes termos direto no AliExpress e na Shopee. O que achar entra na fila deste
-            grupo e passa pelos filtros acima.
-          </p>
-        </div>
-        <label className="flex shrink-0 items-center gap-2 text-sm font-semibold text-tinta">
-          <input
-            type="checkbox"
-            checked={b.ativa}
-            onChange={() => setB({ ...b, ativa: !b.ativa })}
-            className="h-5 w-5 accent-[var(--wa-verde)]"
-          />
-          Ligada
-        </label>
-      </div>
+  async function buscarAgora() {
+    if (emAndamento || bloqueio || disponibilidade.estado !== "pronta") return;
+    setBuscando(true);
+    setMensagem(null);
+    try {
+      const r = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jid }),
+      });
+      const d = (await r.json()) as Resposta;
+      if (d.busca) setDados(d);
+      if (!r.ok) {
+        if (r.status === 409 || r.status === 429) return;
+        throw new Error(d.erro || "Não deu para concluir a busca.");
+      }
+      if (d.novas) aoBuscar();
+      setMensagem({ texto: `Busca concluída · +${d.novas ?? 0} novas ofertas${d.falhas ? ` · ${d.falhas} termo(s) com falha` : ""}.` });
+    } catch (e) {
+      setMensagem({ erro: true, texto: e instanceof Error ? e.message : "Não deu para concluir a busca." });
+    } finally {
+      setBuscando(false);
+    }
+  }
 
-      <label className="block text-sm font-medium text-tinta">
-        Termos de busca (um por linha)
-        <textarea
-          rows={5}
-          className="campo mt-1 !h-auto w-full py-2"
-          placeholder={"pokemon pelucia\npokemon funko\npikachu"}
-          value={termos}
-          onChange={(e) => setTermos(e.target.value)}
+  function campo(chave: Numerico, rotulo: string, max: number, min = 0, step: number | "any" = 1) {
+    return (
+      <label className="min-w-0 text-xs font-semibold text-tinta-2">
+        {rotulo}
+        <input type="number" min={min} max={max} step={step} inputMode={step === 1 ? "numeric" : "decimal"}
+          value={b[chave] || ""} placeholder={min ? undefined : "0"} className="campo mt-1 !h-11 w-full px-2 text-sm md:!h-10"
+          onChange={(e) => {
+            const valor = e.target.value;
+            setRascunho({ ...b, [chave]: valor === "" && min ? undefined : Number(valor) });
+          }}
+          required={min > 0}
         />
       </label>
+    );
+  }
 
-      {b.termos.length > 0 && (
-        <ul className="space-y-1 text-xs text-tinta-3">
-          {b.termos.map((t) => {
-            const e = estadoDe.get(t);
-            return (
-              <li key={t} className="flex flex-wrap gap-x-2">
-                <span className="font-semibold text-tinta-2">{t}</span>
-                {e?.ultima_busca ? (
-                  <span>
-                    Última busca em {quando(e.ultima_busca)} · +{e.novas}
+  return (
+    <form id={formulario} onSubmit={salvar} onInvalidCapture={(e) => {
+      const avancado = e.target instanceof HTMLElement ? e.target.closest("details") : null;
+      if (avancado) avancado.open = true;
+    }}>
+      <fieldset disabled={salvando} className="space-y-3">
+        <legend className="sr-only">Configuração da busca por termos</legend>
+        <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3">
+          <span>
+            <span className="block text-[15px] font-bold text-tinta">Busca automática {b.ativa ? "ligada" : "desligada"}</span>
+            <span className="block text-xs text-tinta-2">Os achados passam pelos filtros do grupo.</span>
+          </span>
+          <input type="checkbox" role="switch" aria-label="Busca automática" className="peer sr-only" checked={b.ativa}
+            onChange={(e) => setRascunho({ ...b, ativa: e.target.checked })} />
+          <span aria-hidden="true" className="relative h-6 w-11 shrink-0 rounded-full bg-tinta-3 after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white peer-checked:bg-[var(--wa-verde)] peer-checked:after:translate-x-5 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-foco" />
+        </label>
+
+        <section aria-label="Status da busca" className="rounded-[14px] border border-linha-forte bg-fundo p-3">
+          <div className="grid items-center gap-2 md:grid-cols-[1fr_auto]">
+            <div className="flex flex-wrap gap-1.5">
+              {b.lojas.map((loja) => {
+                const erro = estados.some((e) => e.erros_lojas?.[loja]);
+                const ok = estados.some((e) => e.lojas_ok?.includes(loja));
+                const status = !credenciais[loja] ? "Sem chave" : erro ? "Erro" : ok ? "Ok" : "Sem registro";
+                const Icone = !credenciais[loja] ? KeyRound : erro ? AlertCircle : ok ? Check : null;
+                return (
+                  <span key={loja} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ${
+                    !credenciais[loja] ? "bg-alerta-suave text-alerta" : erro ? "bg-erro-suave text-erro" : ok ? "bg-ok-suave text-ok" : "bg-rebaixo text-tinta-2"
+                  }`}>
+                    {Icone && <Icone size={12} aria-hidden="true" />}{NOMES_LOJAS[loja]} · {status}
                   </span>
-                ) : (
-                  <span>ainda não buscado</span>
-                )}
-                {e?.erro && !Object.keys(e.erros_lojas ?? {}).length && <span className="w-full text-fogo">{e.erro}</span>}
-                {LOJAS.map(({ id, nome }) => {
-                  const erro = e?.erros_lojas?.[id];
-                  return erro && b.lojas.includes(id) && (
-                    <span key={id} className="w-full text-fogo"><strong>{nome}</strong> · {erro}</span>
-                  );
-                })}
-                {b.ativa && grupoAtivo && b.lojas.length > 0 && e?.proxima_busca && (
-                  <span className="w-full">Próxima tentativa a partir de {quando(e.proxima_busca)}</span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                );
+              })}
+              {!b.lojas.length && <span className="text-xs text-tinta-2">Nenhuma loja selecionada</span>}
+            </div>
+            {(ultima || proxima) && (
+              <div className="text-xs text-tinta-2 md:col-span-2 md:row-start-2 md:flex md:flex-wrap md:justify-between md:gap-x-2">
+                {ultima && <span>Última busca <strong>{quando(ultima.ultima_busca)} · +{ultima.novas} novas</strong></span>}
+                {proxima && <span>{ultima && <span className="md:hidden"> · </span>}Próxima a partir de <strong>{proximaEm(proxima)}</strong></span>}
+              </div>
+            )}
+            <button type="button" onClick={buscarAgora}
+              disabled={emAndamento || !!bloqueio || disponibilidade.estado !== "pronta"}
+              aria-busy={emAndamento}
+              className="btn-secundario !min-h-10 w-full gap-2 !rounded-full !px-3 text-sm disabled:opacity-55 md:col-start-2 md:row-start-1 md:!min-h-8 md:w-auto">
+              <RotateCw size={14} className={emAndamento ? "motion-safe:animate-spin" : ""} aria-hidden="true" />
+              {emAndamento ? "Buscando..." : espera && !bloqueio ? `Buscar em ${espera} min` : "Buscar agora"}
+            </button>
+          </div>
+          <p className={`mt-2 text-xs text-tinta-2 ${bloqueio || espera ? "" : "hidden md:block"}`}>
+            {bloqueio || "Consulta os termos liberados nas lojas com chave, respeitando os intervalos e a cota das APIs."}
+          </p>
+          <div aria-live="polite" role="status">
+            {emAndamento && <p className="mt-2 rounded-lg bg-info-suave p-2 text-xs font-semibold text-fogo-forte">Busca em andamento. O botão será liberado ao concluir.</p>}
+          </div>
+        </section>
 
-      <div>
-        <p className="text-[15px] text-tinta">Procurar em:</p>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {LOJAS.map((l) => {
-            const on = b.lojas.includes(l.id);
+        {lojasSemChave.length > 0 && (
+          <p className="rounded-[12px] border border-alerta/30 bg-alerta-suave p-3 text-xs text-fogo-forte">
+            <strong>{lojasSemChave.map((loja) => NOMES_LOJAS[loja]).join(" e ")} sem chave da API.</strong>{" "}
+            <Link href="/marcas" className="font-semibold underline">Configurar em Afiliados</Link>
+          </p>
+        )}
+
+        <section aria-labelledby={`${formulario}-termos`}>
+          <div className="flex items-center justify-between gap-2">
+            <label id={`${formulario}-termos`} htmlFor={`${formulario}-novo`} className="text-sm font-bold">Termos de busca ({b.termos.length})</label>
+            <span className="hidden text-xs text-tinta-2 md:inline">Pressione Enter para adicionar</span>
+          </div>
+          <div className="mt-2 flex gap-2">
+            <input id={`${formulario}-novo`} value={entrada} maxLength={LIMITES_BUSCA.tamanhoTermo}
+              className="campo !h-11 min-w-0 flex-1 px-3 text-sm md:!h-10" placeholder="Ex.: pikachu pelúcia"
+              onChange={(e) => { setEntrada(e.target.value); setAvisoTermo(""); }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                const termos = adicionarTermo();
+                if (termos) setRascunho({ ...b, termos });
+              }} />
+            <button type="button" className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] bg-rebaixo px-3 text-sm font-bold hover:bg-acao-suave md:min-h-10"
+              onClick={() => { const termos = adicionarTermo(); if (termos) setRascunho({ ...b, termos }); }}>
+              <Plus size={16} aria-hidden="true" />Adicionar
+            </button>
+          </div>
+          <p role="status" className={avisoTermo ? "mt-2 text-xs text-tinta-2" : "sr-only"}>{avisoTermo}</p>
+          <ul className="mt-2 space-y-2">
+            {b.termos.map((termo) => {
+              const e = estadoDe.get(termo);
+              const novo = !salvos?.includes(termo);
+              const erros = LOJAS_BUSCA.filter((loja) => e?.erros_lojas?.[loja]);
+              const mostrarProxima = podeAgendar && e?.proxima_busca;
+              return (
+                <li key={termo} className={`rounded-[12px] border px-3 pb-2 ${
+                  novo ? "border-dashed border-fogo bg-fogo-suave" : "border-linha-forte"
+                }`}>
+                  <div className="flex min-h-11 items-center justify-between gap-2 md:min-h-9">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-bold">{termo}</p>
+                      {!novo && <p className="text-xs text-tinta-2">{e?.ultima_busca ? `Última ${quando(e.ultima_busca)} · +${e.novas} novas` : "Ainda não buscado"}</p>}
+                    </div>
+                    <div className="flex shrink-0 items-center">
+                      {novo && <span className="rounded-full bg-alerta-suave px-2 py-0.5 text-xs font-bold text-alerta">Não salvo</span>}
+                      {!novo && e?.lojas_ok?.length && !e.erro ? <span className="rounded-full bg-ok-suave px-2 py-0.5 text-xs font-bold text-ok">Ok</span> : null}
+                      <button type="button" aria-label={`Remover termo ${termo}`}
+                        className="grid min-h-11 min-w-11 place-items-center rounded-lg text-tinta-2 hover:bg-erro-suave hover:text-erro md:min-h-9 md:min-w-9"
+                        onClick={() => {
+                          setRascunho({ ...b, termos: b.termos.filter((t) => t !== termo) });
+                          setAvisoTermo(`${termo} removido.`);
+                        }}>
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                  {erros.filter((loja) => b.lojas.includes(loja)).map((loja) => (
+                    <p key={loja} className="mt-1 rounded-lg bg-erro-suave px-2 py-1.5 text-xs text-erro">
+                      <strong>{NOMES_LOJAS[loja]}</strong> · {e?.erros_lojas[loja]}
+                      {mostrarProxima && <> Próxima tentativa a partir de <strong>{proximaEm(mostrarProxima)}.</strong></>}
+                    </p>
+                  ))}
+                  {e?.erro && !erros.length && <p className="mt-1 rounded-lg bg-erro-suave px-2 py-1.5 text-xs text-erro">{e.erro}</p>}
+                  {mostrarProxima && !erros.some((loja) => b.lojas.includes(loja)) && (
+                    <p className="text-xs text-tinta-2">Próxima a partir de {proximaEm(mostrarProxima)}</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        <fieldset className="grid grid-cols-2 gap-2">
+          <legend className="sr-only">Lojas de busca</legend>
+          {LOJAS_BUSCA.map((loja) => {
+            const marcada = b.lojas.includes(loja);
             return (
-              <label
-                key={l.id}
-                className={`flex h-11 cursor-pointer items-center gap-2 rounded-[10px] border px-3 text-[15px] ${
-                  on ? "border-tinta" : "border-linha-forte"
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={on}
-                  onChange={() => setB({ ...b, lojas: on ? b.lojas.filter((x) => x !== l.id) : [...b.lojas, l.id] })}
-                  className="h-5 w-5 accent-[var(--wa-verde)]"
-                />
-                {l.nome}
+              <label key={loja} className={`flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[10px] border p-2 text-sm font-bold md:min-h-10 ${marcada ? "border-tinta" : "border-linha-forte"}`}>
+                <input type="checkbox" checked={marcada} className="size-4 accent-[var(--wa-verde)]"
+                  onChange={() => setRascunho({ ...b, lojas: LOJAS_BUSCA.filter((l) => l === loja ? !marcada : b.lojas.includes(l)) })} />
+                {NOMES_LOJAS[loja]}
+                <span className={`ml-auto text-[11px] ${credenciais[loja] ? "text-ok" : "text-alerta"}`}>{credenciais[loja] ? "Chave ok" : "Sem chave"}</span>
               </label>
             );
           })}
+        </fieldset>
+
+        <div className="grid grid-cols-3 gap-2">
+          {campo("desconto_min", "Desconto mín. (%)", 99)}
+          {campo("preco_min", "Preço mín. (R$)", 1_000_000, 0, "any")}
+          {campo("preco_max", "Preço máx. (R$)", 1_000_000, 0, "any")}
         </div>
-        {lojasSemChave.length > 0 && (
-          <p className="mt-2 text-xs text-fogo">
-            {lojasSemChave.map((l) => LOJAS.find((x) => x.id === l)?.nome).join(" e ")} sem chave da API.{" "}
-            <Link href="/marcas" className="underline">
-              Configurar em Afiliados
-            </Link>
-          </p>
-        )}
-      </div>
 
-      <div className="space-y-3 text-[15px] text-tinta">
-        <label className="flex flex-wrap items-center gap-2">
-          Só com desconto de pelo menos
-          <input
-            type="number" min={0} max={99} inputMode="numeric" placeholder="0"
-            value={b.desconto_min || ""}
-            onChange={(e) => setB({ ...b, desconto_min: numero(e.target.value) })}
-            className="campo !h-11 !w-20 text-center text-[15px]"
-          />
-          %
-        </label>
-        <label className="flex flex-wrap items-center gap-2">
-          Preço entre R$
-          <input
-            type="number" min={0} inputMode="decimal" placeholder="0"
-            value={b.preco_min || ""}
-            onChange={(e) => setB({ ...b, preco_min: numero(e.target.value) })}
-            className="campo !h-11 !w-24 text-center text-[15px]"
-          />
-          e R$
-          <input
-            type="number" min={0} inputMode="decimal" placeholder="sem limite"
-            value={b.preco_max || ""}
-            onChange={(e) => setB({ ...b, preco_max: numero(e.target.value) })}
-            className="campo !h-11 !w-28 text-center text-[15px]"
-          />
-        </label>
-        <label className="flex flex-wrap items-center gap-2">
-          Pelo menos
-          <input
-            type="number" min={0} inputMode="numeric" placeholder="0"
-            value={b.vendas_min || ""}
-            onChange={(e) => setB({ ...b, vendas_min: numero(e.target.value) })}
-            className="campo !h-11 !w-24 text-center text-[15px]"
-          />
-          vendas e nota
-          <input
-            type="number" min={0} max={5} step={0.1} inputMode="decimal" placeholder="0"
-            value={b.avaliacao_min || ""}
-            onChange={(e) => setB({ ...b, avaliacao_min: Math.min(5, numero(e.target.value)) })}
-            className="campo !h-11 !w-20 text-center text-[15px]"
-          />
-          de 5
-        </label>
-        <p className="text-xs text-tinta-3">Vendas e nota só filtram quando a loja informa esses dados.</p>
-        <label className="flex flex-wrap items-center gap-2">
-          Buscar cada termo a cada
-          <input
-            type="number" min={1} max={48} inputMode="numeric"
-            value={b.intervalo_horas || ""}
-            onChange={(e) => setB({ ...b, intervalo_horas: Math.max(1, numero(e.target.value)) })}
-            className="campo !h-11 !w-20 text-center text-[15px]"
-          />
-          hora(s), até
-          <input
-            type="number" min={1} max={3} inputMode="numeric"
-            value={b.paginas || ""}
-            onChange={(e) => setB({ ...b, paginas: Math.min(3, Math.max(1, numero(e.target.value))) })}
-            className="campo !h-11 !w-16 text-center text-[15px]"
-          />
-          página(s) de
-          <input
-            type="number" min={1} max={50} inputMode="numeric"
-            value={b.por_pagina || ""}
-            onChange={(e) => setB({ ...b, por_pagina: Math.min(50, Math.max(1, numero(e.target.value))) })}
-            className="campo !h-11 !w-20 text-center text-[15px]"
-          />
-          produtos
-        </label>
-        <p className="text-xs text-tinta-3">
-          Cada termo espera o intervalo mais até 1 hora antes de buscar de novo, para não gastar a cota das APIs.
-        </p>
-      </div>
-
-      {msg && (
-        <p role={msg.ok ? "status" : "alert"} className={`text-sm ${msg.ok ? "text-ok" : "text-fogo"}`}>
-          {msg.texto}
-        </p>
-      )}
-      <button
-        type="button"
-        onClick={salvar}
-        disabled={salvando}
-        className="h-12 w-full rounded-full border border-tinta text-base font-bold text-tinta hover:bg-rebaixo disabled:opacity-50"
-      >
-        {salvando ? "Salvando..." : "Salvar busca por termos"}
-      </button>
-    </fieldset>
+        <details className="group rounded-[14px] border border-linha-forte bg-fundo">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 [&::-webkit-details-marker]:hidden">
+            <span>
+              <strong className="block text-sm">Avançado</strong>
+              <span className="block text-xs text-tinta-2 group-open:hidden">
+                Vendas ≥ {b.vendas_min} · Nota ≥ {numeroLocal.format(b.avaliacao_min ?? 0)} · A cada {b.intervalo_horas ?? "–"}h · {b.paginas ?? "–"} pág. × {b.por_pagina ?? "–"}
+              </span>
+            </span>
+            <ChevronDown size={16} className="shrink-0 group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <div className="space-y-2 border-t border-linha-forte p-3">
+            <div className="grid grid-cols-2 gap-2">
+              {campo("vendas_min", "Vendas mínimas", 10_000_000)}
+              {campo("avaliacao_min", "Nota mínima (0–5)", 5, 0, "any")}
+            </div>
+            <p className="text-xs text-tinta-2">Vendas e nota só filtram quando a loja informa esses dados.</p>
+            <div className="grid grid-cols-3 gap-2">
+              {campo("intervalo_horas", "Intervalo (1–48 h)", LIMITES_BUSCA.intervaloMaxHoras, LIMITES_BUSCA.intervaloMinHoras, "any")}
+              {campo("paginas", "Páginas (1–3)", LIMITES_BUSCA.paginas, 1)}
+              {campo("por_pagina", "Por pág. (1–50)", LIMITES_BUSCA.porPagina, 1)}
+            </div>
+            <p className="text-xs text-tinta-2">Cada termo aguarda o intervalo escolhido mais até 1 h de margem, com até 3 páginas de 50 produtos.</p>
+          </div>
+        </details>
+        <p role={mensagem?.erro ? "alert" : "status"} className={mensagem ? `text-sm ${mensagem.erro ? "text-erro" : "text-ok"}` : "sr-only"}>{mensagem?.texto}</p>
+      </fieldset>
+    </form>
   );
 }

@@ -1,3 +1,4 @@
+import { esperaCota } from "./espera-cota";
 import crypto from "node:crypto";
 import { getDb } from "./db";
 
@@ -76,7 +77,7 @@ export async function buscarProdutosAliExpress(
   palavras: string,
   opcoes: { pagina?: number; porPagina?: number; ordem?: string } = {},
   cred = credenciaisAliExpress()
-): Promise<{ ok: true; produtos: ProdutoAliExpress[] } | { ok: false; erro: string }> {
+): Promise<{ ok: true; produtos: ProdutoAliExpress[] } | { ok: false; erro: string; cotaAte?: number }> {
   if (!cred) return { ok: false, erro: "Configure a App Key e o Secret em Afiliados." };
   const params: Record<string, string> = {
     app_key: cred.appKey,
@@ -107,6 +108,7 @@ export async function buscarProdutosAliExpress(
       headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
       body: new URLSearchParams(params).toString(),
     });
+    if (res.status === 429) return { ok: false, erro: "O AliExpress atingiu o limite de consultas.", cotaAte: esperaCota(res) };
     const d = (await res.json().catch(() => null)) as {
       error_response?: { code?: string | number };
       code?: string | number;

@@ -27,6 +27,16 @@ const { linkComTagDoUsuario, linkDeLojaOficial } = await import("../src/lib/afil
 const busca = await import("../src/lib/busca-termos.ts");
 
 const db = getDb();
+// Instalação anterior ao estado de sucesso individual por loja.
+db.exec(`CREATE TABLE buscas_termos_estado (
+  jid TEXT NOT NULL,
+  termo TEXT NOT NULL,
+  ultima_busca TEXT NOT NULL DEFAULT '',
+  proxima_busca TEXT NOT NULL DEFAULT '',
+  novas INTEGER NOT NULL DEFAULT 0,
+  erro TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (jid, termo)
+)`);
 const fetchOriginal = globalThis.fetch;
 after(() => {
   globalThis.fetch = fetchOriginal;
@@ -326,4 +336,63 @@ test("busca desligada ou Piloto desligado nao chama as APIs", async () => {
   salvarConfigAutomacao({ ativo: false });
   assert.equal(await busca.tickBuscaPorTermos(), null);
   assert.equal(chamadas.length, 0);
+});
+
+test("busca manual e relógio compartilham a execução e o intervalo dos termos", async () => {
+  const jid = "manual@g.us";
+  adicionarGrupo(jid, "Busca manual", "principal");
+  busca.salvarBuscaDoGrupo(jid, { lojas: ["aliexpress"], termos: ["carregador", "cabo"] });
+  const { salvarConfigAutomacao } = await import("../src/lib/db-v4.ts");
+  salvarConfigAutomacao({ ativo: true });
+  respostaAli = () => respostaAliOk([]);
+  const fetchMock = globalThis.fetch;
+  let liberar;
+  const respostaPendente = new Promise((resolve) => { liberar = resolve; });
+  globalThis.fetch = async (...args) => {
+    await respostaPendente;
+    return fetchMock(...args);
+  };
+  const rodada = busca.buscarAgora(jid);
+  try {
+    assert.deepEqual(busca.disponibilidadeBusca(jid), { estado: "buscando" });
+    assert.deepEqual(await busca.buscarAgora(jid), { disponibilidade: { estado: "buscando" } });
+    assert.equal(await busca.tickBuscaPorTermos(), null);
+  } finally {
+    liberar();
+  }
+  assert.deepEqual(await rodada, { novas: 0, consultados: 2, falhas: 0 });
+  assert.equal(chamadas.length, 2);
+  assert.ok(busca.lerBuscaDoGrupo(jid).estado.every((termo) => termo.lojas_ok.includes("aliexpress")));
+  const espera = busca.disponibilidadeBusca(jid);
+  assert.equal(espera.estado, "espera");
+  assert.ok(espera.ate > Date.now());
+  assert.deepEqual(await busca.buscarAgora(jid), { disponibilidade: espera });
+  assert.equal(chamadas.length, 2);
+});
+
+test("limite informado pela Shopee bloqueia outros grupos que usam a mesma loja", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const jid = "cota@g.us";
+  adicionarGrupo(jid, "Cota de busca", "principal");
+  busca.salvarBuscaDoGrupo(jid, { lojas: ["shopee"], termos: ["boneco", "figura"] });
+  const outro = "outra-busca@g.us";
+  adicionarGrupo(outro, "Outra busca", "principal");
+  busca.salvarBuscaDoGrupo(outro, { lojas: ["shopee"], termos: ["livro"] });
+  const fetchMock = globalThis.fetch;
+  globalThis.fetch = (url, init) => String(url).includes("shopee.com.br")
+    ? Promise.resolve(new Response(JSON.stringify({ errors: [{ extensions: { code: 10030 } }] }), {
+      headers: { "Retry-After": "300" },
+    }))
+    : fetchMock(url, init);
+  assert.deepEqual(await busca.buscarAgora(jid), { novas: 0, consultados: 1, falhas: 1 });
+  const espera = busca.disponibilidadeBusca(outro);
+  assert.equal(espera.estado, "espera");
+  assert.ok(espera.ate - Date.now() > 295_000 && espera.ate - Date.now() <= 300_000);
+  assert.deepEqual(await busca.buscarAgora(outro), { disponibilidade: espera });
+
+  busca.salvarBuscaDoGrupo(outro, { lojas: ["shopee", "aliexpress"] });
+  assert.deepEqual(busca.disponibilidadeBusca(outro), { estado: "pronta" });
+  respostaAli = () => respostaAliOk([]);
+  assert.deepEqual(await busca.buscarAgora(outro), { novas: 0, consultados: 1, falhas: 0 });
+  assert.deepEqual(busca.lerBuscaDoGrupo(outro).estado[0].lojas_ok, ["aliexpress"]);
 });
