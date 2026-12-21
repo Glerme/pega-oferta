@@ -6,7 +6,7 @@ import { urlPadraoDosLinks } from "@/lib/hosts";
 
 export const dynamic = "force-dynamic";
 
-// IPs do painel, mostrados no guia para o registro A do domínio raiz. Falha de DNS só omite a dica.
+// IPs do painel, mostrados no cartão do domínio para o registro A do domínio raiz. Falha de DNS só omite a dica.
 async function painel() {
   const origem = urlPadraoDosLinks();
   const ips = origem ? await new Resolver({ timeout: 1500, tries: 1 }).resolve4(new URL(origem).hostname).catch(() => []) : [];
