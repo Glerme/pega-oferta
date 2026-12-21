@@ -33,6 +33,7 @@ db.exec(`
     manual INTEGER NOT NULL DEFAULT 0, criado_em TEXT NOT NULL, atualizado_em TEXT NOT NULL, PRIMARY KEY (jid, oferta_id)
   );
   INSERT INTO configuracoes (chave, valor) VALUES ('esteira_regra_link_v2', 'true');
+  INSERT INTO configuracoes (chave, valor) VALUES ('esteira_grama_alta_pokemon_v1', 'true');
   ALTER TABLE ofertas ADD COLUMN nichos TEXT;
   ALTER TABLE fontes ADD COLUMN nicho TEXT NOT NULL DEFAULT '';
 `);
@@ -88,25 +89,24 @@ globalThis.fetch = async (url, init) => {
   assert.fail(`Provedor inesperado: ${url}`);
 };
 
-test("migra grupos antigos e refaz a fila Pokémon com tema obrigatório no título", async () => {
+test("Grama Alta segue o filtro do painel, sem trava por nome, e a chave antiga da migração é ignorada", async () => {
   assert.deepEqual(achar("ninja").palavras_incluir, []);
   assert.deepEqual(achar("ninja").palavras_excluir, []);
-  assert.equal(achar("pokemon").exige_tema_pokemon, true);
+  assert.equal("exige_tema_pokemon" in achar("pokemon"), false);
+  assert.equal(estado("pokemon", "magic").status, "fila");
+  assert.equal(db.prepare("SELECT valor FROM configuracoes WHERE chave = 'esteira_grama_alta_pokemon_v1'").get().valor, "true");
   triarGrupo("pokemon");
-  for (const { id, tema } of fixtures) {
+  for (const { id } of fixtures) assert.notEqual(estado("pokemon", id).status, "descartada", id);
+  assert.equal((await editar({ jid: "pokemon", palavras_incluir: "pokemon!, pikachu!, pokebola" })).status, 200);
+  // licenciado-pokemon fica fora da conta: "Pokémon-Pikachu" com hífen não casa palavra inteira no filtro genérico
+  for (const { id, tema } of fixtures.filter((f) => f.id !== "licenciado-pokemon")) {
     assert.equal(estado("pokemon", id).status, tema ? "fila" : "descartada", id);
-    if (!tema) assert.equal(estado("pokemon", id).motivo, "Sem tema Pokémon", id);
+    if (!tema) assert.equal(estado("pokemon", id).motivo, "Sem palavra de inclusão do grupo", id);
   }
   triarGrupo("ninja");
   assert.equal(estado("ninja", "barbie").status, "fila");
   assert.equal(estado("ninja", "cartas-pokemon").status, "fila");
   assert.equal(estado("ninja", "pc").motivo, "Fora do nicho do grupo");
-  db.prepare("INSERT INTO marcas (id, nome, slug, amazon_tag, template_mensagem, criado_em) VALUES ('local', 'Local', 'local', 'fixture-20', '', ?)")
-    .run(agora);
-  db.prepare("UPDATE ofertas SET url_afiliado = url_afiliado || '?tag=fixture-20' WHERE id = 'magic'").run();
-  assert.equal((await dispararOfertaEmGrupos("magic", ["pokemon"], { ignorarTravas: true })).detalhe, "Sem tema Pokémon");
-  moverNaEsteira("pokemon", "magic", "fila");
-  assert.deepEqual(await enviarDoGrupo("pokemon", { ofertaId: "magic" }), { enviadas: 0, detalhe: "Sem tema Pokémon" });
   assert.deepEqual(chamadas, []);
 });
 

@@ -19,7 +19,6 @@ export interface GrupoCadastrado {
   palavras_incluir: string[];
   palavras_excluir: string[];
   categorias_ids: string[];
-  exige_tema_pokemon: boolean;
   modo: ModoGrupo;
   desconto_min: number;
   por_ciclo: number;
@@ -192,7 +191,7 @@ function Interruptor({ ligado, aoTrocar, rotulo }: { ligado: boolean; aoTrocar: 
 
 function resumoDoGrupo(g: GrupoCadastrado, nomeNicho: (id: string) => string) {
   const tipos = [...g.nichos, ...g.categorias_ids].map(nomeNicho);
-  const partes = [tipos.join(", ") || (g.exige_tema_pokemon ? "Tema Pokémon" : "Todos os tipos de oferta")];
+  const partes = [tipos.join(", ") || "Todos os tipos de oferta"];
   if (g.palavras_incluir.length || g.palavras_excluir.length) partes.push("com filtro de palavras");
   if (g.desconto_min > 0) partes.push(`a partir de ${g.desconto_min}% de desconto`);
   if (g.preco_min > 0 || g.preco_max > 0)
@@ -952,11 +951,6 @@ function Configurar(props: {
         </Pergunta>
 
         <Pergunta numero={2} titulo="Quais ofertas podem ir?" ajuda="Deixe em branco o que não importa.">
-          {f.exige_tema_pokemon && (
-            <p className="mb-3 rounded-lg border border-linha px-3 py-2 text-sm text-tinta">
-              Este grupo exige tema Pokémon. Cartas e produtos TCG genéricos ficam fora.
-            </p>
-          )}
           <div className="mb-4 space-y-3">
             <p id="sintaxe-palavras-grupo" className="text-xs text-tinta-3">
               Separe os termos por vírgula ou quebra de linha. Use ! no fim para casar a palavra inteira, como pc!.

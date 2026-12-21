@@ -227,21 +227,6 @@ export function compararPalavrasNicho(titulo: string) {
   return (padroes: string[]) => padroes.some((padrao) => texto.includes(padrao));
 }
 
-export function ehGrupoGramaAltaPokemon(nome: string): boolean {
-  return normalizar(nome).trim() === "grama alta ofertas pokemon";
-}
-
-export const MOTIVO_TEMA_POKEMON = "Sem tema Pokémon";
-
-const TEMA_POKEMON = compilarPalavrasNicho([
-  "pokemon!", "pikachu!", "eevee!", "charizard!", "bulbasaur!", "charmander!", "squirtle!",
-  "jigglypuff!", "snorlax!", "mew!", "mewtwo!", "gengar!", "lucario!", "greninja!", "pokebola", "pokeball",
-]);
-
-export function temTemaPokemon(titulo: string): boolean {
-  return compararPalavrasNicho(titulo.replace(/[-–—]/g, " "))(TEMA_POKEMON);
-}
-
 const PADROES = NICHOS.map((n) => ({ id: n.id, testes: compilarPalavrasNicho(n.palavras) }));
 const CONTEXTO_AUTOMOTIVO = compilarPalavrasNicho(PALAVRAS_AUTOMOTIVAS);
 const EXCLUSOES_CARRO_MOTO = compilarPalavrasNicho([

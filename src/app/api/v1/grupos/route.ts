@@ -16,10 +16,10 @@ export async function GET(req: Request) {
   }
   const filtros = {
     grupos_configurados: listarGrupos().map(({
-      jid, nome, instancia, nichos, palavras_incluir, palavras_excluir, categorias_ids, exige_tema_pokemon,
+      jid, nome, instancia, nichos, palavras_incluir, palavras_excluir, categorias_ids,
       lojas, desconto_min, preco_min, preco_max,
     }) => ({
-      jid, nome, instancia, nichos, palavras_incluir, palavras_excluir, categorias_ids, exige_tema_pokemon,
+      jid, nome, instancia, nichos, palavras_incluir, palavras_excluir, categorias_ids,
       lojas, desconto_min, preco_min, preco_max,
     })),
     categorias_personalizadas: listarCategoriasGrupo(),

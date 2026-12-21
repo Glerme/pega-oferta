@@ -2,7 +2,7 @@ import { gerarId, getConfigOperacao, expirarOfertasAntigas } from "./db";
 import { getDbV4, salvarConfigAutomacao } from "./db-v4";
 import {
   FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
-  ehGrupoGramaAltaPokemon, excluiCarroMoto, lerListaNichos, lerPalavrasNicho, MOTIVO_TEMA_POKEMON, temTemaPokemon,
+  excluiCarroMoto, lerListaNichos, lerPalavrasNicho,
 } from "./nichos";
 import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MSG_OFERTA_SEM_IMAGEM } from "./disparador";
 import { notaOferta, type DadosNota } from "./nota-oferta";
@@ -25,7 +25,6 @@ export interface GrupoAuto {
   palavras_incluir: string[];
   palavras_excluir: string[];
   categorias_ids: string[];
-  exige_tema_pokemon: boolean;
   modo: ModoGrupo;
   desconto_min: number;
   /** Quantas ofertas manda por vez. */
@@ -140,14 +139,6 @@ export function getDbGrupos() {
   // Modos antigos ("com seguranca" / "total") viram automatico, com os mesmos ajustes
   db.exec("UPDATE grupos_auto SET modo = 'auto' WHERE modo IN ('seguro', 'total')");
   migrarDestinosAntigos(db);
-  const chavePokemon = "esteira_grama_alta_pokemon_v1";
-  if (!db.prepare("SELECT 1 FROM configuracoes WHERE chave = ?").get(chavePokemon)) {
-    const grupos = db.prepare("SELECT jid, nome FROM grupos_auto").all() as Array<{ jid: string; nome: string }>;
-    for (const grupo of grupos) {
-      if (ehGrupoGramaAltaPokemon(grupo.nome)) limparTriagemAutomatica(db, grupo.jid);
-    }
-    db.prepare("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES (?, 'true')").run(chavePokemon);
-  }
   corrigirNichosCarroMotoUmaVez(db);
   pronto = true;
   ligarFontesDeNichoUmaVez(db);
@@ -286,7 +277,6 @@ function paraGrupo(l: LinhaGrupo): GrupoAuto {
     palavras_incluir: lerPalavrasNicho(l.palavras_incluir),
     palavras_excluir: lerPalavrasNicho(l.palavras_excluir),
     categorias_ids: l.categorias_ids.split(",").filter(Boolean),
-    exige_tema_pokemon: ehGrupoGramaAltaPokemon(l.nome),
     modo: l.modo === "auto" ? "auto" : "manual",
     desconto_min: Number(l.desconto_min) || 0,
     por_ciclo: Math.max(1, Number(l.por_ciclo) || 1),
@@ -322,15 +312,11 @@ function grupoPorJid(jid: string): GrupoAuto | null {
 
 export function adicionarGrupo(jid: string, nome: string, instancia: string): GrupoAuto {
   const db = getDbGrupos();
-  const anterior = grupoPorJid(jid);
   db.prepare(
     `INSERT INTO grupos_auto (jid, nome, instancia, nichos, modo, desconto_min, ativo, criado_em)
      VALUES (?, ?, ?, '', 'manual', 0, 1, ?)
      ON CONFLICT(jid) DO UPDATE SET nome = excluded.nome, instancia = excluded.instancia, ativo = 1`
   ).run(jid, nome.slice(0, 120), instancia.slice(0, 80), new Date().toISOString());
-  if (anterior && anterior.exige_tema_pokemon !== ehGrupoGramaAltaPokemon(nome.slice(0, 120))) {
-    limparTriagemAutomatica(db, jid);
-  }
   // Grupo conectado = a busca automatica precisa estar ligada para a esteira dele encher
   salvarConfigAutomacao({ ativo: true, coletar_rss: true });
   triarGrupo(jid);
@@ -387,7 +373,6 @@ export function atualizarGrupo(
     preco_max: num(parcial.preco_max ?? atual.preco_max, atual.preco_max),
     ativo: parcial.ativo !== undefined ? parcial.ativo : atual.ativo,
   };
-  novo.exige_tema_pokemon = ehGrupoGramaAltaPokemon(novo.nome);
   db.exec("BEGIN IMMEDIATE");
   try {
     if (novaCategoria) {
@@ -419,7 +404,7 @@ export function atualizarGrupo(
     );
     const mudouNicho = novo.nichos.join(",") !== atual.nichos.join(",");
     if (mudouNicho) ligarFontesDosNichos(novo.nichos);
-    if (mudouNicho || novaCategoria || novo.exige_tema_pokemon !== atual.exige_tema_pokemon ||
+    if (mudouNicho || novaCategoria ||
       ["desconto_min", "lojas", "preco_min", "preco_max", "palavras_incluir", "palavras_excluir", "categorias_ids"]
         .some((k) => parcial[k as keyof typeof parcial] !== undefined)) {
       limparTriagemAutomatica(db, jid);
@@ -515,13 +500,13 @@ export function ehDestinoRede(jid: string) {
   return jid.startsWith(PREFIXO_REDE);
 }
 
-function prepararFiltroGrupo(g: Pick<GrupoAuto, "palavras_incluir" | "palavras_excluir" | "categorias_ids" | "exige_tema_pokemon">) {
+function prepararFiltroGrupo(g: Pick<GrupoAuto, "palavras_incluir" | "palavras_excluir" | "categorias_ids">) {
   const inclusoes = compilarPalavrasNicho(g.palavras_incluir);
   const exclusoes = compilarPalavrasNicho(g.palavras_excluir);
   const categorias = g.categorias_ids.length
     ? compilarPalavrasNicho(listarCategoriasGrupo().filter((c) => g.categorias_ids.includes(c.id)).flatMap((c) => c.palavras))
     : [];
-  return { inclusoes, exclusoes, categorias, temaPokemon: g.exige_tema_pokemon, temCategorias: g.categorias_ids.length > 0 };
+  return { inclusoes, exclusoes, categorias, temCategorias: g.categorias_ids.length > 0 };
 }
 
 /** null = serve para o grupo. Texto = motivo do descarte. Nas outras redes vale tambem a nota minima. */
@@ -533,7 +518,6 @@ export function motivoDescarte(
 ): string | null {
   const casa = compararPalavrasNicho(o.titulo);
   if (filtro && casa(filtro.exclusoes)) return "Palavra excluída pelo grupo";
-  if (filtro?.temaPokemon && !temTemaPokemon(o.titulo)) return MOTIVO_TEMA_POKEMON;
   const loja = detectarLoja(o.url_afiliado || "");
   if (!linkDeLojaOficial(o.url_afiliado)) return "Sem link oficial de loja";
   if (g.lojas.length && !(g.lojas as string[]).includes(loja)) return `${NOME_LOJA[loja] || loja} desmarcada no grupo`;
@@ -741,10 +725,6 @@ async function enviarUma(
   if (r.enviados) {
     marcar("enviada");
     return { ok: true, parar: false, detalhe: r.detalhe };
-  }
-  if (r.detalhe === MOTIVO_TEMA_POKEMON) {
-    marcar("descartada", r.detalhe);
-    return { ok: false, parar: false, detalhe: r.detalhe };
   }
   if (r?.status === "erro" && /link oficial/i.test(r.detalhe)) {
     marcar("descartada", "Sem link oficial de loja");
