@@ -1,6 +1,13 @@
-export type LojaBusca = "aliexpress" | "shopee";
-export const LOJAS_BUSCA: LojaBusca[] = ["aliexpress", "shopee"];
-export const NOMES_LOJAS = { aliexpress: "AliExpress", shopee: "Shopee" };
+export type LojaBusca = "aliexpress" | "shopee" | "mercadolivre" | "amazon";
+export const LOJAS_BUSCA: LojaBusca[] = ["aliexpress", "shopee", "mercadolivre", "amazon"];
+export const LOJAS_BUSCA_PADRAO: LojaBusca[] = ["aliexpress", "shopee"];
+export const NOMES_LOJAS: Record<LojaBusca, string> = {
+  aliexpress: "AliExpress",
+  shopee: "Shopee",
+  mercadolivre: "Mercado Livre",
+  amazon: "Amazon",
+};
+
 export const LIMITES_BUSCA = {
   termos: 20,
   tamanhoTermo: 80,
@@ -9,6 +16,10 @@ export const LIMITES_BUSCA = {
   intervaloMinHoras: 1,
   intervaloMaxHoras: 48,
 } as const;
+
+export function ehLojaBusca(loja: string): loja is LojaBusca {
+  return (LOJAS_BUSCA as readonly string[]).includes(loja);
+}
 
 /** Uma busca por linha (ou virgula), sem repetir, minusculas. */
 export function lerTermosBusca(texto: string): string[] {
@@ -19,4 +30,3 @@ export function lerTermosBusca(texto: string): string[] {
   }
   return Array.from(vistos).slice(0, LIMITES_BUSCA.termos);
 }
-

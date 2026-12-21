@@ -19,6 +19,14 @@ import {
 import { extrairCupom, extrairPrecos, limparTituloOferta, parsearTextoOferta } from "./parser";
 import { extrairMetadadosUrl, registrarCupomAutomatico } from "./scraper-og";
 import { registrarPrecoHistorico } from "./db-v3";
+import {
+  avaliarItemBusca,
+  chaveIdentidadeProduto,
+  registrarObservacaoPreco,
+  resolverFiltrosTermo,
+  type FiltrosResolvidosTermo,
+} from "./busca-termos-motor";
+import { NOMES_LOJAS as NOMES_LOJAS_BUSCA, type LojaBusca } from "./termos-busca";
 import { fetchSeguro } from "./rede-segura";
 import { finalizarLinkAfiliado } from "./shopee-api";
 import { ehFonteDeTerceiro, fontesTerceirosLiberadas } from "./termos";
@@ -973,18 +981,20 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
   }
 }
 
-// ---------- Busca por termos (AliExpress e Shopee): produtos vindos das APIs de afiliados ----------
+// ---------- Busca por termos (AliExpress, Shopee, Mercado Livre e Amazon): produtos das APIs oficiais ----------
 
 export interface ItemBuscado {
-  loja: "aliexpress" | "shopee";
+  loja: LojaBusca;
   id: string;
+  /** Variante/SKU quando a API informa, para identidade exata no historico e dedup. */
+  varianteId?: string;
   titulo: string;
   preco: number;
   precoAntigo: number | null;
   desconto: number | null;
   imagem: string;
   urlProduto: string;
-  /** Link de afiliado que a API ja entrega (AliExpress). Vazio = troca pelo fluxo de sempre. */
+  /** Link de afiliado ja pronto (AliExpress promotion_link ou Amazon direto). Vazio = fluxo de sempre. */
   urlAfiliado: string;
   vendas: number | null;
   /** 0 a 5 estrelas. */
@@ -997,29 +1007,85 @@ export interface FiltrosBusca {
   preco_max: number;
   vendas_min: number;
   avaliacao_min: number;
+  preco_alvo_centavos?: number | null;
+  lojas?: LojaBusca[];
 }
 
-/** Motivo para nao trazer o item, ou null. Vendas e avaliacao so filtram quando a API informa. */
+export interface OpcoesSalvarBusca {
+  jid?: string;
+  preco_alvo_centavos?: number | null;
+  lojas?: LojaBusca[];
+}
+
+export interface ResultadoColetaBusca extends ResultadoColeta {
+  /** Quantos itens tiveram preco desconhecido e ficaram retidos fora da fila automatica. */
+  retidos_sem_preco?: number;
+  /** Ofertas ja existentes vinculadas a este grupo pela busca (sem duplicar em ofertas). */
+  vinculadas_grupo?: number;
+}
+
+/** Motivo para nao trazer o item, ou null. Preco desconhecido nunca e aprovado. */
 export function motivoFiltroBusca(item: ItemBuscado, f: FiltrosBusca): string | null {
-  if (!item.titulo || !(item.preco > 0) || !item.urlProduto) return "incompleto";
-  if (f.desconto_min > 0 && (item.desconto || 0) < f.desconto_min) return "desconto";
-  if (f.preco_min > 0 && item.preco < f.preco_min) return "preco_min";
-  if (f.preco_max > 0 && item.preco > f.preco_max) return "preco_max";
-  if (f.vendas_min > 0 && item.vendas !== null && item.vendas < f.vendas_min) return "vendas";
-  if (f.avaliacao_min > 0 && item.avaliacao !== null && item.avaliacao < f.avaliacao_min) return "avaliacao";
-  return null;
+  const resolvido: FiltrosResolvidosTermo = resolverFiltrosTermo(
+    {
+      lojas: f.lojas ?? [],
+      desconto_min: f.desconto_min,
+      preco_min: f.preco_min,
+      preco_max: f.preco_max,
+      vendas_min: f.vendas_min,
+      avaliacao_min: f.avaliacao_min,
+    },
+    { termo: "", preco_alvo_centavos: f.preco_alvo_centavos ?? null }
+  );
+  const aval = avaliarItemBusca(item, resolvido);
+  return aval.aprovado ? null : aval.motivo;
 }
 
-/** Grava os itens como ofertas novas: mesma deduplicacao e mesmos filtros das outras fontes. */
+function registrarVinculoBuscaGrupo(
+  db: ReturnType<typeof getDb>,
+  jid: string | undefined,
+  ofertaId: string,
+  termo: string,
+  precoAlvoCentavos: number | null,
+  vendas: number | null,
+  avaliacao: number | null,
+  criadoEm: string
+): boolean {
+  if (!jid || !ofertaId) return false;
+  try {
+    const r = db
+      .prepare(
+        `INSERT OR IGNORE INTO buscas_termos_ofertas
+          (jid, oferta_id, termo, preco_alvo_centavos, vendas, avaliacao, criado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(jid, ofertaId, termo, precoAlvoCentavos, vendas, avaliacao, criadoEm);
+    return Number(r.changes || 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Grava os itens como ofertas novas: mesma deduplicacao, historico em repetidos e isolamento por grupo. */
 export async function salvarItensBuscados(
   fonte: Fonte,
   marca: Marca,
   termo: string,
   itens: ItemBuscado[],
-  filtros: FiltrosBusca
-): Promise<ResultadoColeta> {
+  filtros: FiltrosBusca,
+  opcoes: OpcoesSalvarBusca = {}
+): Promise<ResultadoColetaBusca> {
   const db = getDb();
-  const res: ResultadoColeta = { fonte_id: fonte.id, fonte_nome: fonte.nome, lidas: itens.length, novas: 0, duplicadas: 0, filtradas: 0 };
+  const res: ResultadoColetaBusca = {
+    fonte_id: fonte.id,
+    fonte_nome: fonte.nome,
+    lidas: itens.length,
+    novas: 0,
+    duplicadas: 0,
+    filtradas: 0,
+    retidos_sem_preco: 0,
+    vinculadas_grupo: 0,
+  };
   const insertStmt = db.prepare(`
     INSERT INTO ofertas (
       id, marca_id, fonte_id, titulo, loja, preco, preco_antigo, desconto_pct,
@@ -1027,27 +1093,69 @@ export async function salvarItensBuscados(
       cliques, exemplo, origem_label, texto_original, criado_em, enviada_em
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'nova', 0, 0, ?, ?, ?, NULL)
   `);
-  const nomeLoja = { aliexpress: "AliExpress", shopee: "Shopee" };
+  const buscarExistente = db.prepare(
+    "SELECT id FROM ofertas WHERE hash_dedup = ? OR url_original = ? ORDER BY criado_em DESC LIMIT 1"
+  );
+  const precoAlvo = opcoes.preco_alvo_centavos ?? filtros.preco_alvo_centavos ?? null;
+  const filtrosEfetivos: FiltrosBusca = {
+    ...filtros,
+    preco_alvo_centavos: precoAlvo,
+    lojas: opcoes.lojas ?? filtros.lojas,
+  };
 
   for (const item of itens) {
     const titulo = limparTituloOferta(item.titulo).slice(0, 140);
-    if (motivoFiltroBusca({ ...item, titulo }, filtros) || !passaNosFiltros(titulo, item.preco, marca)) {
+    // Identidade exata por produto/variante (compativel com extrairHashDedup quando sem variante)
+    const hashDedup = chaveIdentidadeProduto(item.loja, item.id, item.varianteId);
+    const motivo = motivoFiltroBusca({ ...item, titulo }, filtrosEfetivos);
+    if (motivo === "preco_desconhecido") {
+      res.retidos_sem_preco = (res.retidos_sem_preco || 0) + 1;
       res.filtradas++;
       continue;
     }
-    // Mesmo formato do extrairHashDedup: o produto que ja veio por outra fonte nao repete
-    const hashDedup = `${item.loja}:${item.id}`;
+    if (motivo || !passaNosFiltros(titulo, item.preco, marca)) {
+      // Mesmo filtrada por teto/desconto, se o item ja existe e tem preco valido, registra observacao (exceto lojas restritas)
+      if (hashDedup && item.preco > 0 && jaExisteRecente(hashDedup, titulo, item.urlProduto)) {
+        registrarObservacaoPreco(item.loja, hashDedup, item.preco);
+      }
+      res.filtradas++;
+      continue;
+    }
+
     if (jaExisteRecente(hashDedup, titulo, item.urlProduto)) {
+      // Registra preco valido de repetido no historico_precos sem reenfileirar duplicata
+      registrarObservacaoPreco(item.loja, hashDedup, item.preco);
+      if (opcoes.jid) {
+        const existente = buscarExistente.get(hashDedup, item.urlProduto) as { id: string } | undefined;
+        if (
+          existente &&
+          registrarVinculoBuscaGrupo(
+            db,
+            opcoes.jid,
+            existente.id,
+            termo,
+            precoAlvo,
+            item.vendas,
+            item.avaliacao,
+            new Date().toISOString()
+          )
+        ) {
+          res.vinculadas_grupo = (res.vinculadas_grupo || 0) + 1;
+        }
+      }
       res.duplicadas++;
       continue;
     }
+
     const liberar = reservarDedup(hashDedup, titulo);
     try {
       const urlAfiliado =
         item.urlAfiliado ||
         (await finalizarLinkAfiliado(converterLinkAfiliado(item.urlProduto, marca), item.urlProduto)).urlAfiliado;
+      const ofertaId = gerarId("ofr");
+      const criadoEm = new Date().toISOString();
       insertStmt.run(
-        gerarId("ofr"),
+        ofertaId,
         marca.id,
         fonte.id,
         titulo,
@@ -1059,11 +1167,13 @@ export async function salvarItensBuscados(
         urlAfiliado,
         item.imagem,
         hashDedup,
-        `Busca · ${nomeLoja[item.loja]}`,
+        `Busca · ${NOMES_LOJAS_BUSCA[item.loja]}`,
         `${titulo} — busca "${termo}"`.slice(0, 300),
-        new Date().toISOString()
+        criadoEm
       );
-      registrarPrecoHistorico(hashDedup, item.preco);
+      registrarVinculoBuscaGrupo(db, opcoes.jid, ofertaId, termo, precoAlvo, item.vendas, item.avaliacao, criadoEm);
+      // Respeita restricoes da API de origem (Amazon nao grava em historico_precos)
+      registrarObservacaoPreco(item.loja, hashDedup, item.preco);
       res.novas++;
     } finally {
       liberar();

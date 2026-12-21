@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, typ
 import { ArrowLeft, Check, Plus, Search } from "lucide-react";
 import { Gaveta } from "@/components/ui/gaveta";
 import { BuscaTermosGrupo, type EstadoFormularioBusca } from "@/components/busca-termos-grupo";
+import { formatarCentavos } from "@/lib/busca-termos-regras";
 import { LIMITE_PALAVRAS_NICHO } from "@/lib/nichos";
 
 // Central de grupos no jeito do WhatsApp: lista de grupos a esquerda, "conversa" do grupo a direita.
@@ -60,6 +61,26 @@ function rotuloNumero(n?: NumeroWhatsapp | null) {
   return n.numero ? `${n.nome} (final ${n.numero.slice(-4)})` : n.nome;
 }
 
+interface BuscaMetaEsteira {
+  termo: string;
+  preco_alvo_centavos: number | null;
+  historico: {
+    status: "suficiente" | "insuficiente" | "restrito_api";
+    total_coletas: number;
+    media_anterior: number | null;
+    menor_30d: number | null;
+    variacao_media_pct: number | null;
+    eh_menor_historico: boolean;
+    texto: string;
+  };
+  prioridade: {
+    pontuacao: number;
+    prioridade: "alta" | "media" | "baixa";
+    atingiu_alvo: boolean;
+    motivos: string[];
+  };
+}
+
 interface ItemEsteira {
   oferta_id: string;
   motivo: string;
@@ -71,6 +92,7 @@ interface ItemEsteira {
   imagem_url: string;
   url_afiliado: string;
   mensagem: string;
+  busca_meta?: BuscaMetaEsteira;
 }
 
 interface Esteira {
@@ -642,6 +664,52 @@ function ConversaDoGrupo(props: {
                             : "border-[var(--wa-proxima-borda)] bg-[var(--wa-proxima)]"
                         }`}
                       >
+                        {i.busca_meta && (
+                          <div className="mb-1.5 space-y-1 px-1.5 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              {i.busca_meta.prioridade.atingiu_alvo && i.busca_meta.preco_alvo_centavos ? (
+                                <span className="rounded-full bg-ok-suave px-2 py-0.5 text-[11px] font-bold text-ok">
+                                  ≤ Alvo {formatarCentavos(i.busca_meta.preco_alvo_centavos)}
+                                </span>
+                              ) : null}
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                  i.busca_meta.prioridade.prioridade === "alta"
+                                    ? "bg-ok-suave text-ok"
+                                    : i.busca_meta.prioridade.prioridade === "media"
+                                      ? "bg-info-suave text-fogo-forte"
+                                      : "bg-rebaixo text-tinta-2"
+                                }`}
+                              >
+                                {i.busca_meta.prioridade.prioridade === "alta"
+                                  ? "Prioridade Alta"
+                                  : i.busca_meta.prioridade.prioridade === "media"
+                                    ? "Prioridade Média"
+                                    : "Prioridade Baixa"}
+                              </span>
+                              {i.busca_meta.termo && (
+                                <span className="rounded-full bg-rebaixo px-2 py-0.5 text-[11px] font-semibold text-tinta-2">
+                                  {i.busca_meta.termo}
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              className={`rounded-md px-2 py-1 text-[11.5px] font-medium ${
+                                i.busca_meta.historico.status === "suficiente" &&
+                                (i.busca_meta.historico.eh_menor_historico || (i.busca_meta.historico.variacao_media_pct ?? 0) < 0)
+                                  ? "bg-ok-suave text-ok"
+                                  : "bg-rebaixo text-tinta-2"
+                              }`}
+                            >
+                              {i.busca_meta.historico.texto}
+                            </p>
+                            {i.busca_meta.prioridade.motivos.length > 0 && (
+                              <p className="text-[11px] text-tinta-2">
+                                <strong>Por que está no topo:</strong> {i.busca_meta.prioridade.motivos.join(" · ")}
+                              </p>
+                            )}
+                          </div>
+                        )}
                         {i.imagem_url && (
                           <img src={i.imagem_url} alt="" loading="lazy" className="mb-1.5 h-36 w-full rounded-[7px] bg-white object-contain" />
                         )}
@@ -829,7 +897,12 @@ function Configurar(props: {
   const id = useId();
   const [aba, setAba] = useState<AbaConfiguracao>("filtros");
   const [destino, setDestino] = useState<AbaConfiguracao | "fechar" | null>(null);
-  const [estadoBusca, setEstadoBusca] = useState<EstadoFormularioBusca>({ pendencias: 0, salvando: false, pronto: false });
+  const [estadoBusca, setEstadoBusca] = useState<EstadoFormularioBusca>({
+    pendencias: 0,
+    salvando: false,
+    pronto: false,
+    errosValidacao: 0,
+  });
   const botoes = useRef<Partial<Record<AbaConfiguracao, HTMLButtonElement | null>>>({});
   const continuar = useRef<HTMLButtonElement>(null);
   const [base, setBase] = useState(grupo);
@@ -873,7 +946,7 @@ function Configurar(props: {
   }
 
   function trocarAba(alvo: AbaConfiguracao) {
-    setEstadoBusca({ pendencias: 0, salvando: false, pronto: false });
+    setEstadoBusca({ pendencias: 0, salvando: false, pronto: false, errosValidacao: 0 });
     setAba(alvo);
     botoes.current[alvo]?.focus();
   }
@@ -933,9 +1006,22 @@ function Configurar(props: {
           {pendencias > 0 && <p className="text-center text-xs font-bold text-fogo">
             {pendencias === 1 ? "1 alteração pendente" : `${pendencias} alterações pendentes`} nesta aba
           </p>}
-          <button form={formulario} type="submit" disabled={ocupado || (aba === "busca" && !estadoBusca.pronto)}
-            className="btn-primario !min-h-12 w-full !rounded-full">
-            {ocupado ? "Salvando..." : aba === "filtros" ? "Salvar filtros e envio" : "Salvar busca por termos"}
+          <button
+            form={formulario}
+            type="submit"
+            disabled={ocupado || (aba === "busca" && (!estadoBusca.pronto || estadoBusca.errosValidacao > 0))}
+            aria-disabled={aba === "busca" && estadoBusca.errosValidacao > 0 ? true : undefined}
+            className="btn-primario !min-h-12 w-full !rounded-full"
+          >
+            {ocupado
+              ? "Salvando..."
+              : aba === "filtros"
+                ? "Salvar filtros e envio"
+                : estadoBusca.errosValidacao > 0
+                  ? estadoBusca.errosValidacao === 1
+                    ? "Corrija 1 erro para salvar"
+                    : `Corrija ${estadoBusca.errosValidacao} erros para salvar`
+                  : "Salvar busca por termos"}
           </button>
         </footer>
       }

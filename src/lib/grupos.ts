@@ -6,6 +6,14 @@ import {
 } from "./nichos";
 import { bloqueioGlobal, dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MOTIVO_SEM_FOTO, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
 import { notaOferta, type DadosNota } from "./nota-oferta";
+import {
+  avaliarPrioridadeBusca,
+  lerObservacoesAnteriores,
+  ordenarFilaComPrioridadeBusca,
+  resumoHistoricoPreco,
+  type PrioridadeBusca,
+  type ResumoHistoricoPreco,
+} from "./busca-termos-motor";
 import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
 
 /** Canais das outras redes entram na esteira como "buffer:<id do canal>" (ver lib/buffer). */
@@ -130,6 +138,33 @@ export function getDbGrupos() {
       PRIMARY KEY (jid, oferta_id)
     );
     CREATE INDEX IF NOT EXISTS idx_grupo_esteira_status ON grupo_esteira(jid, status);
+    CREATE TABLE IF NOT EXISTS buscas_termos (
+      jid TEXT PRIMARY KEY,
+      fonte_id TEXT NOT NULL,
+      termos TEXT NOT NULL DEFAULT '',
+      lojas TEXT NOT NULL DEFAULT 'aliexpress,shopee',
+      desconto_min INTEGER NOT NULL DEFAULT 0,
+      preco_min REAL NOT NULL DEFAULT 0,
+      preco_max REAL NOT NULL DEFAULT 0,
+      vendas_min INTEGER NOT NULL DEFAULT 0,
+      avaliacao_min REAL NOT NULL DEFAULT 0,
+      intervalo_horas REAL NOT NULL DEFAULT 2,
+      paginas INTEGER NOT NULL DEFAULT 1,
+      por_pagina INTEGER NOT NULL DEFAULT 20,
+      ativa INTEGER NOT NULL DEFAULT 1,
+      atualizado_em TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS buscas_termos_ofertas (
+      jid TEXT NOT NULL,
+      oferta_id TEXT NOT NULL,
+      termo TEXT NOT NULL,
+      preco_alvo_centavos INTEGER,
+      vendas INTEGER,
+      avaliacao REAL,
+      criado_em TEXT NOT NULL,
+      PRIMARY KEY (jid, oferta_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_bto_oferta ON buscas_termos_ofertas(oferta_id);
   `);
   // Regra de link oficial ficou mais rigorosa: revisa uma vez o que estava na fila (o que voce mexeu na mao fica)
   if (!db.prepare("SELECT 1 FROM configuracoes WHERE chave = 'esteira_regra_link_v2'").get()) {
@@ -551,10 +586,16 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
     .prepare(
       `SELECT o.id, o.titulo, o.loja, o.preco, o.preco_antigo, o.imagem_url, o.desconto_pct, o.cupom, o.url_afiliado, o.nichos
        FROM ofertas o
+       LEFT JOIN fontes f ON f.id = o.fonte_id
        WHERE o.exemplo = 0 AND o.status != 'descartada'
-         AND NOT EXISTS (SELECT 1 FROM grupo_esteira x WHERE x.jid = ? AND x.oferta_id = o.id)`
+         AND NOT EXISTS (SELECT 1 FROM grupo_esteira x WHERE x.jid = ? AND x.oferta_id = o.id)
+         AND (
+           f.tipo IS NULL OR f.tipo != 'busca'
+           OR EXISTS (SELECT 1 FROM buscas_termos_ofertas bto WHERE bto.jid = ? AND bto.oferta_id = o.id)
+           OR EXISTS (SELECT 1 FROM buscas_termos bt WHERE bt.jid = ? AND bt.fonte_id = o.fonte_id)
+         )`
     )
-    .all(jid) as unknown as OfertaTriagem[];
+    .all(jid, jid, jid) as unknown as OfertaTriagem[];
   const jaEnviada = db.prepare(
     // Feed e story sao independentes: post de feed nao conta como ja enviada
     "SELECT 1 FROM envios WHERE oferta_id = ? AND destino = ? AND status IN ('enviado', 'simulado') AND conexao_id IS NOT 'feed' LIMIT 1"
@@ -600,6 +641,13 @@ export function triarTodos() {
   for (const g of listarGrupos()) triarGrupo(g.jid);
 }
 
+export interface BuscaMetaEsteira {
+  termo: string;
+  preco_alvo_centavos: number | null;
+  historico: ResumoHistoricoPreco;
+  prioridade: PrioridadeBusca;
+}
+
 export interface ItemEsteira {
   oferta_id: string;
   status: StatusNaEsteira;
@@ -618,6 +666,70 @@ export interface ItemEsteira {
   criado_em: string;
   /** Texto exatamente como vai (ou foi) para o grupo. */
   mensagem: string;
+  /** Presente apenas em ofertas vindas da busca por termos (historico + prioridade explicavel). */
+  busca_meta?: BuscaMetaEsteira;
+}
+
+function extrairTermoDaOferta(textoOriginal: string): string {
+  const m = textoOriginal.match(/—\s*busca\s+"([^"]+)"\s*$/i);
+  return m ? m[1] : "";
+}
+
+function enriquecerEOrdenarFila<T extends Record<string, unknown>>(
+  linhas: T[]
+): Array<T & { _busca_meta?: BuscaMetaEsteira }> {
+  const preparados = linhas.map((r) => {
+    const ehBusca = r.fonte_tipo === "busca" || Boolean(r.bto_termo);
+    const id = String(r.oferta_id ?? r.id ?? "");
+    const criado_em = String(r.criado_em || "");
+    if (!ehBusca) {
+      return { linha: r, id, criado_em, ehBusca: false, pontuacaoBusca: 0, notaBase: 0, meta: undefined };
+    }
+    const preco = Number(r.preco) || 0;
+    const loja = String(r.loja || "");
+    const hashDedup = String(r.hash_dedup || "");
+    const obsAnteriores = lerObservacoesAnteriores(hashDedup, criado_em);
+    const historico = resumoHistoricoPreco(obsAnteriores, preco, loja);
+    const precoAlvo = r.bto_preco_alvo_centavos == null ? null : Number(r.bto_preco_alvo_centavos);
+    const vendas = r.bto_vendas == null ? null : Number(r.bto_vendas);
+    const avaliacao = r.bto_avaliacao == null ? null : Number(r.bto_avaliacao);
+    const prioridade = avaliarPrioridadeBusca({
+      oferta: {
+        titulo: String(r.titulo || ""),
+        loja,
+        preco,
+        preco_antigo: r.preco_antigo == null ? null : Number(r.preco_antigo),
+        desconto_pct: r.desconto_pct == null ? null : Number(r.desconto_pct),
+        cupom: String(r.cupom || ""),
+        imagem_url: String(r.imagem_url || ""),
+      },
+      historico,
+      preco_alvo_centavos: precoAlvo,
+      vendas,
+      avaliacao,
+    });
+    const termo = String(r.bto_termo || extrairTermoDaOferta(String(r.texto_original || "")));
+    const meta: BuscaMetaEsteira = {
+      termo,
+      preco_alvo_centavos: precoAlvo,
+      historico,
+      prioridade,
+    };
+    return {
+      linha: r,
+      id,
+      criado_em,
+      ehBusca: true,
+      pontuacaoBusca: prioridade.pontuacao,
+      notaBase: prioridade.nota_base,
+      meta,
+    };
+  });
+
+  return ordenarFilaComPrioridadeBusca(preparados).map((item) => ({
+    ...item.linha,
+    _busca_meta: item.meta,
+  }));
 }
 
 /** A esteira de um grupo, pronta pra tela. */
@@ -631,17 +743,27 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
   const ultimaMensagem = db.prepare(
     "SELECT mensagem FROM envios WHERE oferta_id = ? AND destino = ? AND status IN ('enviado', 'simulado') ORDER BY criado_em DESC LIMIT 1"
   );
-  const listar = (status: StatusNaEsteira, ordem: string) =>
-    (
-      db
-        .prepare(
-          `SELECT x.oferta_id, x.status, x.motivo, x.manual, x.atualizado_em, o.*
-           FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
-           WHERE x.jid = ? AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada'" : ""}
-           ORDER BY ${ordem} LIMIT ?`
-        )
-        .all(jid, status, limite) as unknown as Array<Record<string, unknown>>
-    ).map((r) => {
+  const listar = (status: StatusNaEsteira, ordem: string) => {
+    const brutas = db
+      .prepare(
+        `SELECT x.oferta_id, x.status, x.motivo, x.manual, x.atualizado_em, o.*,
+                f.tipo AS fonte_tipo,
+                bto.termo AS bto_termo,
+                bto.preco_alvo_centavos AS bto_preco_alvo_centavos,
+                bto.vendas AS bto_vendas,
+                bto.avaliacao AS bto_avaliacao
+         FROM grupo_esteira x
+         JOIN ofertas o ON o.id = x.oferta_id
+         LEFT JOIN fontes f ON f.id = o.fonte_id
+         LEFT JOIN buscas_termos_ofertas bto ON bto.jid = x.jid AND bto.oferta_id = o.id
+         WHERE x.jid = ? AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada'" : ""}
+         ORDER BY ${ordem} LIMIT ?`
+      )
+      .all(jid, status, status === "fila" ? Math.max(limite, 300) : limite) as unknown as Array<Record<string, unknown>>;
+
+    const ordenadas = status === "fila" ? enriquecerEOrdenarFila(brutas).slice(0, limite) : brutas;
+
+    return ordenadas.map((r) => {
       let mensagem = "";
       if (status === "enviada") {
         mensagem = (ultimaMensagem.get(r.oferta_id as string, jid) as { mensagem: string } | undefined)?.mensagem || "";
@@ -654,6 +776,7 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
         }
         mensagem = aplicarPalavrasBloqueadas(mensagem, palavras_bloqueadas, substituto_palavras);
       }
+      const buscaMeta = (r as { _busca_meta?: BuscaMetaEsteira })._busca_meta;
       return {
         oferta_id: r.oferta_id as string,
         // o.* tambem tem "status" (o da oferta): aqui vale o status na esteira deste grupo
@@ -672,8 +795,10 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
         nichos: (r.nichos as string | null) ?? null,
         criado_em: String(r.criado_em || ""),
         mensagem,
+        ...(buscaMeta ? { busca_meta: buscaMeta } : {}),
       } satisfies ItemEsteira;
     });
+  };
   const contar = (status: StatusNaEsteira) =>
     (
       db
@@ -803,15 +928,26 @@ export async function enviarDoGrupo(
     ? [opcoes.ofertaId]
     : ehDestinoRede(jid)
       ? melhoresDaFila(jid, desde, tetoTentativas + 1)
-      : (
-        db
-          .prepare(
-            `SELECT x.oferta_id FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
-             WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?
-             ORDER BY o.criado_em DESC LIMIT ?`
-          )
-          .all(jid, desde, tetoTentativas + 1) as Array<{ oferta_id: string }>
-      ).map((r) => r.oferta_id);
+      : enriquecerEOrdenarFila(
+          db
+            .prepare(
+              `SELECT x.oferta_id, o.*,
+                      f.tipo AS fonte_tipo,
+                      bto.termo AS bto_termo,
+                      bto.preco_alvo_centavos AS bto_preco_alvo_centavos,
+                      bto.vendas AS bto_vendas,
+                      bto.avaliacao AS bto_avaliacao
+               FROM grupo_esteira x
+               JOIN ofertas o ON o.id = x.oferta_id
+               LEFT JOIN fontes f ON f.id = o.fonte_id
+               LEFT JOIN buscas_termos_ofertas bto ON bto.jid = x.jid AND bto.oferta_id = o.id
+               WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?
+               ORDER BY o.criado_em DESC LIMIT ?`
+            )
+            .all(jid, desde, Math.max(tetoTentativas + 1, 300)) as unknown as Array<Record<string, unknown>>
+        )
+          .slice(0, tetoTentativas + 1)
+          .map((r) => String(r.oferta_id));
   let enviadas = 0;
   let parou = false;
   let detalhe = ids.length ? "" : "A fila desse grupo está vazia.";
