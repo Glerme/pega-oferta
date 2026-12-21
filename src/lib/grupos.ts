@@ -4,7 +4,7 @@ import {
   FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
   excluiCarroMoto, lerListaNichos, lerPalavrasNicho,
 } from "./nichos";
-import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MOTIVO_SEM_FOTO, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
+import { bloqueioGlobal, dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MOTIVO_SEM_FOTO, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
 import { notaOferta, type DadosNota } from "./nota-oferta";
 import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
 
@@ -703,14 +703,11 @@ export function moverNaEsteira(jid: string, ofertaId: string, para: "fila" | "de
     .run(jid, ofertaId, para, para === "descartada" ? "Descartada por você" : "", new Date().toISOString(), new Date().toISOString());
 }
 
-/** A trava so pediu pra esperar o intervalo entre envios: tenta de novo na proxima volta do relogio. */
-const RE_ESPERA_INTERVALO = /^Intervalo de \d+s entre envios/;
-
 async function enviarUma(
   g: GrupoAuto,
   ofertaId: string,
   lembrete = false
-): Promise<{ ok: boolean; parar: boolean; detalhe: string; esperando?: boolean }> {
+): Promise<{ ok: boolean; parar: boolean; detalhe: string }> {
   const db = getDbGrupos();
   const agora = new Date().toISOString();
   const marcar = (status: StatusNaEsteira, motivo = "") =>
@@ -734,13 +731,13 @@ async function enviarUma(
     marcar("enviada");
     return { ok: true, parar: false, detalhe: r.detalhe };
   }
-  if (r?.status === "erro" && /link oficial/i.test(r.detalhe)) {
+  if (r.status === "erro" && /link oficial/i.test(r.detalhe)) {
     marcar("descartada", "Sem link oficial de loja");
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
   // Link sem a tag do usuario: tira da fila e segue com as proximas (antes travava o grupo inteiro).
   // Quando ele salvar/corrigir a tag, o religar-links devolve a oferta pra fila.
-  if (r?.status === "erro" && /SUA tag/i.test(r.detalhe)) {
+  if (r.status === "erro" && /SUA tag/i.test(r.detalhe)) {
     marcar("descartada", MOTIVO_SEM_TAG);
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
@@ -749,8 +746,7 @@ async function enviarUma(
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
   // Horario, limite do dia, intervalo ou WhatsApp fora: a oferta fica na fila e tenta depois
-  const detalhe = r?.detalhe || "Falha no envio";
-  return { ok: false, parar: true, detalhe, esperando: RE_ESPERA_INTERVALO.test(detalhe) };
+  return { ok: false, parar: true, detalhe: r.detalhe || "Falha no envio" };
 }
 
 /** Nas outras redes sai a melhor nota da fila, nao a mais nova (empate: a mais nova). */
@@ -783,6 +779,9 @@ function redeLiberada(jid: string): boolean {
   return hoje < regras.limite_dia;
 }
 
+/** Tentativas extras para compensar ofertas descartadas durante a rodada. */
+const TENTATIVAS_EXTRAS_POR_RODADA = 10;
+
 /** Manda agora: uma oferta especifica ou as proximas N da fila do grupo. */
 export async function enviarDoGrupo(
   jid: string,
@@ -798,10 +797,12 @@ export async function enviarDoGrupo(
   const horas = Number(getConfigOperacao().expirar_ofertas_horas) || 0;
   const desde = horas > 0 ? new Date(Date.now() - horas * 3600_000).toISOString() : "";
   const quantidade = Math.max(1, opcoes.quantidade ?? g.por_ciclo);
+  // A última candidata serve para distinguir fila esgotada de teto de tentativas atingido.
+  const tetoTentativas = quantidade + TENTATIVAS_EXTRAS_POR_RODADA;
   const ids = opcoes.ofertaId
     ? [opcoes.ofertaId]
     : ehDestinoRede(jid)
-      ? melhoresDaFila(jid, desde, quantidade)
+      ? melhoresDaFila(jid, desde, tetoTentativas + 1)
       : (
         db
           .prepare(
@@ -809,15 +810,19 @@ export async function enviarDoGrupo(
              WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?
              ORDER BY o.criado_em DESC LIMIT ?`
           )
-          .all(jid, desde, quantidade) as Array<{ oferta_id: string }>
+          .all(jid, desde, tetoTentativas + 1) as Array<{ oferta_id: string }>
       ).map((r) => r.oferta_id);
   let enviadas = 0;
-  let esperando = false;
+  let parou = false;
   let detalhe = ids.length ? "" : "A fila desse grupo está vazia.";
   const consultar = db.prepare("SELECT status FROM grupo_esteira WHERE jid = ? AND oferta_id = ?");
-  for (const id of ids) {
+  for (const id of ids.slice(0, tetoTentativas)) {
+    if (enviadas >= quantidade) break;
     const atual = grupoPorJid(jid);
-    if (!atual) break;
+    if (!atual) {
+      parou = true;
+      break;
+    }
     const item = consultar.get(jid, id) as { status: StatusNaEsteira } | undefined;
     const temFiltroPersonalizado = atual.palavras_incluir.length || atual.palavras_excluir.length || atual.categorias_ids.length;
     if (item?.status !== "fila" && (!opcoes.ofertaId || temFiltroPersonalizado)) {
@@ -828,12 +833,12 @@ export async function enviarDoGrupo(
     if (r.ok) enviadas++;
     detalhe = r.detalhe;
     if (r.parar) {
-      esperando = Boolean(r.esperando);
+      parou = true;
       break;
     }
   }
-  // Barrado so pelo intervalo e nada saiu: nao conta como rodada, tenta de novo assim que liberar.
-  if (enviadas > 0 || !esperando) {
+  const filaAcabou = !opcoes.ofertaId && !parou && ids.length <= tetoTentativas;
+  if (enviadas > 0 || filaAcabou) {
     db.prepare("UPDATE grupos_auto SET ultimo_envio = ? WHERE jid = ?").run(new Date().toISOString(), jid);
   }
   return { enviadas, detalhe };
@@ -855,11 +860,20 @@ export async function rodadaDeEnvios(): Promise<{ postadas: number; notas: strin
       /* segue a rodada */
     }
     triarTodos();
-    for (const g of listarGrupos()) {
+    const grupos = listarGrupos();
+    // Prioriza quem está há mais tempo sem a vez. A ordem de criação desempata.
+    if (getConfigOperacao().revezar_grupos) grupos.sort((a, b) => a.ultimo_envio.localeCompare(b.ultimo_envio));
+    for (const g of grupos) {
       if (!g.ativo || g.modo !== "auto") continue;
       const ultimo = g.ultimo_envio ? Date.parse(g.ultimo_envio) : 0;
       if (Date.now() - ultimo < g.intervalo_envio_min * 60_000) continue;
       if (ehDestinoRede(g.jid) && !redeLiberada(g.jid)) continue;
+      // Travas globais valem para todos os grupos. O relógio espera sem repetir bloqueios no histórico.
+      const bloqueio = bloqueioGlobal();
+      if (bloqueio) {
+        notas.push(bloqueio.detalhe);
+        break;
+      }
       const r = await enviarDoGrupo(g.jid);
       postadas += r.enviadas;
       if (r.enviadas || r.detalhe) notas.push(`${g.nome || "grupo"}: ${r.enviadas}${r.enviadas ? "" : ` (${r.detalhe})`}`);
