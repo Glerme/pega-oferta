@@ -150,32 +150,40 @@ function escapeHtml(value: string) {
 
 // Meta Pixel (dataset "Promo Ninja - LP"). Só a /lp pública chama isto: a prévia do editor não conta PageView.
 const META_PIXEL_ID = "29885800564444230";
-const META_PIXEL_ORIGEM = "https://ofertas.glerme.com";
-const META_PIXEL_HOST = new URL(META_PIXEL_ORIGEM).host;
+// O pixel só dispara na origem HTTPS configurada em NEXT_PUBLIC_APP_URL.
+function origemPixel() {
+  try {
+    const url = new URL(process.env.NEXT_PUBLIC_APP_URL || "");
+    return url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
 const META_PIXEL_BOOTSTRAP = `!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');`;
 const META_PIXEL_INIT = `fbq('init','${META_PIXEL_ID}');`;
 
-function hostDoPixel(host: string | null) {
-  return host?.toLowerCase().replace(/:443$/, "") === META_PIXEL_HOST;
+function hostDoPixel(host: string | null, origem: string) {
+  return host?.toLowerCase().replace(/:443$/, "") === new URL(origem).host;
 }
 
 export function comMetaPixel(html: string, request: Request) {
-  if (process.env.NODE_ENV !== "production") return html;
+  const origem = origemPixel();
+  if (process.env.NODE_ENV !== "production" || !origem) return html;
   // O Caddy preserva Host e sobrescreve X-Forwarded-Host e X-Forwarded-Proto.
   // O upstream é interno, e o Next pode usar o endereço interno em request.url.
   const host = request.headers.get("host");
   const hostEncaminhado = request.headers.get("x-forwarded-host") ?? host;
   const protocolo = request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol.slice(0, -1);
-  if (!hostDoPixel(host) || !hostDoPixel(hostEncaminhado) || protocolo !== "https") return html;
+  if (!hostDoPixel(host, origem) || !hostDoPixel(hostEncaminhado, origem) || protocolo !== "https") return html;
 
-  const pixel = markupMetaPixel(randomUUID(), randomUUID());
+  const pixel = markupMetaPixel(origem, randomUUID(), randomUUID());
   return html.includes("</head>") ? html.replace("</head>", () => pixel + "</head>") : pixel + html;
 }
 
-function markupMetaPixel(pageViewId: string, leadId: string) {
+function markupMetaPixel(origem: string, pageViewId: string, leadId: string) {
   return `<script>(function () {
       // location.origin reflete a URL mesmo com a origem opaca do sandbox da LP.
-      if (window.location.protocol !== "https:" || window.location.origin !== "${META_PIXEL_ORIGEM}" ||
+      if (window.location.protocol !== "https:" || window.location.origin !== "${origem}" ||
           window.location.pathname !== "/lp") return;
       ${META_PIXEL_BOOTSTRAP}
       ${META_PIXEL_INIT}
@@ -238,9 +246,9 @@ const pixelLegado = `<script>${META_PIXEL_BOOTSTRAP}${META_PIXEL_INIT}fbq('track
     (function () {
 ${scriptLead(UUID_LEAD)}${noscriptMetaPixel()}`;
 
-const assinaturasMetaPixel = [
+const assinaturasMetaPixel = (origem: string) => [
   pixelLegado,
-  markupMetaPixel(UUID_PAGE_VIEW, UUID_LEAD),
+  markupMetaPixel(origem, UUID_PAGE_VIEW, UUID_LEAD),
 ].map((markup) => new RegExp(markup
   .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   .replaceAll("\n", "\\r?\\n")
@@ -249,7 +257,7 @@ const assinaturasMetaPixel = [
   .replace(UUID_LEAD, UUID_V4), "g"));
 
 function semMetaPixelReimportado(html: string) {
-  for (const assinatura of assinaturasMetaPixel) html = html.replace(assinatura, "");
+  for (const assinatura of assinaturasMetaPixel(origemPixel() ?? "")) html = html.replace(assinatura, "");
   return html;
 }
 

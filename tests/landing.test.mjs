@@ -9,6 +9,7 @@ import { runInNewContext } from "node:vm";
 
 const dirTeste = fs.mkdtempSync(path.join(os.tmpdir(), "landing-"));
 process.env.PEGA_DADOS_DIR = dirTeste;
+process.env.NEXT_PUBLIC_APP_URL = "https://painel.exemplo.com.br";
 
 // landing.ts importa "@/lib/x" sem extensão; este hook resolve para .ts só neste teste.
 register(
@@ -115,11 +116,11 @@ test("com nome_produto existente, usa o nome quando preenchido e cai para titulo
   assert.deepEqual(ofertasRecentesLanding().map((o) => o.nome), ["Tênis Nike Revolution", "meio"]);
 });
 
-const origemPixel = "https://ofertas.glerme.com";
+const origemPixel = "https://painel.exemplo.com.br";
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const headersCaddy = {
-  host: "ofertas.glerme.com",
-  "x-forwarded-host": "ofertas.glerme.com",
+  host: "painel.exemplo.com.br",
+  "x-forwarded-host": "painel.exemplo.com.br",
   "x-forwarded-proto": "https",
 };
 
@@ -154,17 +155,17 @@ test("Meta Pixel e noscript entram uma vez em HTTPS de produção, mesmo com URL
 test("Meta Pixel só é renderizado com ambiente, Host e protocolo autorizados", () => {
   const html = "<head></head>";
   const canonica = `${origemPixel}/lp`;
-  assert.notEqual(renderizarPixel(html, { url: canonica, headers: { host: "OFERTAS.GLERME.COM:443" } }), html);
+  assert.notEqual(renderizarPixel(html, { url: canonica, headers: { host: "PAINEL.EXEMPLO.COM.BR:443" } }), html);
   for (const opcoes of [
     { ambiente: "development" },
     { ambiente: "test" },
-    { headers: { host: "ofertas.glerme.com" } },
+    { headers: { host: "painel.exemplo.com.br" } },
     { url: canonica, headers: {} },
     { headers: { ...headersCaddy, host: "localhost:3000" } },
-    { headers: { ...headersCaddy, host: "ofertas.glerme.com:8443" } },
-    { headers: { ...headersCaddy, host: "ofertas.glerme.com.example.org" } },
+    { headers: { ...headersCaddy, host: "painel.exemplo.com.br:8443" } },
+    { headers: { ...headersCaddy, host: "painel.exemplo.com.br.example.org" } },
     { headers: { ...headersCaddy, "x-forwarded-host": "outro.example" } },
-    { headers: { ...headersCaddy, "x-forwarded-host": "ofertas.glerme.com, outro.example" } },
+    { headers: { ...headersCaddy, "x-forwarded-host": "painel.exemplo.com.br, outro.example" } },
     { url: canonica, headers: { ...headersCaddy, "x-forwarded-proto": "http" } },
     { url: canonica, headers: { ...headersCaddy, "x-forwarded-proto": "https, http" } },
     { url: canonica, headers: { ...headersCaddy, "x-forwarded-proto": "nothttps" } },
@@ -266,7 +267,7 @@ function carregarPixel({ pronto = true, baseTarget, url = `${origemPixel}/lp` } 
 test("HTML copiado com JS ativo não inicializa o Pixel nem intercepta o CTA", () => {
   for (const url of [
     "file:///tmp/copia.html",
-    "http://ofertas.glerme.com/lp",
+    "http://painel.exemplo.com.br/lp",
     "https://outro.example/lp",
     `${origemPixel}/copia.html?utm_source=meta`,
     `${origemPixel}/lp/ir/whatsapp`,

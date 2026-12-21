@@ -157,7 +157,7 @@ export default function DominiosPage() {
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void executar("cadastrar", host); }}>
           <div>
             <label htmlFor="dominio" className="mb-1 block text-sm font-semibold text-tinta">Domínio</label>
-            <input id="dominio" autoFocus required maxLength={254} className="campo" placeholder="achadoninja.com.br"
+            <input id="dominio" autoFocus required maxLength={254} className="campo" placeholder="meudominio.com.br"
               value={host} onChange={(e) => { setHost(e.target.value); setErroCadastro(""); }}
               autoCapitalize="none" autoComplete="off" spellCheck={false} aria-invalid={Boolean(erroCadastro)}
               aria-describedby={erroCadastro ? "dominio-ajuda dominio-erro" : "dominio-ajuda"} />
