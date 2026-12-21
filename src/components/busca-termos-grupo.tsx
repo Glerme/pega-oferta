@@ -4,7 +4,7 @@ import { Fragment, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { AlertCircle, Check, ChevronDown, KeyRound, Lock, Plus, RotateCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { BuscaTermos, DisponibilidadeBusca, EstadoTermo, FiltrosTermo, LojaBusca } from "@/lib/busca-termos";
-import { LIMITES_BUSCA, LOJAS_BUSCA, NOMES_LOJAS, lerTermosBusca } from "@/lib/termos-busca";
+import { LIMITES_BUSCA, LOJAS_BUSCA, NOMES_LOJAS, filtrosTermosParaSalvar, lerTermosBusca } from "@/lib/termos-busca";
 
 type Busca = BuscaTermos & { estado: EstadoTermo[] };
 type Numerico = "desconto_min" | "preco_min" | "preco_max" | "vendas_min" | "avaliacao_min" | "intervalo_horas" | "paginas" | "por_pagina";
@@ -150,7 +150,7 @@ export function BuscaTermosGrupo({
       const r = await fetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...b, estado: undefined, jid, termos: termos.join("\n") }),
+        body: JSON.stringify({ ...b, estado: undefined, jid, termos: termos.join("\n"), filtros_termos: filtrosTermosParaSalvar(dados?.busca.filtros_termos ?? {}, b.filtros_termos) }),
       });
       const d = (await r.json()) as Resposta;
       if (!r.ok) throw new Error(d.erro || "Não deu para salvar a busca.");

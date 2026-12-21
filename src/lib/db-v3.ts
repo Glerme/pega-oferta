@@ -44,6 +44,11 @@ export function getDbV3() {
   const db = getDb();
   if (inicializadoV3) return db;
 
+  if ((db.prepare("PRAGMA table_info(oferta_busca_rank)").all() as Array<{ name: string }>).some((c) => c.name === "oferta_id")
+    && !(db.prepare("PRAGMA table_info(oferta_busca_rank)").all() as Array<{ name: string }>).some((c) => c.name === "jid")) {
+    db.exec("ALTER TABLE oferta_busca_rank RENAME TO oferta_busca_rank_antiga");
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS grupos_cascata (
       id TEXT PRIMARY KEY,
@@ -101,7 +106,8 @@ export function getDbV3() {
 
     -- Prioridade na fila das ofertas da busca por termos (so quem bateu preco-alvo ou novo minimo)
     CREATE TABLE IF NOT EXISTS oferta_busca_rank (
-      oferta_id TEXT PRIMARY KEY,
+      jid TEXT NOT NULL,
+      oferta_id TEXT NOT NULL,
       prioridade INTEGER NOT NULL DEFAULT 0,
       motivo TEXT NOT NULL DEFAULT '',
       queda REAL NOT NULL DEFAULT 0,
@@ -109,9 +115,19 @@ export function getDbV3() {
       vendas REAL NOT NULL DEFAULT 0,
       avaliacao REAL NOT NULL DEFAULT 0,
       termo TEXT NOT NULL DEFAULT '',
-      criado_em TEXT NOT NULL
+      criado_em TEXT NOT NULL,
+      PRIMARY KEY (jid, oferta_id)
     );
   `);
+  // A prioridade vale so para o grupo cuja busca a produziu: a versao sem jid e refeita com o grupo da fonte da oferta.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'oferta_busca_rank_antiga'").get()) {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'buscas_termos'").get()) {
+      db.exec(`INSERT OR IGNORE INTO oferta_busca_rank (jid, oferta_id, prioridade, motivo, queda, desconto, vendas, avaliacao, termo, criado_em)
+        SELECT b.jid, r.oferta_id, r.prioridade, r.motivo, r.queda, r.desconto, r.vendas, r.avaliacao, r.termo, r.criado_em
+        FROM oferta_busca_rank_antiga r JOIN ofertas o ON o.id = r.oferta_id JOIN buscas_termos b ON b.fonte_id = o.fonte_id`);
+    }
+    db.exec("DROP TABLE oferta_busca_rank_antiga");
+  }
   // Observacoes da busca por termos guardam de onde vieram; as instalacoes antigas ganham as colunas.
   const colsHist = db.prepare("PRAGMA table_info(historico_precos)").all() as Array<{ name: string }>;
   for (const col of ["origem", "termo"]) {

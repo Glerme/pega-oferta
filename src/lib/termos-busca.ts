@@ -24,3 +24,9 @@ export function lerTermosBusca(texto: string): string[] {
   return Array.from(vistos).slice(0, LIMITES_BUSCA.termos);
 }
 
+
+/** Corpo do PUT: o ajuste que saiu do rascunho vai como null, porque o servidor guarda o que nao for mencionado. */
+export function filtrosTermosParaSalvar<T>(salvos: Record<string, T>, rascunho: Record<string, T>): Record<string, T | null> {
+  const apagados = Object.keys(salvos).filter((termo) => !(termo in rascunho)).map((termo) => [termo, null] as const);
+  return { ...rascunho, ...Object.fromEntries(apagados) };
+}

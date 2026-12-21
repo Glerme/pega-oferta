@@ -40,6 +40,7 @@ const { adicionarGrupo } = await import("../src/lib/grupos.ts");
 const { salvarItensBuscados } = await import("../src/lib/coletor.ts");
 const rank = await import("../src/lib/preco-busca.ts");
 const busca = await import("../src/lib/busca-termos.ts");
+const { filtrosTermosParaSalvar } = await import("../src/lib/termos-busca.ts");
 const db = getDb();
 const fetchOriginal = globalThis.fetch;
 after(() => { globalThis.fetch = fetchOriginal; });
@@ -101,7 +102,7 @@ test("observacoes repetidas ficam no historico sem reenfileirar; prioridade so p
   const fonte = db.prepare("SELECT * FROM fontes WHERE id = ?").get(g.fonte_id);
   const marca = db.prepare("SELECT * FROM marcas WHERE id = ?").get(fonte.marca_id);
   const f = { ...sem, preco_alvo: 40 };
-  const salvar = (itens, filtros, quando) => salvarItensBuscados(fonte, marca, "pelucia", itens, filtros, quando);
+  const salvar = (itens, filtros, quando) => salvarItensBuscados(fonte, marca, "pelucia", itens, { ...filtros, jid }, quando);
   const ofertaDe = (id) => db.prepare("SELECT id, criado_em FROM ofertas WHERE hash_dedup = ?").get(`aliexpress:${id}`);
   const rk = (id) => db.prepare("SELECT * FROM oferta_busca_rank WHERE oferta_id = ?").get(ofertaDe(id)?.id);
   const obs = (id) => db.prepare("SELECT preco FROM historico_precos WHERE hash_dedup = ? ORDER BY criado_em").all(`aliexpress:${id}`).map((r) => r.preco);
@@ -138,13 +139,29 @@ test("observacoes repetidas ficam no historico sem reenfileirar; prioridade so p
   assert.equal(rk(900).prioridade, 2);
 
   // Fila: alvo > menor preco > ordem de sempre (mais recente primeiro) entre os sem prioridade
+  const nasFila = new Date().toISOString();
+  for (const o of db.prepare("SELECT id FROM ofertas").all()) {
+    db.prepare("INSERT OR IGNORE INTO grupo_esteira (jid, oferta_id, status, motivo, manual, criado_em, atualizado_em) VALUES (?, ?, 'fila', '', 0, ?, ?)").run(jid, o.id, nasFila, nasFila);
+  }
   const ordem = db.prepare(
-    `SELECT o.hash_dedup AS h FROM ofertas o ${rank.JOIN_PRIORIDADE_BUSCA} ORDER BY ${rank.ORDEM_PRIORIDADE_BUSCA}`
-  ).all().map((x) => x.h.replace("aliexpress:", ""));
+    `SELECT o.hash_dedup AS h FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id ${rank.JOIN_PRIORIDADE_BUSCA} WHERE x.jid = ? ORDER BY ${rank.ORDEM_PRIORIDADE_BUSCA}`
+  ).all(jid).map((x) => x.h.replace("aliexpress:", ""));
   assert.deepEqual(ordem.slice(0, 3), ["4", "3", "900"]);
   const resto = db.prepare("SELECT hash_dedup AS h FROM ofertas ORDER BY criado_em DESC, hash_dedup ASC").all()
     .map((x) => x.h.replace("aliexpress:", "")).filter((h) => !["4", "3", "900"].includes(h));
   assert.deepEqual(ordem.slice(3), resto, "sem prioridade a ordem nao muda");
+
+  // A prioridade e do grupo que buscou: outro grupo com a mesma oferta na fila nao herda faixa nem selo
+  const agora = new Date().toISOString();
+  for (const j of ["rank@g.us", "outro@g.us"]) {
+    for (const id of [4, 3]) db.prepare("INSERT OR IGNORE INTO grupo_esteira (jid, oferta_id, status, motivo, manual, criado_em, atualizado_em) VALUES (?, ?, 'fila', '', 0, ?, ?)").run(j, ofertaDe(id).id, agora, agora);
+  }
+  const doGrupo = (j) => db.prepare(
+    `SELECT o.hash_dedup AS h, rb.prioridade AS p, rb.motivo AS m FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id ${rank.JOIN_PRIORIDADE_BUSCA}
+     WHERE x.jid = ? ORDER BY ${rank.ORDEM_PRIORIDADE_BUSCA}`
+  ).all(j).map((r) => [r.h.replace("aliexpress:", ""), r.p, r.m]);
+  assert.deepEqual(doGrupo("rank@g.us").slice(0, 2).map((r) => [r[0], r[1]]), [["4", 3], ["3", 2]]);
+  assert.ok(doGrupo("outro@g.us").every(([, p, m]) => p === null && m === null), "outro grupo nao herda a prioridade");
 });
 
 test("filtros por termo herdam do grupo; 0 desliga e null herda; termo removido perde o ajuste", () => {
@@ -179,6 +196,19 @@ test("filtros por termo herdam do grupo; 0 desliga e null herda; termo removido 
   assert.deepEqual([c.desconto_min, c.avaliacao_min, c.preco_alvo, c.lojas], [99, 5, 1_000_000, null]);
   assert.throws(() => busca.salvarBuscaDoGrupo(jid, { filtros_termos: { c: { preco_min: 150 } } }), busca.ErroBusca);
   assert.throws(() => busca.salvarBuscaDoGrupo(jid, { preco_min: 500 }), busca.ErroBusca);
+  // Ida e volta do "Herdar do grupo": a UI tira a chave do rascunho e o corpo do PUT manda null para ela
+  const salvos = busca.lerBuscaDoGrupo(jid).filtros_termos;
+  assert.ok(salvos.a);
+  const { a: _removido, ...rascunho } = salvos;
+  assert.equal(filtrosTermosParaSalvar(salvos, rascunho).a, null);
+  assert.deepEqual(Object.keys(filtrosTermosParaSalvar(salvos, salvos)), Object.keys(salvos), "sem mudanca nada vai como null");
+  busca.salvarBuscaDoGrupo(jid, { filtros_termos: filtrosTermosParaSalvar(salvos, rascunho) });
+  assert.equal(busca.lerBuscaDoGrupo(jid).filtros_termos.a, undefined, "voltou a herdar e persistiu");
+  // Sem termos, o grupo sozinho nao pode ter faixa impossivel
+  const vazio = "vazio@g.us";
+  adicionarGrupo(vazio, "Vazio", "principal");
+  assert.throws(() => busca.salvarBuscaDoGrupo(vazio, { preco_min: 500, preco_max: 100 }), busca.ErroBusca);
+  assert.equal(busca.lerBuscaDoGrupo(vazio), null, "nada foi gravado");
   assert.equal(busca.lerBuscaDoGrupo(jid).preco_min, 0, "recusado nao grava nada");
   busca.salvarBuscaDoGrupo(jid, { termos: ["c"] });
   assert.deepEqual(Object.keys(busca.lerBuscaDoGrupo(jid).filtros_termos), ["c"]);

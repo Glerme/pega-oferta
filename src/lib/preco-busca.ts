@@ -49,25 +49,26 @@ export function registrarObservacaoBusca(hashDedup: string, preco: number, termo
 }
 
 export function gravarPrioridadeBusca(
+  jid: string,
   ofertaId: string,
   rank: RankBusca,
   item: { desconto: number | null; vendas: number | null; avaliacao: number | null },
   termo: string,
   quando: string
 ) {
-  if (!rank.prioridade) return;
+  if (!rank.prioridade || !jid) return;
   getDbV3()
     .prepare(
-      `INSERT OR REPLACE INTO oferta_busca_rank (oferta_id, prioridade, motivo, queda, desconto, vendas, avaliacao, termo, criado_em)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR REPLACE INTO oferta_busca_rank (jid, oferta_id, prioridade, motivo, queda, desconto, vendas, avaliacao, termo, criado_em)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(ofertaId, rank.prioridade, rank.motivo, rank.queda, item.desconto ?? 0, item.vendas ?? 0, item.avaliacao ?? 0, termo, quando);
+    .run(jid, ofertaId, rank.prioridade, rank.motivo, rank.queda, item.desconto ?? 0, item.vendas ?? 0, item.avaliacao ?? 0, termo, quando);
 }
 
 /**
- * Junta e ordena a fila: quem nao tem prioridade tem tudo 0 e cai na ordem de sempre
+ * Junta e ordena a fila (a consulta precisa ter o grupo_esteira como x: a prioridade e do grupo que buscou): quem nao tem prioridade tem tudo 0 e cai na ordem de sempre
  * (mais recente primeiro); o hash so desempata, para a ordem nao mudar de uma leitura para outra.
  */
-export const JOIN_PRIORIDADE_BUSCA = "LEFT JOIN oferta_busca_rank rb ON rb.oferta_id = o.id";
+export const JOIN_PRIORIDADE_BUSCA = "LEFT JOIN oferta_busca_rank rb ON rb.oferta_id = o.id AND rb.jid = x.jid";
 export const ORDEM_PRIORIDADE_BUSCA =
   "COALESCE(rb.prioridade, 0) DESC, COALESCE(rb.queda, 0) DESC, COALESCE(rb.desconto, 0) DESC, COALESCE(rb.vendas, 0) DESC, COALESCE(rb.avaliacao, 0) DESC, o.criado_em DESC, o.hash_dedup ASC";

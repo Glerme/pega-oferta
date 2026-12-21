@@ -1000,6 +1000,8 @@ export interface FiltrosBusca {
   avaliacao_min: number;
   /** Preco-alvo (inclusivo) do termo: oferta nele ou abaixo vai para a frente da fila. */
   preco_alvo?: number | null;
+  /** Grupo dono da busca: a prioridade das ofertas vale so para ele. */
+  jid?: string;
 }
 
 /** Motivo para nao trazer o item, ou null. Vendas e avaliacao so filtram quando a API informa. */
@@ -1076,7 +1078,7 @@ export async function salvarItensBuscados(
         `${titulo} — busca "${termo}"`.slice(0, 300),
         quando
       );
-      gravarPrioridadeBusca(ofertaId, classificarPreco(item.preco, anterior, filtros.preco_alvo ?? null), item, termo, quando);
+      gravarPrioridadeBusca(filtros.jid ?? "", ofertaId, classificarPreco(item.preco, anterior, filtros.preco_alvo ?? null), item, termo, quando);
       res.novas++;
     } finally {
       liberar();

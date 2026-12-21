@@ -341,6 +341,8 @@ export function salvarBuscaDoGrupo(
     if (f) nova.filtros_termos[termo] = f;
     else delete nova.filtros_termos[termo];
   }
+  // Sem termos nao ha o que conferir abaixo, mas o grupo sozinho nao pode ficar impossivel
+  if (!nova.termos.length && nova.preco_min > 0 && nova.preco_max > 0 && nova.preco_min > nova.preco_max) throw new ErroBusca("Preço mínimo maior que o máximo.");
   for (const termo of nova.termos) {
     const e = filtrosEfetivos(nova, termo);
     if (e.preco_min > 0 && e.preco_max > 0 && e.preco_min > e.preco_max) {
@@ -564,7 +566,7 @@ export async function buscarTermo(jid: string, termo: string): Promise<Resultado
         erros[loja] = erro;
         if (!itens.length) continue;
       }
-      const r = await salvarItensBuscados(fonte, marca, termo, itens, ef);
+      const r = await salvarItensBuscados(fonte, marca, termo, itens, { ...ef, jid });
       res.lidas += r.lidas;
       res.novas += r.novas;
       res.duplicadas += r.duplicadas;
