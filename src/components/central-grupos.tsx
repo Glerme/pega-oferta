@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, Plus, Search } from "lucide-react";
 import { Gaveta } from "@/components/ui/gaveta";
+import { BuscaTermosGrupo } from "@/components/busca-termos-grupo";
 import { LIMITE_PALAVRAS_NICHO } from "@/lib/nichos";
 
 // Central de grupos no jeito do WhatsApp: lista de grupos a esquerda, "conversa" do grupo a direita.
@@ -1096,6 +1097,9 @@ function Configurar(props: {
           {salvando ? "Salvando..." : "Salvar"}
         </button>
       </form>
+      <div className="pb-6">
+        <BuscaTermosGrupo jid={grupo.jid} />
+      </div>
     </Gaveta>
   );
 }

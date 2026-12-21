@@ -972,3 +972,108 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
     return res;
   }
 }
+
+// ---------- Busca por termos (AliExpress e Shopee): produtos vindos das APIs de afiliados ----------
+
+export interface ItemBuscado {
+  loja: "aliexpress" | "shopee";
+  id: string;
+  titulo: string;
+  preco: number;
+  precoAntigo: number | null;
+  desconto: number | null;
+  imagem: string;
+  urlProduto: string;
+  /** Link de afiliado que a API ja entrega (AliExpress). Vazio = troca pelo fluxo de sempre. */
+  urlAfiliado: string;
+  vendas: number | null;
+  /** 0 a 5 estrelas. */
+  avaliacao: number | null;
+}
+
+export interface FiltrosBusca {
+  desconto_min: number;
+  preco_min: number;
+  preco_max: number;
+  vendas_min: number;
+  avaliacao_min: number;
+}
+
+/** Motivo para nao trazer o item, ou null. Vendas e avaliacao so filtram quando a API informa. */
+export function motivoFiltroBusca(item: ItemBuscado, f: FiltrosBusca): string | null {
+  if (!item.titulo || !(item.preco > 0) || !item.urlProduto) return "incompleto";
+  if (f.desconto_min > 0 && (item.desconto || 0) < f.desconto_min) return "desconto";
+  if (f.preco_min > 0 && item.preco < f.preco_min) return "preco_min";
+  if (f.preco_max > 0 && item.preco > f.preco_max) return "preco_max";
+  if (f.vendas_min > 0 && item.vendas !== null && item.vendas < f.vendas_min) return "vendas";
+  if (f.avaliacao_min > 0 && item.avaliacao !== null && item.avaliacao < f.avaliacao_min) return "avaliacao";
+  return null;
+}
+
+/** Grava os itens como ofertas novas: mesma deduplicacao e mesmos filtros das outras fontes. */
+export async function salvarItensBuscados(
+  fonte: Fonte,
+  marca: Marca,
+  termo: string,
+  itens: ItemBuscado[],
+  filtros: FiltrosBusca
+): Promise<ResultadoColeta> {
+  const db = getDb();
+  const res: ResultadoColeta = { fonte_id: fonte.id, fonte_nome: fonte.nome, lidas: itens.length, novas: 0, duplicadas: 0, filtradas: 0 };
+  const insertStmt = db.prepare(`
+    INSERT INTO ofertas (
+      id, marca_id, fonte_id, titulo, loja, preco, preco_antigo, desconto_pct,
+      cupom, url_original, url_afiliado, imagem_url, hash_dedup, status,
+      cliques, exemplo, origem_label, texto_original, criado_em, enviada_em
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'nova', 0, 0, ?, ?, ?, NULL)
+  `);
+  const nomeLoja = { aliexpress: "AliExpress", shopee: "Shopee" };
+
+  for (const item of itens) {
+    const titulo = limparTituloOferta(item.titulo).slice(0, 140);
+    if (motivoFiltroBusca({ ...item, titulo }, filtros) || !passaNosFiltros(titulo, item.preco, marca)) {
+      res.filtradas++;
+      continue;
+    }
+    // Mesmo formato do extrairHashDedup: o produto que ja veio por outra fonte nao repete
+    const hashDedup = `${item.loja}:${item.id}`;
+    if (jaExisteRecente(hashDedup, titulo, item.urlProduto)) {
+      res.duplicadas++;
+      continue;
+    }
+    const liberar = reservarDedup(hashDedup, titulo);
+    try {
+      const urlAfiliado =
+        item.urlAfiliado ||
+        (await finalizarLinkAfiliado(converterLinkAfiliado(item.urlProduto, marca), item.urlProduto)).urlAfiliado;
+      insertStmt.run(
+        gerarId("ofr"),
+        marca.id,
+        fonte.id,
+        titulo,
+        item.loja,
+        item.preco,
+        item.precoAntigo,
+        item.desconto,
+        item.urlProduto,
+        urlAfiliado,
+        item.imagem,
+        hashDedup,
+        `Busca · ${nomeLoja[item.loja]}`,
+        `${titulo} — busca "${termo}"`.slice(0, 300),
+        new Date().toISOString()
+      );
+      registrarPrecoHistorico(hashDedup, item.preco);
+      res.novas++;
+    } finally {
+      liberar();
+    }
+  }
+
+  db.prepare("UPDATE fontes SET ultima_coleta = ?, total_coletadas = total_coletadas + ? WHERE id = ?").run(
+    new Date().toISOString(),
+    res.novas,
+    fonte.id
+  );
+  return res;
+}

@@ -1,6 +1,7 @@
 import { tickPilotoAutomatico } from "./lib/automacao";
 import { getDbGrupos, rodadaDeEnvios } from "./lib/grupos";
 import { religarLinksSemLoja } from "./lib/religar-links";
+import { tickBuscaPorTermos } from "./lib/busca-termos";
 
 // Prepara grupos/nichos e liga as fontes por nicho na primeira vez
 try {
@@ -13,6 +14,7 @@ const g = globalThis as typeof globalThis & {
   __pilotoTimer?: ReturnType<typeof setInterval>;
   __enviosTimer?: ReturnType<typeof setInterval>;
   __linksTimer?: ReturnType<typeof setInterval>;
+  __buscaTimer?: ReturnType<typeof setInterval>;
 };
 
 // Busca de ofertas: no ritmo que a pessoa configurou
@@ -37,5 +39,12 @@ if (!g.__enviosTimer) {
 if (!g.__linksTimer) {
   g.__linksTimer = setInterval(() => {
     religarLinksSemLoja().catch(() => {});
+  }, 60_000);
+}
+
+// Busca por termos nas APIs do AliExpress e da Shopee: um termo vencido por minuto (cada termo de 2 a 3 h)
+if (!g.__buscaTimer) {
+  g.__buscaTimer = setInterval(() => {
+    tickBuscaPorTermos().catch((e) => console.error("[busca] Falha:", e instanceof Error ? e.message : e));
   }, 60_000);
 }
