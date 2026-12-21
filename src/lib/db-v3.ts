@@ -98,7 +98,26 @@ export function getDbV3() {
       criado_em TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_hist_hash ON historico_precos(hash_dedup);
+
+    -- Prioridade na fila das ofertas da busca por termos (so quem bateu preco-alvo ou novo minimo)
+    CREATE TABLE IF NOT EXISTS oferta_busca_rank (
+      oferta_id TEXT PRIMARY KEY,
+      prioridade INTEGER NOT NULL DEFAULT 0,
+      motivo TEXT NOT NULL DEFAULT '',
+      queda REAL NOT NULL DEFAULT 0,
+      desconto REAL NOT NULL DEFAULT 0,
+      vendas REAL NOT NULL DEFAULT 0,
+      avaliacao REAL NOT NULL DEFAULT 0,
+      termo TEXT NOT NULL DEFAULT '',
+      criado_em TEXT NOT NULL
+    );
   `);
+  // Observacoes da busca por termos guardam de onde vieram; as instalacoes antigas ganham as colunas.
+  const colsHist = db.prepare("PRAGMA table_info(historico_precos)").all() as Array<{ name: string }>;
+  for (const col of ["origem", "termo"]) {
+    if (!colsHist.some((c) => c.name === col)) db.exec(`ALTER TABLE historico_precos ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_hist_hash_data ON historico_precos(hash_dedup, criado_em)");
 
   seedV3(db);
   inicializadoV3 = true;

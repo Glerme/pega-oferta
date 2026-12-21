@@ -1,6 +1,10 @@
-export type LojaBusca = "aliexpress" | "shopee";
-export const LOJAS_BUSCA: LojaBusca[] = ["aliexpress", "shopee"];
-export const NOMES_LOJAS = { aliexpress: "AliExpress", shopee: "Shopee" };
+export type LojaBusca = "aliexpress" | "shopee" | "mercadolivre" | "amazon";
+export const LOJAS_BUSCA: LojaBusca[] = ["aliexpress", "shopee", "mercadolivre", "amazon"];
+/** Lojas de um grupo novo: Mercado Livre e Amazon so entram quando alguem as marca (e ha credencial). */
+export const LOJAS_PADRAO: LojaBusca[] = ["aliexpress", "shopee"];
+export const NOMES_LOJAS: Record<LojaBusca, string> = {
+  aliexpress: "AliExpress", shopee: "Shopee", mercadolivre: "Mercado Livre", amazon: "Amazon",
+};
 export const LIMITES_BUSCA = {
   termos: 20,
   tamanhoTermo: 80,

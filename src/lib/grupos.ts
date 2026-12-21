@@ -13,6 +13,7 @@ const PREFIXO_REDE = "buffer:";
 import { detectarLoja, ehLojaOficial, linkDeLojaOficial, type LojaOficial } from "./afiliado";
 import { extrasMensagemOferta, formatarMensagemOferta } from "./mensagem-oferta";
 import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
+import { JOIN_PRIORIDADE_BUSCA, ORDEM_PRIORIDADE_BUSCA } from "./preco-busca";
 
 /** manual: a fila do grupo enche sozinha e voce manda. auto: manda sozinho no ritmo do grupo. */
 export type ModoGrupo = "manual" | "auto";
@@ -605,6 +606,8 @@ export interface ItemEsteira {
   status: StatusNaEsteira;
   motivo: string;
   manual: boolean;
+  /** Por que a busca por termos puxou esta oferta para a frente da fila (vazio = ordem normal). */
+  motivo_rank: string;
   atualizado_em: string;
   titulo: string;
   loja: string;
@@ -635,8 +638,8 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
     (
       db
         .prepare(
-          `SELECT x.oferta_id, x.status, x.motivo, x.manual, x.atualizado_em, o.*
-           FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
+          `SELECT x.oferta_id, x.status, x.motivo, x.manual, x.atualizado_em, rb.motivo AS motivo_rank, o.*
+           FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id ${JOIN_PRIORIDADE_BUSCA}
            WHERE x.jid = ? AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada'" : ""}
            ORDER BY ${ordem} LIMIT ?`
         )
@@ -660,6 +663,7 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
         status,
         motivo: String(r.motivo || ""),
         manual: Boolean(r.manual),
+        motivo_rank: String(r.motivo_rank || ""),
         atualizado_em: String(r.atualizado_em || ""),
         titulo: String(r.titulo || ""),
         loja: String(r.loja || ""),
@@ -684,7 +688,7 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
         .get(jid, status) as { n: number }
     ).n;
   return {
-    fila: listar("fila", "o.criado_em DESC"),
+    fila: listar("fila", ORDEM_PRIORIDADE_BUSCA),
     enviadas: listar("enviada", "x.atualizado_em DESC"),
     descartadas: listar("descartada", "x.atualizado_em DESC"),
     total: { fila: contar("fila"), enviadas: contar("enviada"), descartadas: contar("descartada") },
@@ -806,9 +810,9 @@ export async function enviarDoGrupo(
       : (
         db
           .prepare(
-            `SELECT x.oferta_id FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
+            `SELECT x.oferta_id FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id ${JOIN_PRIORIDADE_BUSCA}
              WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?
-             ORDER BY o.criado_em DESC LIMIT ?`
+             ORDER BY ${ORDEM_PRIORIDADE_BUSCA} LIMIT ?`
           )
           .all(jid, desde, tetoTentativas + 1) as Array<{ oferta_id: string }>
       ).map((r) => r.oferta_id);

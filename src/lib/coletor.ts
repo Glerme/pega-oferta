@@ -19,6 +19,7 @@ import {
 import { extrairCupom, extrairPrecos, limparTituloOferta, parsearTextoOferta } from "./parser";
 import { extrairMetadadosUrl, registrarCupomAutomatico } from "./scraper-og";
 import { registrarPrecoHistorico } from "./db-v3";
+import { classificarPreco, gravarPrioridadeBusca, menorPrecoAnterior, registrarObservacaoBusca } from "./preco-busca";
 import { fetchSeguro } from "./rede-segura";
 import { finalizarLinkAfiliado } from "./shopee-api";
 import { ehFonteDeTerceiro, fontesTerceirosLiberadas } from "./termos";
@@ -976,7 +977,7 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
 // ---------- Busca por termos (AliExpress e Shopee): produtos vindos das APIs de afiliados ----------
 
 export interface ItemBuscado {
-  loja: "aliexpress" | "shopee";
+  loja: "aliexpress" | "shopee" | "mercadolivre" | "amazon";
   id: string;
   titulo: string;
   preco: number;
@@ -997,6 +998,8 @@ export interface FiltrosBusca {
   preco_max: number;
   vendas_min: number;
   avaliacao_min: number;
+  /** Preco-alvo (inclusivo) do termo: oferta nele ou abaixo vai para a frente da fila. */
+  preco_alvo?: number | null;
 }
 
 /** Motivo para nao trazer o item, ou null. Vendas e avaliacao so filtram quando a API informa. */
@@ -1016,9 +1019,12 @@ export async function salvarItensBuscados(
   marca: Marca,
   termo: string,
   itens: ItemBuscado[],
-  filtros: FiltrosBusca
+  filtros: FiltrosBusca,
+  agora = new Date()
 ): Promise<ResultadoColeta> {
   const db = getDb();
+  const quando = agora.toISOString();
+  const observados = new Set<string>();
   const res: ResultadoColeta = { fonte_id: fonte.id, fonte_nome: fonte.nome, lidas: itens.length, novas: 0, duplicadas: 0, filtradas: 0 };
   const insertStmt = db.prepare(`
     INSERT INTO ofertas (
@@ -1027,16 +1033,22 @@ export async function salvarItensBuscados(
       cliques, exemplo, origem_label, texto_original, criado_em, enviada_em
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'nova', 0, 0, ?, ?, ?, NULL)
   `);
-  const nomeLoja = { aliexpress: "AliExpress", shopee: "Shopee" };
+  const nomeLoja = { aliexpress: "AliExpress", shopee: "Shopee", mercadolivre: "Mercado Livre", amazon: "Amazon" };
 
   for (const item of itens) {
     const titulo = limparTituloOferta(item.titulo).slice(0, 140);
+    // Mesmo formato do extrairHashDedup: o produto que ja veio por outra fonte nao repete
+    const hashDedup = `${item.loja}:${item.id}`;
+    // O menor preco anterior sai ANTES de gravar esta observacao; repetida ou filtrada, toda oferta vista conta no historico
+    const anterior = item.preco > 0 && item.id ? menorPrecoAnterior(hashDedup, quando) : null;
+    if (item.preco > 0 && item.id && !observados.has(hashDedup)) {
+      observados.add(hashDedup);
+      registrarObservacaoBusca(hashDedup, item.preco, termo, quando);
+    }
     if (motivoFiltroBusca({ ...item, titulo }, filtros) || !passaNosFiltros(titulo, item.preco, marca)) {
       res.filtradas++;
       continue;
     }
-    // Mesmo formato do extrairHashDedup: o produto que ja veio por outra fonte nao repete
-    const hashDedup = `${item.loja}:${item.id}`;
     if (jaExisteRecente(hashDedup, titulo, item.urlProduto)) {
       res.duplicadas++;
       continue;
@@ -1046,8 +1058,9 @@ export async function salvarItensBuscados(
       const urlAfiliado =
         item.urlAfiliado ||
         (await finalizarLinkAfiliado(converterLinkAfiliado(item.urlProduto, marca), item.urlProduto)).urlAfiliado;
+      const ofertaId = gerarId("ofr");
       insertStmt.run(
-        gerarId("ofr"),
+        ofertaId,
         marca.id,
         fonte.id,
         titulo,
@@ -1061,9 +1074,9 @@ export async function salvarItensBuscados(
         hashDedup,
         `Busca · ${nomeLoja[item.loja]}`,
         `${titulo} — busca "${termo}"`.slice(0, 300),
-        new Date().toISOString()
+        quando
       );
-      registrarPrecoHistorico(hashDedup, item.preco);
+      gravarPrioridadeBusca(ofertaId, classificarPreco(item.preco, anterior, filtros.preco_alvo ?? null), item, termo, quando);
       res.novas++;
     } finally {
       liberar();

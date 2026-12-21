@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { usuarioAtual } from "@/lib/auth";
 import {
-  LIMITES_BUSCA, LOJAS_BUSCA, buscarAgora, credenciaisBusca, disponibilidadeBusca,
-  lerBuscaDoGrupo, lerTermosBusca, padraoBusca, salvarBuscaDoGrupo,
+  ErroBusca, LIMITES_BUSCA, LOJAS_BUSCA, buscarAgora, credenciaisBusca, disponibilidadeBusca,
+  lerBuscaDoGrupo, lerTermosBusca, motivosLojasBusca, padraoBusca, salvarBuscaDoGrupo,
 } from "@/lib/busca-termos";
+import type { LojaBusca } from "@/lib/termos-busca";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ function dadosBusca(jid: string) {
   return {
     busca: busca ?? { ...padraoBusca(jid), estado: [] },
     credenciais: credenciaisBusca(),
+    motivos_lojas: motivosLojasBusca(),
     disponibilidade: disponibilidadeBusca(jid, busca),
   };
 }
@@ -25,10 +27,22 @@ export async function GET(req: Request) {
 }
 
 const n = (max: number) => z.coerce.number().min(0).max(max);
+const lojaZ = z.enum(LOJAS_BUSCA as [string, ...string[]]);
+const ajusteTermo = z.object({
+  lojas: z.array(lojaZ).nullable().optional(),
+  desconto_min: n(99).nullable().optional(),
+  preco_min: n(1_000_000).nullable().optional(),
+  preco_max: n(1_000_000).nullable().optional(),
+  vendas_min: n(10_000_000).nullable().optional(),
+  avaliacao_min: n(5).nullable().optional(),
+  preco_alvo: n(1_000_000).nullable().optional(),
+});
 const corpo = z.object({
   jid: z.string().trim().min(1).max(200),
   termos: z.string().max(LIMITES_BUSCA.termos * (LIMITES_BUSCA.tamanhoTermo + 2)).optional(),
-  lojas: z.array(z.enum(LOJAS_BUSCA as [string, ...string[]])).optional(),
+  lojas: z.array(lojaZ).optional(),
+  preco_alvo: n(1_000_000).nullable().optional(),
+  filtros_termos: z.record(z.string().max(LIMITES_BUSCA.tamanhoTermo), ajusteTermo.nullable()).refine((o) => Object.keys(o).length <= LIMITES_BUSCA.termos).optional(),
   desconto_min: n(99).optional(),
   preco_min: n(1_000_000).optional(),
   preco_max: n(1_000_000).optional(),
@@ -45,11 +59,18 @@ export async function PUT(req: Request) {
   const lido = corpo.safeParse(await req.json().catch(() => null));
   if (!lido.success) return NextResponse.json({ erro: "Confira os campos da busca." }, { status: 400 });
   const { jid, termos, lojas, ...resto } = lido.data;
-  const salvo = salvarBuscaDoGrupo(jid, {
-    ...resto,
-    termos: termos !== undefined ? lerTermosBusca(termos) : undefined,
-    lojas: lojas as Array<"aliexpress" | "shopee"> | undefined,
-  });
+  let salvo;
+  try {
+    salvo = salvarBuscaDoGrupo(jid, {
+      ...resto,
+      termos: termos !== undefined ? lerTermosBusca(termos) : undefined,
+      lojas: lojas as LojaBusca[] | undefined,
+      filtros_termos: resto.filtros_termos as Parameters<typeof salvarBuscaDoGrupo>[1]["filtros_termos"],
+    });
+  } catch (erro) {
+    if (erro instanceof ErroBusca) return NextResponse.json({ erro: erro.message }, { status: 400 });
+    throw erro;
+  }
   if (!salvo) return NextResponse.json({ erro: "Grupo não encontrado." }, { status: 404 });
   return NextResponse.json(dadosBusca(jid));
 }

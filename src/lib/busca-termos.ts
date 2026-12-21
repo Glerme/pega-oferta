@@ -6,7 +6,11 @@ import { salvarItensBuscados, type FiltrosBusca, type ItemBuscado, type Resultad
 import { buscarProdutosAliExpress, credenciaisAliExpress, type ProdutoAliExpress } from "./aliexpress-api";
 import { buscarProdutosShopee, credenciaisShopee, type ProdutoShopee } from "./shopee-api";
 
-import { LIMITES_BUSCA, LOJAS_BUSCA, NOMES_LOJAS, lerTermosBusca, type LojaBusca } from "./termos-busca";
+import { buscarProdutosMercadoLivre, type ProdutoMercadoLivre } from "./busca-mercadolivre";
+import { buscarProdutosAmazon, credenciaisAmazon, type ProdutoAmazon } from "./busca-amazon";
+import { credenciaisMercadoLivre } from "./mercadolivre-api";
+import { lerTagMercadoLivre } from "./afiliado";
+import { LIMITES_BUSCA, LOJAS_BUSCA, LOJAS_PADRAO, NOMES_LOJAS, lerTermosBusca, type LojaBusca } from "./termos-busca";
 
 export { LIMITES_BUSCA, LOJAS_BUSCA, lerTermosBusca, type LojaBusca };
 
@@ -19,11 +23,26 @@ export { LIMITES_BUSCA, LOJAS_BUSCA, lerTermosBusca, type LojaBusca };
 
 type ErrosLojas = Partial<Record<LojaBusca, string>>;
 
+/** Ajustes de um termo. null = herda o valor do grupo; 0 em um filtro = desliga o filtro neste termo. */
+export interface FiltrosTermo {
+  lojas: LojaBusca[] | null;
+  desconto_min: number | null;
+  preco_min: number | null;
+  preco_max: number | null;
+  vendas_min: number | null;
+  avaliacao_min: number | null;
+  preco_alvo: number | null;
+}
+
 export interface BuscaTermos extends FiltrosBusca {
   jid: string;
   fonte_id: string;
   termos: string[];
   lojas: LojaBusca[];
+  /** Preco-alvo (inclusivo) do grupo; null = sem alvo. */
+  preco_alvo: number | null;
+  /** So termos com ajuste proprio aparecem aqui. */
+  filtros_termos: Record<string, FiltrosTermo>;
   intervalo_horas: number;
   paginas: number;
   por_pagina: number;
@@ -49,7 +68,9 @@ function resumirErrosLojas(erros: ErrosLojas): string {
 
 const PADRAO: Omit<BuscaTermos, "jid" | "fonte_id"> = {
   termos: [],
-  lojas: [...LOJAS_BUSCA],
+  lojas: [...LOJAS_PADRAO],
+  preco_alvo: null,
+  filtros_termos: {},
   desconto_min: 0,
   preco_min: 0,
   preco_max: 0,
@@ -81,7 +102,20 @@ function db() {
       paginas INTEGER NOT NULL DEFAULT 1,
       por_pagina INTEGER NOT NULL DEFAULT 20,
       ativa INTEGER NOT NULL DEFAULT 1,
-      atualizado_em TEXT NOT NULL
+      atualizado_em TEXT NOT NULL,
+      preco_alvo REAL
+    );
+    CREATE TABLE IF NOT EXISTS buscas_termos_filtros (
+      jid TEXT NOT NULL,
+      termo TEXT NOT NULL,
+      lojas TEXT,
+      desconto_min REAL,
+      preco_min REAL,
+      preco_max REAL,
+      vendas_min REAL,
+      avaliacao_min REAL,
+      preco_alvo REAL,
+      PRIMARY KEY (jid, termo)
     );
     CREATE TABLE IF NOT EXISTS buscas_termos_estado (
       jid TEXT NOT NULL,
@@ -110,6 +144,10 @@ function db() {
     if (!colunas.some(({ name }) => name === "lojas_ok")) {
       d.exec("ALTER TABLE buscas_termos_estado ADD COLUMN lojas_ok TEXT NOT NULL DEFAULT ''");
     }
+    // Buscas salvas antes do preco-alvo seguem como estao: a coluna nova nasce vazia (sem alvo).
+    if (!d.prepare("PRAGMA table_info(buscas_termos)").all().some(({ name }) => name === "preco_alvo")) {
+      d.exec("ALTER TABLE buscas_termos ADD COLUMN preco_alvo REAL");
+    }
     d.exec("COMMIT");
   } catch (erro) {
     d.exec("ROLLBACK");
@@ -133,14 +171,30 @@ interface LinhaBusca {
   paginas: number;
   por_pagina: number;
   ativa: number;
+  preco_alvo: number | null;
 }
+
+interface LinhaFiltrosTermo {
+  termo: string;
+  lojas: string | null;
+  desconto_min: number | null;
+  preco_min: number | null;
+  preco_max: number | null;
+  vendas_min: number | null;
+  avaliacao_min: number | null;
+  preco_alvo: number | null;
+}
+
+const lojasDe = (texto: string) => texto.split(",").filter((x): x is LojaBusca => (LOJAS_BUSCA as string[]).includes(x));
 
 function paraBusca(l: LinhaBusca): BuscaTermos {
   return {
     jid: l.jid,
     fonte_id: l.fonte_id,
     termos: l.termos.split("\n").filter(Boolean),
-    lojas: l.lojas.split(",").filter((x): x is LojaBusca => (LOJAS_BUSCA as string[]).includes(x)),
+    lojas: lojasDe(l.lojas),
+    preco_alvo: Number(l.preco_alvo) > 0 ? Number(l.preco_alvo) : null,
+    filtros_termos: {},
     desconto_min: Number(l.desconto_min) || 0,
     preco_min: Number(l.preco_min) || 0,
     preco_max: Number(l.preco_max) || 0,
@@ -180,11 +234,63 @@ export function lerBuscaDoGrupo(jid: string): (BuscaTermos & { estado: EstadoTer
     }
     return { ...linha, erro: resumirErrosLojas(erros_lojas) || "A última busca falhou.", erros_lojas };
   });
-  return { ...paraBusca(l), estado };
+  const filtros_termos: Record<string, FiltrosTermo> = {};
+  for (const f of d.prepare("SELECT * FROM buscas_termos_filtros WHERE jid = ?").all(jid) as unknown as LinhaFiltrosTermo[]) {
+    const lojas = f.lojas ? lojasDe(f.lojas) : [];
+    filtros_termos[f.termo] = {
+      lojas: lojas.length ? lojas : null,
+      desconto_min: f.desconto_min, preco_min: f.preco_min, preco_max: f.preco_max,
+      vendas_min: f.vendas_min, avaliacao_min: f.avaliacao_min, preco_alvo: f.preco_alvo,
+    };
+  }
+  return { ...paraBusca(l), filtros_termos, estado };
 }
+
+/** Valores do grupo com o ajuste do termo por cima; null no termo herda, 0 desliga o filtro. */
+export function filtrosEfetivos(b: BuscaTermos, termo: string): FiltrosBusca & { lojas: LojaBusca[]; preco_alvo: number | null } {
+  const t = b.filtros_termos[termo];
+  const alvo = t?.preco_alvo ?? b.preco_alvo;
+  return {
+    lojas: t?.lojas ?? b.lojas,
+    desconto_min: t?.desconto_min ?? b.desconto_min,
+    preco_min: t?.preco_min ?? b.preco_min,
+    preco_max: t?.preco_max ?? b.preco_max,
+    vendas_min: t?.vendas_min ?? b.vendas_min,
+    avaliacao_min: t?.avaliacao_min ?? b.avaliacao_min,
+    preco_alvo: alvo && alvo > 0 ? alvo : null,
+  };
+}
+
+export class ErroBusca extends Error {}
 
 export function padraoBusca(jid: string): BuscaTermos {
   return { ...PADRAO, jid, fonte_id: "" };
+}
+
+const alvoValido = (v: unknown): number | null => {
+  const n = Number(v);
+  return v !== null && Number.isFinite(n) && n > 0 ? Math.min(n, 1_000_000) : null;
+};
+
+/** null = herda do grupo. Valores fora da faixa sao ajustados, como nos filtros do grupo. */
+function normalizarFiltrosTermo(f: Partial<FiltrosTermo>): FiltrosTermo | null {
+  const opc = (v: unknown, max: number, inteiro = false) => {
+    if (v === undefined || v === null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? (inteiro ? Math.round(faixa(n, 0, 0, max)) : faixa(n, 0, 0, max)) : null;
+  };
+  const lojas = f.lojas ? LOJAS_BUSCA.filter((l) => f.lojas!.includes(l)) : [];
+  const nf: FiltrosTermo = {
+    lojas: lojas.length ? lojas : null,
+    desconto_min: opc(f.desconto_min, 99, true),
+    preco_min: opc(f.preco_min, 1_000_000),
+    preco_max: opc(f.preco_max, 1_000_000),
+    vendas_min: opc(f.vendas_min, 10_000_000, true),
+    avaliacao_min: opc(f.avaliacao_min, 5),
+    // 0 no termo = sem alvo neste termo mesmo que o grupo tenha um
+    preco_alvo: opc(f.preco_alvo, 1_000_000),
+  };
+  return Object.values(nf).every((v) => v === null) ? null : nf;
 }
 
 const faixa = (v: unknown, padrao: number, min: number, max: number) => {
@@ -195,7 +301,10 @@ const faixa = (v: unknown, padrao: number, min: number, max: number) => {
 /** Cria ou atualiza a busca do grupo (e a fonte dela, para as ofertas saberem de onde vieram). */
 export function salvarBuscaDoGrupo(
   jid: string,
-  parcial: Partial<Omit<BuscaTermos, "jid" | "fonte_id">>
+  parcial: Partial<Omit<BuscaTermos, "jid" | "fonte_id" | "filtros_termos">> & {
+    /** Ajuste novo por termo: troca o ajuste inteiro daquele termo; null apaga. Termo ausente fica como esta. */
+    filtros_termos?: Record<string, Partial<FiltrosTermo> | null>;
+  }
 ): BuscaTermos | null {
   const d = db();
   const grupo = listarGrupos().find((g) => g.jid === jid);
@@ -219,7 +328,25 @@ export function salvarBuscaDoGrupo(
     paginas: Math.round(faixa(parcial.paginas ?? atual.paginas, atual.paginas, 1, LIMITES_BUSCA.paginas)),
     por_pagina: Math.round(faixa(parcial.por_pagina ?? atual.por_pagina, atual.por_pagina, 1, LIMITES_BUSCA.porPagina)),
     ativa: parcial.ativa ?? atual.ativa,
+    preco_alvo: parcial.preco_alvo === undefined ? atual.preco_alvo : alvoValido(parcial.preco_alvo),
+    filtros_termos: {},
   };
+  // Ajuste por termo: so quem esta na lista fica; o que veio no corpo troca o ajuste daquele termo.
+  const ficam0 = new Set(nova.termos);
+  for (const [termo, f] of Object.entries(atual.filtros_termos)) if (ficam0.has(termo)) nova.filtros_termos[termo] = f;
+  for (const [chave, bruto] of Object.entries(parcial.filtros_termos ?? {})) {
+    const termo = lerTermosBusca(chave)[0];
+    if (!termo || !ficam0.has(termo)) continue;
+    const f = bruto && normalizarFiltrosTermo(bruto);
+    if (f) nova.filtros_termos[termo] = f;
+    else delete nova.filtros_termos[termo];
+  }
+  for (const termo of nova.termos) {
+    const e = filtrosEfetivos(nova, termo);
+    if (e.preco_min > 0 && e.preco_max > 0 && e.preco_min > e.preco_max) {
+      throw new ErroBusca(`Preço mínimo maior que o máximo${nova.filtros_termos[termo] ? ` em "${termo}"` : ""}.`);
+    }
+  }
   const agora = new Date().toISOString();
   const nomeFonte = `Busca por termos · ${grupo.nome || jid}`.slice(0, 120);
   // O nicho do grupo vai na fonte: as ofertas buscadas passam no filtro de nicho do proprio grupo
@@ -262,10 +389,18 @@ export function salvarBuscaDoGrupo(
       Number(nova.ativa),
       agora
     );
-    // Termo que saiu da lista nao guarda estado
+    d.prepare("UPDATE buscas_termos SET preco_alvo = ? WHERE jid = ?").run(nova.preco_alvo, jid);
+    // Termo que saiu da lista nao guarda estado nem ajuste
     const ficam = new Set(nova.termos);
     for (const e of d.prepare("SELECT termo FROM buscas_termos_estado WHERE jid = ?").all(jid) as Array<{ termo: string }>) {
       if (!ficam.has(e.termo)) d.prepare("DELETE FROM buscas_termos_estado WHERE jid = ? AND termo = ?").run(jid, e.termo);
+    }
+    d.prepare("DELETE FROM buscas_termos_filtros WHERE jid = ?").run(jid);
+    const insFiltro = d.prepare(
+      "INSERT INTO buscas_termos_filtros (jid, termo, lojas, desconto_min, preco_min, preco_max, vendas_min, avaliacao_min, preco_alvo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+    for (const [termo, f] of Object.entries(nova.filtros_termos)) {
+      insFiltro.run(jid, termo, f.lojas ? f.lojas.join(",") : null, f.desconto_min, f.preco_min, f.preco_max, f.vendas_min, f.avaliacao_min, f.preco_alvo);
     }
     d.exec("COMMIT");
   } catch (erro) {
@@ -325,11 +460,64 @@ export function itemDaShopee(p: ProdutoShopee): ItemBuscado | null {
   };
 }
 
+export function itemDoMercadoLivre(p: ProdutoMercadoLivre): ItemBuscado | null {
+  const id = String(p.id || "").toUpperCase();
+  if (!/^MLB\d{6,}$/.test(id) || !p.permalink) return null;
+  const preco = numero(p.price);
+  const original = numero(p.original_price);
+  return {
+    loja: "mercadolivre",
+    id,
+    titulo: p.title || "",
+    preco,
+    precoAntigo: original > preco && preco > 0 ? original : null,
+    desconto: original > preco && preco > 0 ? Math.round(((original - preco) / original) * 100) : null,
+    imagem: (p.thumbnail || "").replace(/^http:/i, "https:"),
+    urlProduto: p.permalink,
+    // O link de afiliado sai da tag da marca no fluxo de sempre; a API de busca nao entrega um
+    urlAfiliado: "",
+    vendas: p.sold_quantity !== undefined ? numero(p.sold_quantity) : null,
+    avaliacao: null,
+  };
+}
+
+export function itemDaAmazon(p: ProdutoAmazon): ItemBuscado | null {
+  const asin = String(p.asin || "").toUpperCase();
+  const preco = numero(p.offersV2?.listings?.[0]?.price?.money?.amount);
+  if (!/^[A-Z0-9]{10}$/.test(asin) || !p.detailPageURL) return null;
+  const base = numero(p.offersV2?.listings?.[0]?.price?.savingBasis?.money?.amount);
+  const desconto = Math.round(numero(p.offersV2?.listings?.[0]?.price?.savings?.percentage));
+  return {
+    loja: "amazon",
+    id: asin,
+    titulo: p.itemInfo?.title?.displayValue || "",
+    preco,
+    precoAntigo: base > preco && preco > 0 ? base : null,
+    desconto: desconto || null,
+    imagem: p.images?.primary?.large?.url || p.images?.primary?.medium?.url || "",
+    urlProduto: `https://www.amazon.com.br/dp/${asin}`,
+    // detailPageURL ja leva a tag de afiliado da Creators API
+    urlAfiliado: p.detailPageURL,
+    vendas: null,
+    avaliacao: null,
+  };
+}
+
 /** Le as paginas do termo numa loja, ate o limite de paginas da busca. */
 async function buscarNaLoja(loja: LojaBusca, termo: string, b: BuscaTermos): Promise<{ itens: ItemBuscado[]; erro?: string; cotaAte?: number }> {
   const itens: ItemBuscado[] = [];
   for (let pagina = 1; pagina <= b.paginas; pagina++) {
-    if (loja === "aliexpress") {
+    if (loja === "mercadolivre") {
+      const r = await buscarProdutosMercadoLivre(termo, { pagina, porPagina: b.por_pagina });
+      if (!r.ok) return { itens, erro: r.erro, cotaAte: r.cotaAte };
+      itens.push(...r.produtos.map(itemDoMercadoLivre).filter((i): i is ItemBuscado => Boolean(i)));
+      if (!r.temMais) break;
+    } else if (loja === "amazon") {
+      const r = await buscarProdutosAmazon(termo, { pagina });
+      if (!r.ok) return { itens, erro: r.erro, cotaAte: r.cotaAte };
+      itens.push(...r.produtos.map(itemDaAmazon).filter((i): i is ItemBuscado => Boolean(i)));
+      if (!r.temMais) break;
+    } else if (loja === "aliexpress") {
       const r = await buscarProdutosAliExpress(termo, { pagina, porPagina: b.por_pagina });
       if (!r.ok) return { itens, erro: r.erro, cotaAte: r.cotaAte };
       itens.push(...r.produtos.map(itemDoAliExpress).filter((i): i is ItemBuscado => Boolean(i)));
@@ -349,7 +537,8 @@ export async function buscarTermo(jid: string, termo: string): Promise<Resultado
   const d = db();
   const b = lerBuscaDoGrupo(jid);
   if (!b?.ativa || !b.termos.includes(termo)) return null;
-  const lojas = disponibilidadeLojas(b).liberadas;
+  const ef = filtrosEfetivos(b, termo);
+  const lojas = disponibilidadeLojas(ef.lojas).liberadas;
   if (!lojas.length) return null;
   const fonte = d.prepare("SELECT * FROM fontes WHERE id = ?").get(b.fonte_id) as unknown as Fonte | undefined;
   const marca = fonte && (d.prepare("SELECT * FROM marcas WHERE id = ?").get(fonte.marca_id) as unknown as Marca | undefined);
@@ -359,6 +548,11 @@ export async function buscarTermo(jid: string, termo: string): Promise<Resultado
   if (!fonte || !marca) {
     res.erro = ERRO_FONTE;
   } else {
+    // Mercado Livre e Amazon sem credencial nao fingem busca: o erro aparece junto com as lojas que responderam
+    for (const loja of ef.lojas) {
+      const motivo = LOJAS_NOVAS.includes(loja) && motivoLojaIndisponivel(loja);
+      if (motivo) erros[loja] = motivo;
+    }
     for (const loja of lojas) {
       const { itens, erro, cotaAte } = await buscarNaLoja(loja, termo, b);
       if (cotaAte) {
@@ -370,7 +564,7 @@ export async function buscarTermo(jid: string, termo: string): Promise<Resultado
         erros[loja] = erro;
         if (!itens.length) continue;
       }
-      const r = await salvarItensBuscados(fonte, marca, termo, itens, b);
+      const r = await salvarItensBuscados(fonte, marca, termo, itens, ef);
       res.lidas += r.lidas;
       res.novas += r.novas;
       res.duplicadas += r.duplicadas;
@@ -403,9 +597,10 @@ export function proximoTermoVencido(agora = Date.now(), somenteJid?: string, ter
   const proxima = d.prepare("SELECT proxima_busca FROM buscas_termos_estado WHERE jid = ? AND termo = ?");
   let melhor: { jid: string; termo: string; quando: number } | null = null;
   for (const b of buscas) {
-    if ((somenteJid && b.jid !== somenteJid) || !disponibilidadeLojas(b, agora).liberadas.length) continue;
+    if (somenteJid && b.jid !== somenteJid) continue;
     for (const termo of b.termos) {
       if (termos && !termos.has(termo)) continue;
+      if (!disponibilidadeLojas(filtrosEfetivos(b, termo).lojas, agora).liberadas.length) continue;
       const e = proxima.get(b.jid, termo) as { proxima_busca: string } | undefined;
       const quando = e?.proxima_busca ? Date.parse(e.proxima_busca) : 0;
       if (quando <= agora && (!melhor || quando < melhor.quando)) melhor = { jid: b.jid, termo, quando };
@@ -414,14 +609,33 @@ export function proximoTermoVencido(agora = Date.now(), somenteJid?: string, ter
   return melhor && { jid: melhor.jid, termo: melhor.termo };
 }
 
-export function credenciaisBusca(): Record<LojaBusca, boolean> {
-  return { aliexpress: Boolean(credenciaisAliExpress()), shopee: Boolean(credenciaisShopee()) };
+const LOJAS_NOVAS: LojaBusca[] = ["mercadolivre", "amazon"];
+
+/** Por que a loja nao pode buscar agora ("" = pode). Nao fala com a rede nem usa credenciais. */
+export function motivoLojaIndisponivel(loja: LojaBusca): string {
+  if (loja === "aliexpress") return credenciaisAliExpress() ? "" : "Configure a App Key e o Secret do AliExpress em Afiliados.";
+  if (loja === "shopee") return credenciaisShopee() ? "" : "Configure o AppID e o Secret da Shopee em Afiliados.";
+  if (loja === "mercadolivre") {
+    if (!credenciaisMercadoLivre()) return "Sem credenciais da API do Mercado Livre.";
+    const marca = db().prepare("SELECT mercadolivre_tag FROM marcas ORDER BY criado_em ASC LIMIT 1").get() as { mercadolivre_tag?: string } | undefined;
+    return lerTagMercadoLivre(marca?.mercadolivre_tag).completa ? "" : "Configure a tag de afiliado do Mercado Livre em Afiliados.";
+  }
+  return credenciaisAmazon() ? "" : "Sem credenciais da Creators API da Amazon.";
 }
 
-function disponibilidadeLojas(b: BuscaTermos, agora = Date.now()) {
+export function credenciaisBusca(): Record<LojaBusca, boolean> {
+  return Object.fromEntries(LOJAS_BUSCA.map((loja) => [loja, !motivoLojaIndisponivel(loja)])) as Record<LojaBusca, boolean>;
+}
+
+/** Motivo de cada loja indisponivel; lojas disponiveis nao aparecem. */
+export function motivosLojasBusca(): Partial<Record<LojaBusca, string>> {
+  return Object.fromEntries(LOJAS_BUSCA.map((loja) => [loja, motivoLojaIndisponivel(loja)]).filter(([, m]) => m));
+}
+
+function disponibilidadeLojas(lojas: LojaBusca[], agora = Date.now()) {
   const credenciais = credenciaisBusca();
   const cota = db().prepare("SELECT ate FROM buscas_termos_cota WHERE loja = ?");
-  const comChave = b.lojas.filter((loja) => credenciais[loja]);
+  const comChave = lojas.filter((loja) => credenciais[loja]);
   const esperas = comChave.map((loja) => (cota.get(loja) as { ate: number } | undefined)?.ate ?? 0);
   return {
     comChave,
@@ -441,7 +655,7 @@ export function disponibilidadeBusca(jid: string, b = lerBuscaDoGrupo(jid)): Dis
   if (!grupo?.ativo) return { estado: "bloqueada", motivo: "Ative o grupo para buscar." };
   if (!b?.termos.length) return { estado: "bloqueada", motivo: "Adicione e salve um termo para buscar." };
   if (!b.ativa) return { estado: "bloqueada", motivo: "Ligue a busca automática para buscar." };
-  const lojas = disponibilidadeLojas(b, agora);
+  const lojas = disponibilidadeLojas([...new Set(b.termos.flatMap((termo) => filtrosEfetivos(b, termo).lojas))], agora);
   if (!lojas.comChave.length) return { estado: "bloqueada", motivo: "Selecione uma loja com chave da API." };
   if (db().prepare("SELECT 1 FROM buscas_termos_execucao WHERE expira > ?").get(agora)) return { estado: "buscando" };
 

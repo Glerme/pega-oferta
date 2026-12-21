@@ -40,7 +40,13 @@ function lerTokens(): Tokens | null {
   }
 }
 
-async function tokenML(): Promise<string> {
+/** Tem as chaves do app e um token (salvo ou no ambiente)? Nao fala com a rede. */
+export function credenciaisMercadoLivre(): boolean {
+  if (!process.env.MERCADOLIVRE_CLIENT_ID?.trim() || !process.env.MERCADOLIVRE_CLIENT_SECRET?.trim()) return false;
+  return Boolean(lerTokens()?.refresh_token || process.env.MERCADOLIVRE_REFRESH_TOKEN?.trim());
+}
+
+export async function tokenML(): Promise<string> {
   const clientId = process.env.MERCADOLIVRE_CLIENT_ID?.trim();
   const secret = process.env.MERCADOLIVRE_CLIENT_SECRET?.trim();
   if (!clientId || !secret) return "";
