@@ -10,6 +10,8 @@ import {
 import { extrasMensagemOferta, formatarMensagemOferta, limparTituloOferta, linkCurtoOferta } from "./mensagem-oferta";
 import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { linkDoDestino } from "./rastreio";
+import { origemDosLinksDoGrupo } from "./dominios";
+import { grupoPorJid } from "./grupos";
 import { EnderecoBloqueado, fetchConexao } from "./rede-segura";
 import { linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
 import { credenciaisShopee } from "./shopee-api";
@@ -118,13 +120,13 @@ function contarEnviosHoje(): number {
   return row.total;
 }
 
-export function midiaOfertaWhatsApp(oferta: Oferta) {
+export function midiaOfertaWhatsApp(oferta: Oferta, url = linkCurtoOferta(oferta)) {
   const { palavras_bloqueadas, substituto_palavras } = getConfigOperacao();
   // O titulo do cartao de previa tambem aparece no WhatsApp: passa pelo mesmo filtro da mensagem.
   const titulo = aplicarPalavrasBloqueadas(limparTituloOferta(oferta.titulo), palavras_bloqueadas, substituto_palavras).trim();
   return {
     imagem_url: oferta.imagem_url,
-    previa_oferta: { url: linkCurtoOferta(oferta), titulo },
+    previa_oferta: { url, titulo },
   };
 }
 
@@ -176,10 +178,16 @@ function agendarProximoEnvio(cfg: ConfigOperacao) {
   if (cfg.intervalo_segundos < cfg.intervalo_max_segundos) esperaParaProximoEnvio(cfg);
 }
 
+async function linkDoGrupo(oferta: Oferta, jid: string, grupo = grupoPorJid(jid)) {
+  const origem = await origemDosLinksDoGrupo(grupo?.dominio_links || "");
+  return linkDoDestino(oferta, jid, grupo?.nome || "", "whatsapp", origem);
+}
+
 async function enviarParaConexao(
   conexao: Conexao,
   mensagem: string,
-  oferta: Oferta
+  oferta: Oferta,
+  url?: string
 ): Promise<{ ok: boolean; detalhe: string }> {
   const imagemUrl = oferta.imagem_url;
   try {
@@ -279,7 +287,7 @@ async function enviarParaConexao(
           "Content-Type": "application/json",
           ...cabecalhosWhatsapp(conexao.token),
         },
-        body: JSON.stringify({ destino: conexao.destino, texto: mensagem, ...midiaOfertaWhatsApp(oferta) }),
+        body: JSON.stringify({ destino: conexao.destino, texto: mensagem, ...midiaOfertaWhatsApp(oferta, url) }),
       });
       if (!res.ok) {
         return { ok: false, detalhe: `Servico Baileys retornou HTTP ${res.status}.` };
@@ -382,7 +390,19 @@ export async function dispararOferta(
     };
   }
 
+  const prepararConexao = async (cnx?: Conexao) => {
+    if (!cnx?.tipo.startsWith("whatsapp_") || !cnx.destino.endsWith("@g.us")) return { texto: mensagem };
+    const url = await linkDoGrupo(oferta, cnx.destino);
+    const texto = aplicarPalavrasBloqueadas(
+      formatarMensagemOferta(oferta, marca.template_mensagem, { ...extrasMensagemOferta(marca), link: url }),
+      cfg.palavras_bloqueadas,
+      cfg.substituto_palavras
+    );
+    return { texto, url };
+  };
+
   if (cfg.modo_teste) {
+    const { texto } = await prepararConexao(conexoes[0]);
     const destino = conexoes[0]?.destino || "simulacao-local";
     const canal = conexoes[0]?.tipo || "simulacao";
     const detalhe = cfg.modo_teste
@@ -398,7 +418,7 @@ export async function dispararOferta(
       canal,
       destino,
       detalhe,
-      mensagem,
+      texto,
       new Date().toISOString()
     );
     agendarProximoEnvio(cfg);
@@ -412,7 +432,7 @@ export async function dispararOferta(
       ok: true,
       status: "simulado",
       detalhe,
-      mensagem,
+      mensagem: texto,
       enviosCriados: 1,
     };
   }
@@ -421,7 +441,8 @@ export async function dispararOferta(
   let ultimoDetalhe = "";
 
   for (const cnx of conexoes) {
-    const r = await enviarParaConexao(cnx, mensagem, oferta);
+    const { texto, url } = await prepararConexao(cnx);
+    const r = await enviarParaConexao(cnx, texto, oferta, url);
     db.prepare(
       "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(
@@ -432,7 +453,7 @@ export async function dispararOferta(
       cnx.destino || cnx.nome,
       r.ok ? "enviado" : "erro",
       r.detalhe,
-      mensagem,
+      texto,
       new Date().toISOString()
     );
     if (r.ok) {
@@ -580,15 +601,20 @@ export async function dispararOfertaEmGrupos(
     }
     const viaBuffer = destino.startsWith(PREFIXO_BUFFER);
     // Rastreamento: o link sai com a identificacao deste destino (tag, etiqueta, sub-ID)
-    const infoDestino = db.prepare("SELECT nome, instancia FROM grupos_auto WHERE jid = ?").get(destino) as { nome: string; instancia: string } | undefined;
-    const urlCanal = await linkDoDestino(oferta, destino, infoDestino?.nome || "", viaBuffer ? infoDestino?.instancia || "" : "whatsapp");
+    const infoDestino = grupoPorJid(destino);
+    const rede = viaBuffer ? infoDestino?.instancia || "" : "whatsapp";
+    const urlCanal = viaBuffer
+      ? await linkDoDestino(oferta, destino, infoDestino?.nome || "", rede)
+      : await linkDoGrupo(oferta, destino, infoDestino);
     const ofertaCanal = urlCanal === oferta.url_afiliado ? oferta : { ...oferta, url_afiliado: urlCanal };
-    const textoCanal =
-      urlCanal === oferta.url_afiliado
-        ? textoOriginal
-        : mensagemCustom
-          ? mensagemCustom.split(oferta.url_afiliado).join(urlCanal)
-          : formatarMensagemOferta(ofertaCanal, templatePadrao, extrasMensagemOferta(marca));
+    const textoCanal = mensagemCustom
+      ? viaBuffer
+        ? mensagemCustom.split(oferta.url_afiliado).join(urlCanal)
+        : mensagemCustom.split(oferta.url_afiliado).join(urlCanal).split(linkCurtoOferta(oferta)).join(urlCanal)
+      : formatarMensagemOferta(ofertaCanal, templatePadrao, {
+          ...extrasMensagemOferta(marca),
+          link: viaBuffer ? undefined : urlCanal,
+        });
     const mensagemCanal = textoCanal === textoOriginal ? mensagem : filtrarMensagem(textoCanal);
     // Modo teste: registra como simulado e nao manda nada (WhatsApp ou outras redes; vale pro clique manual tambem)
     if (modoTeste) {
@@ -608,7 +634,6 @@ export async function dispararOfertaEmGrupos(
     enviosGrupoRecentes.set(chave, agora);
     // Outras redes (Buffer): a rede do canal fica salva no destino da esteira (campo instancia)
     if (viaBuffer) {
-      const rede = (db.prepare("SELECT instancia FROM grupos_auto WHERE jid = ?").get(destino) as { instancia: string } | undefined)?.instancia || "";
       const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, textoCanal, filtrarMensagem, {
         lembrete: opcoes.lembrete,
         achado: opcoes.achado,
@@ -632,7 +657,7 @@ export async function dispararOfertaEmGrupos(
           destino,
           texto: mensagemCanal,
           ...(opcoes.instancia ? { instancia: opcoes.instancia } : {}),
-          ...midiaOfertaWhatsApp(oferta),
+          ...midiaOfertaWhatsApp(oferta, urlCanal),
         }),
       });
       const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string };

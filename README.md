@@ -181,7 +181,7 @@ No **Docker**: `git pull && docker compose up -d --build`. A porta passa a ser p
 1. Se o seu painel ficou exposto na internet ou em rede compartilhada, **troque** o token do bot do Telegram (no @BotFather), o token da Awin, a Secret da API da Shopee e a sua senha, e **revogue** os tokens de API em **Conexões**. Confira também se as suas tags em **Contas de Afiliado** continuam certas.
 2. **Extensão do Chrome:** recarregue-a em `chrome://extensions` e cole um token de API (**Conexões → Gerar token**) no campo novo.
 3. **Agentes / n8n / scripts** que chamavam a `/api/v1` sem token: passem a enviar o token.
-4. **Acessa o painel por domínio ou IP?** Coloque o endereço em `NEXT_PUBLIC_APP_URL` (ou vários, separados por vírgula, em `PEGA_HOSTS_PERMITIDOS`) no `.env`.
+4. **Acessa o painel por domínio ou IP?** Configure `NEXT_PUBLIC_APP_URL` no `.env`. Para instalações sem URL pública HTTPS, use `PEGA_HOSTS_PERMITIDOS` se precisar autorizar hosts adicionais.
 
 Valeu ao [@robsonrogerio](https://x.com/robsonrogerio) pelo relato de segurança, feito em privado e com tudo testado em ambiente isolado.
 
@@ -313,6 +313,10 @@ Cole em **Contas de Afiliado**. Não sabe qual é a sua? Gere um link no portal 
 
 > **Mercado Livre precisa dos dois:** `matt_word` (seu usuário) **e** `matt_tool` (o ID). Só o `matt_tool` não identifica a sua conta e a venda não cai pra você.
 
+## Domínios dos links de grupos
+
+Em **Configurações → Domínios**, cadastre um domínio, verifique o TXT, o apontamento DNS e o HTTPS. Em **Meus Grupos → Configurar**, selecione o domínio dos próximos links do grupo. A configuração do proxy e a reversão estão no [guia de domínios de grupos](docs/dominios-grupos.md).
+
 ## Agentes e API
 
 1. **Conexões → API do Sistema & Tokens → Novo token** (um por agente).
@@ -397,7 +401,7 @@ O WhatsApp por QR precisa de uma máquina ligada o tempo todo: seu computador ou
 - **`node:sqlite` não encontrado:** o Node está velho. Precisa ser 22.5 ou mais novo (`node -v`).
 - **Nenhuma oferta chegando:** veja se tem fonte ativa em **Fontes & Espelho** e clique em **Ofertas → Sincronizar agora**.
 - **"O link dessa oferta não tem a SUA tag":** a tag daquela loja está vazia ou incompleta em **Contas de Afiliado** (no Mercado Livre precisa do `matt_word` e do `matt_tool`).
-- **"Endereço não permitido":** você abriu o painel por um domínio ou IP que não está em `NEXT_PUBLIC_APP_URL` / `PEGA_HOSTS_PERMITIDOS` no `.env`.
+- **"Endereço não permitido":** você abriu o painel por um domínio ou IP que não está em `NEXT_PUBLIC_APP_URL` no `.env`. Em instalações sem URL pública HTTPS, confira também `PEGA_HOSTS_PERMITIDOS`.
 - **Esqueci a senha:** `npm run resetar-conta` na pasta do pega-oferta e crie a conta de novo em `/instalar`.
 - **Começar do zero:** pare o sistema e apague a pasta `dados/`. Para desconectar o WhatsApp, apague `servicos/whatsapp/.sessao*`.
 - **Logo:** os arquivos ficam em `marca/` (símbolo em SVG) e `docs/` (PNG claro e escuro).

@@ -6,7 +6,7 @@
  */
 import { getConfigOperacao, getDb, type Marca, type Oferta } from "./db";
 import { consultaShopee, credenciaisShopee, gerarLinkCurtoShopee } from "./shopee-api";
-import { encurtarSeLigado } from "./link-proprio";
+import { encurtarParaGrupo, encurtarSeLigado } from "./link-proprio";
 import { fetchSeguro } from "./rede-segura";
 import { etiquetaDoLinkML, limparSubId, linkComRastreio, subIdDoDestino, tagAmazonValida, type RastreioCanal } from "./rastreio-link";
 
@@ -118,7 +118,8 @@ export async function linkDoDestino(
   oferta: Pick<Oferta, "id" | "url_afiliado" | "loja">,
   jid: string,
   nome: string,
-  rede = ""
+  rede = "",
+  origemDoGrupo?: string
 ): Promise<string> {
   const url = oferta.url_afiliado;
   let daLoja = url;
@@ -136,7 +137,9 @@ export async function linkDoDestino(
   }
   // Story do Instagram nao tem link clicavel: quem clica vem pelo link na bio
   if (rede === "instagram") return daLoja;
-  return encurtarSeLigado(oferta.id, jid, daLoja);
+  return origemDoGrupo
+    ? encurtarParaGrupo(oferta.id, jid, daLoja, origemDoGrupo)
+    : encurtarSeLigado(oferta.id, jid, daLoja);
 }
 
 // ---------- Vendas que voltam das lojas ----------

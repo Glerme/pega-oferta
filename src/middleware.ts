@@ -2,6 +2,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE_NOME, usuarioPorCookie } from "@/lib/auth";
 import { tokenDoPedido, validarTokenApi } from "@/lib/api-tokens";
 import { ehChamadaInterna } from "@/lib/segredo-interno";
+import { tokenDoDominio } from "@/lib/dominios";
+import { HOSTS_LOCAIS, hostDaAutoridade, urlDoPainel, urlPadraoDosLinks } from "@/lib/hosts";
+import { lerLinkProprio } from "@/lib/link-proprio";
+import { CAMINHO_VERIFICACAO } from "@/lib/verificar-dominio";
 
 /**
  * Toda a /api exige login (negacao por padrao). Liberado sem login: so entrar/instalar
@@ -9,7 +13,7 @@ import { ehChamadaInterna } from "@/lib/segredo-interno";
  * Chamadas entre os processos locais usam o segredo interno (dados/segredo-interno).
  */
 export const config = {
-  matcher: "/api/:path*",
+  matcher: "/:path*",
   runtime: "nodejs",
 };
 
@@ -20,25 +24,24 @@ const ROTAS_PUBLICAS: Array<{ metodos: string[]; rota: RegExp }> = [
 
 const METODOS_SEGUROS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-function hostname(valor: string): string {
-  const v = valor.trim().toLowerCase();
-  if (!v) return "";
+function hostDaUrl(valor: string): string {
   try {
-    return new URL(v.includes("://") ? v : `http://${v}`).hostname.replace(/^\[|\]$/g, "");
+    return new URL(valor.includes("://") ? valor : `http://${valor}`).hostname;
   } catch {
     return "";
   }
 }
 
-function hostsPermitidos(): Set<string> {
-  const lista = new Set(["localhost", "127.0.0.1", "::1"]);
-  const appUrl = hostname(process.env.NEXT_PUBLIC_APP_URL || "");
-  if (appUrl) lista.add(appUrl);
-  for (const h of (process.env.PEGA_HOSTS_PERMITIDOS || "").split(",")) {
-    const nome = hostname(h);
-    if (nome) lista.add(nome);
+function hostsDoPainel(): Set<string> {
+  const principal = urlDoPainel()?.hostname;
+  if (urlPadraoDosLinks() && principal) return new Set([principal]);
+  const hosts = new Set(HOSTS_LOCAIS);
+  if (principal) hosts.add(principal);
+  for (const valor of (process.env.PEGA_HOSTS_PERMITIDOS || "").split(",")) {
+    const host = hostDaUrl(valor.trim());
+    if (host) hosts.add(host);
   }
-  return lista;
+  return hosts;
 }
 
 function erro(status: number, mensagem: string) {
@@ -48,19 +51,28 @@ function erro(status: number, mensagem: string) {
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const metodo = req.method.toUpperCase();
-  const permitidos = hostsPermitidos();
+  const host = hostDaAutoridade(req.headers.get("host") || "");
+  const permitidos = hostsDoPainel();
+  const api = pathname === "/api" || pathname.startsWith("/api/");
 
-  // 1. Host: barra DNS rebinding (um site que aponta o proprio dominio para 127.0.0.1)
-  const host = hostname(req.headers.get("host") || "");
   if (!permitidos.has(host)) {
-    return erro(
-      403,
-      `Endereco nao permitido (${host || "sem host"}). Se voce acessa o painel por dominio ou IP, coloque-o em NEXT_PUBLIC_APP_URL ou PEGA_HOSTS_PERMITIDOS no .env e reinicie.`
-    );
+    if (api && HOSTS_LOCAIS.has(host) && ehChamadaInterna(req.headers)) return NextResponse.next();
+    if (!host || HOSTS_LOCAIS.has(host) || (metodo !== "GET" && metodo !== "HEAD")) {
+      return erro(403, "Endereço não permitido.");
+    }
+
+    if (pathname === CAMINHO_VERIFICACAO || /^\/l\/[A-Za-z0-9]{7}$/.test(pathname)) {
+      if (tokenDoDominio(host)) return NextResponse.next();
+    }
+    // Endereço global antigo conserva apenas as rotas de links e bio que já servia.
+    if (pathname === "/bio" || /^\/l\/[A-Za-z0-9]{4,16}$/.test(pathname)) {
+      const legado = lerLinkProprio();
+      if (legado.url && host === hostDaUrl(legado.url)) return NextResponse.next();
+    }
+    return erro(403, "Endereço ou rota não permitidos.");
   }
 
-  // 2. Processos locais (coletor, servico do WhatsApp)
-  if (ehChamadaInterna(req.headers)) return NextResponse.next();
+  if (!api || ehChamadaInterna(req.headers)) return NextResponse.next();
 
   // 3. /api/v1 com token de API (extensao, n8n, IA). Token nao e enviado sozinho pelo navegador,
   //    entao nao precisa da checagem de origem.
@@ -72,7 +84,7 @@ export function middleware(req: NextRequest) {
   if (!METODOS_SEGUROS.has(metodo)) {
     const origem = req.headers.get("origin");
     const deOutroSite = origem
-      ? origem === "null" || !permitidos.has(hostname(origem))
+      ? origem === "null" || !permitidos.has(hostDaUrl(origem))
       : req.headers.get("sec-fetch-site") === "cross-site";
     if (deOutroSite) return erro(403, "Pedido de outro site bloqueado.");
     const tipo = (req.headers.get("content-type") || "").toLowerCase();

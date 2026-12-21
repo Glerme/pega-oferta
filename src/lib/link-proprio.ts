@@ -6,6 +6,7 @@
 import crypto from "node:crypto";
 import { getDb } from "./db";
 import { fetchSeguro } from "./rede-segura";
+import { destinoAfiliadoValido } from "./destino-link";
 import { LOJAS_LINK_PROPRIO, lojaDoLink, normalizarUrlPublica, type LojaLinkProprio } from "./rastreio-link";
 
 export type ModoLinkProprio = "nenhum" | "tunel" | "vps";
@@ -37,6 +38,11 @@ function db() {
         criado_em TEXT NOT NULL
       );
       CREATE UNIQUE INDEX IF NOT EXISTS idx_links_oferta_jid ON links_curtos(oferta_id, jid);
+      CREATE TABLE IF NOT EXISTS links_curtos_hosts (
+        codigo TEXT NOT NULL REFERENCES links_curtos(codigo),
+        host TEXT NOT NULL,
+        PRIMARY KEY (codigo, host)
+      );
       CREATE TABLE IF NOT EXISTS cliques (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         codigo TEXT NOT NULL,
@@ -118,25 +124,38 @@ function novoCodigo(): string {
 }
 
 /** O mesmo link curto para a mesma oferta no mesmo canal (repetir o envio nao espalha codigos). */
-export function codigoPara(ofertaId: string, jid: string, url: string): string {
+export function codigoPara(ofertaId: string, jid: string, url: string, host = ""): string {
   const d = db();
-  const existe = d.prepare("SELECT codigo, url FROM links_curtos WHERE oferta_id = ? AND jid = ?").get(ofertaId, jid) as
-    | { codigo: string; url: string }
-    | undefined;
-  if (existe) {
-    if (existe.url !== url) d.prepare("UPDATE links_curtos SET url = ? WHERE codigo = ?").run(url, existe.codigo);
-    return existe.codigo;
-  }
-  for (let i = 0; i < 5; i++) {
-    const codigo = novoCodigo();
-    try {
-      d.prepare("INSERT INTO links_curtos (codigo, oferta_id, jid, url, criado_em) VALUES (?, ?, ?, ?, ?)").run(codigo, ofertaId, jid, url, new Date().toISOString());
-      return codigo;
-    } catch {
-      /* codigo repetido: tenta outro */
+  d.exec("BEGIN IMMEDIATE");
+  try {
+    const anterior = d.prepare("SELECT codigo FROM links_curtos WHERE oferta_id = ? AND jid = ?").get(ofertaId, jid) as
+      | { codigo: string }
+      | undefined;
+    let codigo = anterior?.codigo;
+    if (codigo) {
+      // Mantém os endereços já publicados, inclusive no host global legado.
+      d.prepare(`INSERT OR IGNORE INTO links_curtos_hosts
+        SELECT ?, '' WHERE NOT EXISTS (SELECT 1 FROM links_curtos_hosts WHERE codigo = ?)`).run(codigo, codigo);
+      d.prepare("UPDATE links_curtos SET url = ? WHERE codigo = ? AND url != ?").run(url, codigo, url);
+    } else {
+      const inserir = d.prepare(`INSERT INTO links_curtos (codigo, oferta_id, jid, url, criado_em)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT(codigo) DO NOTHING`);
+      for (let i = 0; i < 5; i++) {
+        const candidato = novoCodigo();
+        if (inserir.run(candidato, ofertaId, jid, url, new Date().toISOString()).changes) {
+          codigo = candidato;
+          break;
+        }
+      }
     }
+    if (!codigo) throw new Error("Não deu para criar o link curto.");
+    d.prepare("INSERT OR IGNORE INTO links_curtos_hosts (codigo, host) VALUES (?, ?)").run(codigo, host);
+    d.exec("COMMIT");
+    return codigo;
+  } catch (e) {
+    d.exec("ROLLBACK");
+    throw e;
   }
-  throw new Error("Não deu para criar o link curto.");
 }
 
 /**
@@ -147,7 +166,7 @@ export function encurtarSeLigado(ofertaId: string, jid: string, url: string): st
   const c = lerLinkProprio();
   if (!linkProprioAtivo(c)) return url;
   const loja = lojaDoLink(url);
-  if (!loja || loja === "amazon" || !c.lojas.includes(loja)) return url;
+  if (!loja || loja === "amazon" || !c.lojas.includes(loja) || !destinoAfiliadoValido(url)) return url;
   try {
     return `${c.url}/l/${codigoPara(ofertaId, jid, url)}`;
   } catch {
@@ -155,8 +174,24 @@ export function encurtarSeLigado(ofertaId: string, jid: string, url: string): st
   }
 }
 
-export function destinoDoCodigo(codigo: string): string | null {
-  return (db().prepare("SELECT url FROM links_curtos WHERE codigo = ?").get(codigo) as { url: string } | undefined)?.url || null;
+export function encurtarParaGrupo(ofertaId: string, jid: string, url: string, origem: string): string {
+  if (!origem || lojaDoLink(url) === "amazon" || !destinoAfiliadoValido(url)) return url;
+  try {
+    return `${origem}/l/${codigoPara(ofertaId, jid, url, new URL(origem).hostname)}`;
+  } catch {
+    return url;
+  }
+}
+
+export function destinoDoCodigo(codigo: string, host: string, ehPadrao: boolean, ehLegado: boolean): string | null {
+  const linha = db().prepare(`
+    SELECT url FROM links_curtos WHERE codigo = ? AND (
+      ? = 1 OR EXISTS (SELECT 1 FROM links_curtos_hosts WHERE codigo = ? AND host = ?) OR
+      (? = 1 AND (EXISTS (SELECT 1 FROM links_curtos_hosts WHERE codigo = ? AND host = '') OR
+       NOT EXISTS (SELECT 1 FROM links_curtos_hosts WHERE codigo = ?)))
+    )
+  `).get(codigo, Number(ehPadrao), codigo, host, Number(ehLegado), codigo, codigo) as { url: string } | undefined;
+  return linha && destinoAfiliadoValido(linha.url) ? linha.url : null;
 }
 
 /** Visitante = hash do IP + navegador com um sal do dia: conta unicos sem guardar IP. */

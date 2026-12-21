@@ -70,7 +70,7 @@ export function formatarMensagemOferta(
     imagem_url: string;
   },
   template: string,
-  extras?: { marca?: string; vitrine?: string }
+  extras?: { marca?: string; vitrine?: string; link?: string }
 ): string {
   const nomeLoja = NOMES_LOJAS[(oferta.loja as LojaDetectada) || "outra"] || oferta.loja;
   const temAntigo = Boolean(oferta.preco > 0 && oferta.preco_antigo && oferta.preco_antigo > oferta.preco);
@@ -87,7 +87,7 @@ export function formatarMensagemOferta(
   const blocoCupom = oferta.cupom ? `🏷️ Cupom: \`${oferta.cupom}\`` : "";
   const tituloLimpo = limparTituloOferta(oferta.titulo) || oferta.titulo;
   const nomeProdutoLimpo = limparTituloOferta(oferta.nome_produto || "") || tituloLimpo;
-  const linkLimpo = linkCurtoOferta(oferta);
+  const linkLimpo = extras?.link ?? linkCurtoOferta(oferta);
   const mapa: Record<string, string> = {
     "{{titulo}}": tituloLimpo,
     "{{nome_produto}}": nomeProdutoLimpo,

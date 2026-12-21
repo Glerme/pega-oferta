@@ -227,10 +227,8 @@ export function resetarContaLocal() {
  * seria descartado pelo navegador, entao so liga quando e HTTPS de verdade.
  */
 export function conexaoHttps(cab: { get(nome: string): string | null }): boolean {
-  const proto = (cab.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase();
-  if (proto) return proto === "https";
-  if ((cab.get("x-forwarded-ssl") || "").toLowerCase() === "on") return true;
-  return /^https:\/\//i.test(process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "");
+  if (/^https:\/\//i.test(process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "")) return true;
+  return process.env.PEGA_CONFIAR_PROXY === "1" && cab.get("x-forwarded-proto") === "https";
 }
 
 export async function definirSessaoCookie(userId: string) {

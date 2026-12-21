@@ -45,6 +45,7 @@ export interface GrupoAuto {
   /** 0 = sem teto. */
   preco_max: number;
   ativo: boolean;
+  dominio_links: string;
   ultimo_envio: string;
   criado_em: string;
 }
@@ -65,6 +66,7 @@ interface LinhaGrupo {
   preco_min: number;
   preco_max: number;
   ativo: number;
+  dominio_links: string;
   ultimo_envio: string;
   criado_em: string;
 }
@@ -111,6 +113,7 @@ export function getDbGrupos() {
     "ALTER TABLE grupos_auto ADD COLUMN palavras_incluir TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE grupos_auto ADD COLUMN palavras_excluir TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE grupos_auto ADD COLUMN categorias_ids TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE grupos_auto ADD COLUMN dominio_links TEXT NOT NULL DEFAULT ''",
   ]) {
     try {
       db.exec(sql);
@@ -320,6 +323,7 @@ function paraGrupo(l: LinhaGrupo): GrupoAuto {
     preco_min: Number(l.preco_min) || 0,
     preco_max: Number(l.preco_max) || 0,
     ativo: Boolean(l.ativo),
+    dominio_links: l.dominio_links || "",
     ultimo_envio: l.ultimo_envio || "",
     criado_em: l.criado_em,
   };
@@ -340,7 +344,7 @@ export function listarGrupos(): GrupoAuto[] {
   return (db.prepare("SELECT * FROM grupos_auto ORDER BY criado_em ASC").all() as unknown as LinhaGrupo[]).map(paraGrupo);
 }
 
-function grupoPorJid(jid: string): GrupoAuto | null {
+export function grupoPorJid(jid: string): GrupoAuto | null {
   const l = getDbGrupos().prepare("SELECT * FROM grupos_auto WHERE jid = ?").get(jid) as unknown as LinhaGrupo | undefined;
   return l ? paraGrupo(l) : null;
 }
@@ -377,6 +381,7 @@ export function atualizarGrupo(
       | "preco_min"
       | "preco_max"
       | "ativo"
+      | "dominio_links"
     >
   >,
   novaCategoria?: Omit<CategoriaGrupo, "id">
@@ -406,6 +411,7 @@ export function atualizarGrupo(
     lojas: parcial.lojas !== undefined ? parcial.lojas.filter((x) => ehLojaOficial(x)) : atual.lojas,
     preco_min: num(parcial.preco_min ?? atual.preco_min, atual.preco_min),
     preco_max: num(parcial.preco_max ?? atual.preco_max, atual.preco_max),
+    dominio_links: parcial.dominio_links ?? atual.dominio_links,
     ativo: parcial.ativo !== undefined ? parcial.ativo : atual.ativo,
   };
   db.exec("BEGIN IMMEDIATE");
@@ -419,7 +425,7 @@ export function atualizarGrupo(
     db.prepare(
       `UPDATE grupos_auto SET nome = ?, instancia = ?, nichos = ?, palavras_incluir = ?, palavras_excluir = ?,
          categorias_ids = ?, modo = ?, desconto_min = ?, por_ciclo = ?, intervalo_envio_min = ?, lojas = ?,
-         preco_min = ?, preco_max = ?, ativo = ? WHERE jid = ?`
+         preco_min = ?, preco_max = ?, ativo = ?, dominio_links = ? WHERE jid = ?`
     ).run(
       novo.nome,
       novo.instancia,
@@ -435,6 +441,7 @@ export function atualizarGrupo(
       novo.preco_min,
       novo.preco_max,
       Number(novo.ativo),
+      novo.dominio_links,
       jid
     );
     const mudouNicho = novo.nichos.join(",") !== atual.nichos.join(",");
