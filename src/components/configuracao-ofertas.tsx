@@ -11,7 +11,6 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const [palavras, setPalavras] = useState("");
   const [substituto, setSubstituto] = useState("");
-  const [bloquearSemImagem, setBloquearSemImagem] = useState(false);
   const [linkGrupo, setLinkGrupo] = useState("");
   const [hashtags, setHashtags] = useState("");
 
@@ -22,7 +21,6 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
       .then(({ config }) => {
         setPalavras(config.palavras_bloqueadas ?? "");
         setSubstituto(config.substituto_palavras ?? "");
-        setBloquearSemImagem(!!config.bloquear_sem_imagem);
         setLinkGrupo(config.link_grupo ?? "");
         setHashtags(config.hashtags_feed ?? "");
       })
@@ -41,7 +39,6 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
         body: JSON.stringify({
           palavras_bloqueadas: palavras,
           substituto_palavras: substituto,
-          bloquear_sem_imagem: bloquearSemImagem,
           link_grupo: linkGrupo,
           hashtags_feed: hashtags,
         }),
@@ -111,22 +108,6 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
         </p>
       </div>
 
-      <div>
-        <label htmlFor="cfg-sem-imagem" className="flex items-center gap-2.5 text-sm font-semibold text-tinta">
-          <input
-            id="cfg-sem-imagem"
-            type="checkbox"
-            checked={bloquearSemImagem}
-            onChange={(e) => setBloquearSemImagem(e.target.checked)}
-            aria-describedby="cfg-sem-imagem-ajuda"
-            className="h-4 w-4"
-          />
-          Bloquear envio de ofertas sem imagem
-        </label>
-        <p id="cfg-sem-imagem-ajuda" className={ajuda}>
-          Evita mensagens sem prévia no WhatsApp.
-        </p>
-      </div>
 
       <div>
         <label htmlFor="cfg-link-grupo" className={rotulo}>

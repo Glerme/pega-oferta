@@ -81,16 +81,16 @@ test("termo com $ é trocado literalmente", () => {
   assert.equal(aplicarPalavrasBloqueadas("Por R$ 50 hoje", "R$", "X"), "Por X 50 hoje");
 });
 
-test("trava sem imagem bloqueia com motivo só quando ligada e sem imagem", () => {
+test("trava sem imagem bloqueia sempre, com motivo, e deixa passar quem tem foto", () => {
   const oferta = { id: "of_teste", imagem_url: "" };
-  const r = checarImagemObrigatoria(oferta, "msg", true);
+  const r = checarImagemObrigatoria(oferta, "msg");
   assert.equal(r?.ok, false);
   assert.equal(r?.status, "bloqueado");
   assert.equal(r?.detalhe, MSG_OFERTA_SEM_IMAGEM);
   assert.equal(getDb().prepare("SELECT detalhe FROM envios WHERE oferta_id = 'of_teste' AND status = 'bloqueado'").get()?.detalhe, MSG_OFERTA_SEM_IMAGEM);
-  assert.equal(checarImagemObrigatoria({ id: "of_b", imagem_url: "   " }, "msg", true)?.status, "bloqueado");
-  assert.equal(checarImagemObrigatoria(oferta, "msg", false), null);
-  assert.equal(checarImagemObrigatoria({ id: "of_c", imagem_url: "https://x/y.jpg" }, "msg", true), null);
+  assert.equal(checarImagemObrigatoria({ id: "of_b", imagem_url: "   " }, "msg")?.status, "bloqueado");
+  assert.equal(checarImagemObrigatoria({ id: "of_d", imagem_url: "foto.jpg" }, "msg")?.status, "bloqueado");
+  assert.equal(checarImagemObrigatoria({ id: "of_c", imagem_url: "https://x/y.jpg" }, "msg"), null);
 });
 
 test("título do cartão de prévia do WhatsApp também passa pelo filtro", () => {

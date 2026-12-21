@@ -3,6 +3,7 @@ import { fetchSeguro } from "./rede-segura";
 import { getDbV3 } from "./db-v3";
 import { detectarLoja, USER_AGENT_MERCADOLIVRE } from "./afiliado";
 import { buscarImagemShopee } from "./shopee-api";
+import { buscarProdutoML } from "./mercadolivre-api";
 
 export interface MetadadosProduto {
   imagemUrl: string;
@@ -37,6 +38,12 @@ function tituloGenerico(titulo: string): boolean {
 export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProduto> {
   const meta = await extrairMetadadosHtml(urlStr);
   if (!meta.imagemUrl) meta.imagemUrl = await buscarImagemShopee(urlStr);
+  // Pagina do ML barrada pelo anti-robo: foto e titulo pela API oficial, pelo ID MLB do link
+  if ((!meta.imagemUrl || !meta.tituloPagina) && detectarLoja(urlStr) === "mercadolivre") {
+    const ml = await buscarProdutoML(urlStr);
+    meta.imagemUrl ||= ml.imagemUrl;
+    meta.tituloPagina ||= ml.titulo;
+  }
   return meta;
 }
 

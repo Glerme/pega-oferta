@@ -43,8 +43,8 @@ grupo.run("ninja", "Promo Ninja", "brinquedos", agora);
 grupo.run("outro", "Outro grupo", "", agora);
 grupo.run("automotivos", "Promo Ninja [Automotivos]", "auto", agora);
 const oferta = db.prepare(`
-  INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, desconto_pct, hash_dedup, criado_em)
-  VALUES (?, 'local', ?, ?, '', ?, ?, ?, ?, ?)
+  INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, desconto_pct, imagem_url, hash_dedup, criado_em)
+  VALUES (?, 'local', ?, ?, '', ?, ?, ?, 'https://m.media-amazon.com/images/I/foto.jpg', ?, ?)
 `);
 function inserir(id, titulo, { loja = "amazon", link = "https://www.amazon.com.br/dp/B000000001", preco = 100, desconto = 35 } = {}) {
   oferta.run(id, titulo, loja, link, preco, desconto, id, agora);
@@ -218,4 +218,31 @@ test("GET v1 exige credencial local, conserva a carga do WhatsApp e expõe filtr
   assert.equal(outraInstalacao.status, 401);
   assert.deepEqual(outraInstalacao.dados.grupos_configurados, []);
   assert.deepEqual(outraInstalacao.dados.categorias_personalizadas, []);
+});
+
+test("oferta sem foto não entra na fila, não é enviada nem se devolvida à mão, e volta quando ganha foto", async () => {
+  const { PATCH: editarOferta } = await import("../src/app/api/ofertas/[id]/route.ts");
+  inserir("barbie-sem-foto", "Boneca Barbie Dreamhouse");
+  db.prepare("UPDATE ofertas SET imagem_url = '' WHERE id = 'barbie-sem-foto'").run();
+  triarGrupo("ninja");
+  assert.deepEqual({ ...estado("ninja", "barbie-sem-foto") }, { status: "descartada", motivo: "Sem foto", manual: 0 });
+
+  moverNaEsteira("ninja", "barbie-sem-foto", "fila");
+  chamadas = [];
+  const r = await enviarDoGrupo("ninja", { ofertaId: "barbie-sem-foto" });
+  assert.equal(r.enviadas, 0);
+  assert.equal(estado("ninja", "barbie-sem-foto").status, "descartada");
+  assert.equal(estado("ninja", "barbie-sem-foto").motivo, "Sem foto");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM envios WHERE oferta_id = 'barbie-sem-foto' AND status = 'bloqueado'").get().n, 1);
+  assert.deepEqual(chamadas, []);
+
+  // Descarte automatico (manual = 0) e reavaliado quando a oferta ganha foto
+  db.prepare("UPDATE grupo_esteira SET manual = 0 WHERE oferta_id = 'barbie-sem-foto'").run();
+  const resposta = await editarOferta(
+    new Request("http://127.0.0.1/api/ofertas/barbie-sem-foto", { method: "PATCH", body: JSON.stringify({ imagem_url: "https://m.media-amazon.com/images/I/barbie.jpg" }) }),
+    { params: Promise.resolve({ id: "barbie-sem-foto" }) }
+  );
+  assert.equal(resposta.status, 200);
+  triarGrupo("ninja");
+  assert.equal(estado("ninja", "barbie-sem-foto").status, "fila");
 });
