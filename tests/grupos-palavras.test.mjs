@@ -16,6 +16,7 @@ const { dispararOfertaEmGrupos } = await import("../src/lib/disparador.ts");
 const { criarTokenApi } = await import("../src/lib/api-tokens.ts");
 const { salvarConfigAutomacao } = await import("../src/lib/db-v4.ts");
 const { listarGrupos, moverNaEsteira, triarGrupo, enviarDoGrupo } = await import("../src/lib/grupos.ts");
+const { classificarNichos } = await import("../src/lib/nichos.ts");
 const { GET: painel, PATCH } = await import("../src/app/api/grupos/route.ts");
 const { GET: apiV1 } = await import("../src/app/api/v1/grupos/route.ts");
 
@@ -32,11 +33,14 @@ db.exec(`
     manual INTEGER NOT NULL DEFAULT 0, criado_em TEXT NOT NULL, atualizado_em TEXT NOT NULL, PRIMARY KEY (jid, oferta_id)
   );
   INSERT INTO configuracoes (chave, valor) VALUES ('esteira_regra_link_v2', 'true');
+  ALTER TABLE ofertas ADD COLUMN nichos TEXT;
+  ALTER TABLE fontes ADD COLUMN nicho TEXT NOT NULL DEFAULT '';
 `);
 const grupo = db.prepare("INSERT INTO grupos_auto (jid, nome, nichos, instancia, criado_em) VALUES (?, ?, ?, 'principal', ?)");
 grupo.run("pokemon", "Grama Alta • Ofertas Pokémon", "", agora);
 grupo.run("ninja", "Promo Ninja", "brinquedos", agora);
 grupo.run("outro", "Outro grupo", "", agora);
+grupo.run("automotivos", "Promo Ninja [Automotivos]", "auto", agora);
 const oferta = db.prepare(`
   INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, desconto_pct, hash_dedup, criado_em)
   VALUES (?, 'local', ?, ?, '', ?, ?, ?, ?, ?)
@@ -46,6 +50,12 @@ function inserir(id, titulo, { loja = "amazon", link = "https://www.amazon.com.b
 }
 const fixtures = JSON.parse(fs.readFileSync(new URL("./fixtures/grupos-palavras.json", import.meta.url)));
 for (const { id, titulo } of fixtures) inserir(id, titulo);
+const carrosMotos = JSON.parse(fs.readFileSync(new URL("./fixtures/grupos-carro-moto.json", import.meta.url)));
+for (const { id, titulo } of carrosMotos) inserir(id, titulo);
+db.prepare("UPDATE ofertas SET nichos = 'celulares,auto' WHERE id = 'moto-g17'").run();
+db.prepare("INSERT INTO fontes (id, nome, tipo, marca_id, criado_em, nicho) VALUES ('fonte-auto', 'Auto local', 'rss', 'local', ?, 'auto')")
+  .run(agora);
+db.prepare("UPDATE ofertas SET fonte_id = 'fonte-auto' WHERE id = 'moto-g17-sem-marca'").run();
 inserir("pc", "PC Gámer");
 inserir("pc-bloqueado", "PC Gamer recondicionado");
 inserir("pcx", "PCX básico");
@@ -56,6 +66,8 @@ inserir("desconto", "PC Gamer promoção", { desconto: 5 });
 inserir("shopee", "PC Gamer Shopee", { loja: "shopee", link: "https://shopee.com.br/produto" });
 inserir("sem-link", "PC Gamer sem link", { link: "https://loja.invalid/produto" });
 db.prepare("INSERT INTO grupo_esteira (jid, oferta_id, status, criado_em, atualizado_em) VALUES ('pokemon','magic','fila',?,?)")
+  .run(agora, agora);
+db.prepare("INSERT INTO grupo_esteira (jid, oferta_id, status, criado_em, atualizado_em) VALUES ('automotivos','moto-g17','fila',?,?)")
   .run(agora, agora);
 salvarConfigAutomacao({ ativo: false, coletar_rss: false });
 function estado(jid, id) {
@@ -96,6 +108,18 @@ test("migra grupos antigos e refaz a fila Pokémon com tema obrigatório no tít
   moverNaEsteira("pokemon", "magic", "fila");
   assert.deepEqual(await enviarDoGrupo("pokemon", { ofertaId: "magic" }), { enviadas: 0, detalhe: "Sem tema Pokémon" });
   assert.deepEqual(chamadas, []);
+});
+
+test("Carro & Moto reclassifica um Moto G17 persistido e impede que uma fonte automotiva reaplique o nicho", () => {
+  triarGrupo("automotivos");
+  for (const { id, titulo, automotivo } of carrosMotos) {
+    assert.equal(classificarNichos(titulo).includes("auto"), automotivo, titulo);
+    assert.equal(estado("automotivos", id).status, automotivo ? "fila" : "descartada", titulo);
+  }
+  assert.equal(estado("automotivos", "moto-g17").motivo, "Fora do nicho do grupo");
+  assert.equal(db.prepare("SELECT nichos FROM ofertas WHERE id = 'moto-g17'").get().nichos, "celulares");
+  assert.equal(db.prepare("SELECT nichos FROM ofertas WHERE id = 'moto-g17-sem-marca'").get().nichos, "celulares");
+  assert.equal(db.prepare("SELECT valor FROM configuracoes WHERE chave = 'nichos_carro_moto_v3'").get().valor, "true");
 });
 
 test("filtros reais compõem categoria ou nicho com inclusão, exclusão e condições comerciais", async () => {

@@ -2,7 +2,7 @@ import { gerarId, getConfigOperacao, expirarOfertasAntigas } from "./db";
 import { getDbV4, salvarConfigAutomacao } from "./db-v4";
 import {
   FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
-  ehGrupoGramaAltaPokemon, lerListaNichos, lerPalavrasNicho, MOTIVO_TEMA_POKEMON, temTemaPokemon,
+  ehGrupoGramaAltaPokemon, excluiCarroMoto, lerListaNichos, lerPalavrasNicho, MOTIVO_TEMA_POKEMON, temTemaPokemon,
 } from "./nichos";
 import { dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MSG_OFERTA_SEM_IMAGEM } from "./disparador";
 import { notaOferta, type DadosNota } from "./nota-oferta";
@@ -148,10 +148,38 @@ export function getDbGrupos() {
     }
     db.prepare("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES (?, 'true')").run(chavePokemon);
   }
+  corrigirNichosCarroMotoUmaVez(db);
   pronto = true;
   ligarFontesDeNichoUmaVez(db);
   reclassificarNichosNovosUmaVez(db);
   return db;
+}
+
+function corrigirNichosCarroMotoUmaVez(db: ReturnType<typeof getDbV4>) {
+  const chave = "nichos_carro_moto_v3";
+  if (db.prepare("SELECT 1 FROM configuracoes WHERE chave = ?").get(chave)) return;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const classificadas = db.prepare(
+      "SELECT id, titulo, nichos FROM ofertas WHERE instr(',' || nichos || ',', ',auto,') > 0"
+    ).all() as Array<{ id: string; titulo: string; nichos: string }>;
+    const corrigir = db.prepare("UPDATE ofertas SET nichos = ? WHERE id = ?");
+    const retirarDaTriagem = db.prepare(
+      `DELETE FROM grupo_esteira
+       WHERE oferta_id = ? AND status IN ('fila', 'descartada') AND manual = 0
+         AND jid IN (SELECT jid FROM grupos_auto WHERE instr(',' || nichos || ',', ',auto,') > 0)`
+    );
+    for (const oferta of classificadas) {
+      if (!excluiCarroMoto(compararPalavrasNicho(oferta.titulo))) continue;
+      corrigir.run(oferta.nichos.split(",").filter((id) => id !== "auto").join(","), oferta.id);
+      retirarDaTriagem.run(oferta.id);
+    }
+    db.prepare("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES (?, 'true')").run(chave);
+    db.exec("COMMIT");
+  } catch (erro) {
+    db.exec("ROLLBACK");
+    throw erro;
+  }
 }
 
 /**
@@ -452,9 +480,7 @@ export function classificarOfertasPendentes(): number {
     .all() as Array<{ id: string; titulo: string; nicho_fonte: string }>;
   const upd = db.prepare("UPDATE ofertas SET nichos = ? WHERE id = ?");
   for (const p of pendentes) {
-    const nichos = new Set(classificarNichos(p.titulo));
-    if (p.nicho_fonte) nichos.add(p.nicho_fonte);
-    upd.run(Array.from(nichos).join(","), p.id);
+    upd.run(classificarNichos(p.titulo, p.nicho_fonte).join(","), p.id);
   }
   return pendentes.length;
 }

@@ -1,0 +1,10 @@
+[
+  { "id": "moto-g17", "titulo": "Smartphone Motorola Moto G17 4G - 128GB", "automotivo": false },
+  { "id": "moto-g17-sem-marca", "titulo": "Moto G17 4G 128GB", "automotivo": false },
+  { "id": "motorola", "titulo": "Motorola 128GB", "automotivo": false },
+  { "id": "headset-moto", "titulo": "Headset Bluetooth Moto", "automotivo": false },
+  { "id": "moto", "titulo": "Moto Honda CG 160", "automotivo": true },
+  { "id": "moto-guzzi", "titulo": "Moto Guzzi V7", "automotivo": true },
+  { "id": "capacete", "titulo": "Capacete de moto", "automotivo": true },
+  { "id": "suporte", "titulo": "Suporte de celular para carro", "automotivo": true }
+]
