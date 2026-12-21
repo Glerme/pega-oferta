@@ -1,10 +1,10 @@
 # Domínios dos links de grupos
 
-O painel e a gestão dos domínios usam a URL HTTPS em `NEXT_PUBLIC_APP_URL`, por exemplo `https://ofertas.glerme.com`. Essa URL também é o endereço padrão dos links de grupo. Painel, grupos, histórico e cliques usam o mesmo serviço e o mesmo SQLite. O endereço global de Rastreamento continua disponível para os fluxos legados de link próprio e bio.
+O painel e a gestão dos domínios usam a URL HTTPS em `NEXT_PUBLIC_APP_URL`, por exemplo `https://painel.exemplo.com.br`. Essa URL também é o endereço padrão dos links de grupo. Painel, grupos, histórico e cliques usam o mesmo serviço e o mesmo SQLite. O endereço global de Rastreamento continua disponível para os fluxos legados de link próprio e bio.
 
 ## Configurar um grupo
 
-1. Em **Configurações → Domínios**, adicione o domínio ou subdomínio que você controla. Exemplos de formato são `achadoninja.com.br` e `gramaalta.com.br`.
+1. Em **Configurações → Domínios**, adicione o domínio ou subdomínio que você controla. Exemplos de formato são `meudominio.com.br` e `links.meudominio.com.br`.
 2. Publique o TXT mostrado no painel. Alguns provedores pedem apenas `_pega-oferta` no campo de nome do registro se você já estiver na zona do domínio. Mantenha esse TXT para as próximas verificações.
 3. Aponte o domínio para o proxy que já atende o painel. Use CNAME para o host do painel quando o seu provedor permitir. No domínio raiz, use A e, se o proxy também atender IPv6, AAAA com os IPs públicos do proxy, ou use ALIAS/flattening oferecido pelo DNS.
 4. Configure o host no proxy e assegure que ele sirva o certificado HTTPS do domínio. Clique em **Verificar agora**. A checagem confirma o TXT, verifica todos os endereços A/AAAA anunciados e exige resposta HTTPS deste serviço em cada um deles. O proxy emite e renova o certificado.
@@ -17,6 +17,14 @@ O domínio padrão é usado se a seleção estiver vazia, pausada ou indisponív
 ## Domínio no EasyPanel (instalação com Traefik)
 
 O proxy desta instalação é o Traefik do EasyPanel, que gera as rotas a partir de **Domínios** do serviço `apps_pega-oferta`. Por cada domínio de grupo: **Adicionar domínio** com o host, HTTPS ligado, caminho (Path) `/l/` e porta `3000`. O caminho vira `Host(...) && PathPrefix("/l/")`; a aplicação ainda recusa qualquer rota além de `/l/verificar` e `/l/<7 caracteres>` (GET/HEAD) nesses hosts. Nada muda no Traefik fora do que o EasyPanel gera. O mesmo guia aparece em **Configurações → Domínios**.
+
+## Registro.br
+
+1. No registro.br, abra o domínio e vá em **DNS → Editar zona**. Se pedir, ative o DNS do Registro.br (modo avançado); pode levar algumas horas. Se o domínio usa outros servidores DNS (por exemplo, Cloudflare), crie os registros lá.
+2. **Nova entrada TXT**: Nome `_pega-oferta`, valor igual ao TXT mostrado na tela (`pega-oferta=...`). O Registro.br completa o domínio sozinho; não escreva o domínio no Nome.
+3. **Domínio raiz** (`meudominio.com.br`): entrada **A** com o Nome em branco e o IP do servidor (ex.: `203.0.113.10`). O Registro.br não aceita CNAME no raiz.
+4. **Subdomínio** (`links.meudominio.com.br`): entrada **CNAME** com Nome `links` apontando para o host do painel (ex.: `painel.exemplo.com.br`). O `www` é opcional, também por CNAME.
+5. Salve, espere a propagação (minutos a horas), cadastre o domínio no proxy/EasyPanel e clique em **Verificar agora**.
 
 ## Proxy e HTTPS
 
@@ -40,11 +48,11 @@ Exemplo de configuração Caddy para uma VPS. Faça o bloco de sites corresponde
 	}
 }
 
-ofertas.glerme.com {
+painel.exemplo.com.br {
 	import pega_origem
 }
 
-achadoninja.com.br, gramaalta.com.br {
+meudominio.com.br, links.meudominio.com.br {
 	@links {
 		method GET HEAD
 		path_regexp links ^/l/(verificar|[A-Za-z0-9]{7})$

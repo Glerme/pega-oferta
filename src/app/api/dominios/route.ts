@@ -23,7 +23,7 @@ const acaoDominio = z.object({
 export async function POST(req: Request) {
   const dados = acaoDominio.safeParse(await req.json().catch(() => null));
   if (!dados.success) {
-    return NextResponse.json({ erro: "Informe um domínio público, como achadoninja.com.br." }, { status: 400 });
+    return NextResponse.json({ erro: "Informe um domínio público, como meudominio.com.br." }, { status: 400 });
   }
   const { acao, host } = dados.data;
 
