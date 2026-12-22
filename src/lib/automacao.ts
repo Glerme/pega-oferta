@@ -3,6 +3,7 @@ import { getDbV4, getConfigAutomacao, registrarLogAutomacao, type MonitorPreco }
 import { registrarPrecoHistorico } from "./db-v3";
 import { coletarFonteRss } from "./coletor";
 import { dispararOferta, MSG_OFERTA_SEM_IMAGEM } from "./disparador";
+import { MOTIVOS_DE_LINK } from "./motivos-link";
 import { triarTodos } from "./grupos";
 import { extrairMetadadosUrl } from "./scraper-og";
 import { converterLinkAfiliado, detectarLoja, extrairHashDedup } from "./afiliado";
@@ -178,7 +179,7 @@ export async function executarCicloAutomacao(forcar = false) {
       }
       // Pendencias da oferta voltam para revisao sem travar as outras.
       if (
-        (r.status === "erro" && /link oficial|SUA tag/i.test(r.detalhe)) ||
+        (r.status === "erro" && MOTIVOS_DE_LINK.includes(r.detalhe)) ||
         (r.status === "bloqueado" && r.detalhe === MSG_OFERTA_SEM_IMAGEM)
       ) {
         db.prepare("UPDATE ofertas SET status = 'nova' WHERE id = ?").run(o.id);

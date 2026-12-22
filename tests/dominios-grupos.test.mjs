@@ -14,7 +14,7 @@ process.env.PEGA_DADOS_DIR = pasta;
 process.env.NEXT_PUBLIC_APP_URL = "https://ofertas.pega.test";
 await registrar();
 
-const { getDb, salvarConfigOperacao } = await import("../src/lib/db.ts");
+const { getDb, migrarOfertasLegado, salvarConfigOperacao } = await import("../src/lib/db.ts");
 const { cadastrarDominio, listarDominios, origemDosLinksDoGrupo, pausarDominio } = await import("../src/lib/dominios.ts");
 const { provaDns, verificarDominio } = await import("../src/lib/verificar-dominio.ts");
 const { adicionarGrupo, atualizarGrupo, rodadaDeEnvios } = await import("../src/lib/grupos.ts");
@@ -25,6 +25,7 @@ const { middleware } = await import("../src/middleware.ts");
 const { NextRequest } = await import("next/server.js");
 const atalhos = await import("../src/app/l/[codigo]/route.ts");
 const antigos = await import("../src/app/ir/[id]/route.ts");
+const { PATCH: editarOferta } = await import("../src/app/api/ofertas/[id]/route.ts");
 
 const db = getDb();
 after(() => {
@@ -191,18 +192,85 @@ test("piloto e manual enviam códigos por grupo, preservam etiqueta e contam cli
   assert.match(legado.mensagem, new RegExp(`https://${principal}/l/${codigos[0]}`));
 });
 
-test("links antigos mantêm destino e histórico e rejeitam destino externo fora das lojas", async () => {
+test("links antigos mantêm destino e histórico, inclusive ML .com/sec e lojas fora da lista", async () => {
   artigo("antigo", linkML, "mercadolivre");
   const res = await antigos.GET(req(principal, "/ir/antigo"), { params: Promise.resolve({ id: "antigo" }) });
   assert.equal(res.headers.get("location"), linkML);
   assert.equal(db.prepare("SELECT cliques FROM ofertas WHERE id = 'antigo'").get().cliques, 1);
-  artigo("externo", "https://externo.pega.test/", "outra");
-  const bloqueado = await antigos.GET(req(principal, "/ir/externo"), { params: Promise.resolve({ id: "externo" }) });
-  assert.equal(bloqueado.headers.get("location"), "/vitrine");
-  const codigo = codigoPara("externo", grupos[0], "https://externo.pega.test/");
-  assert.equal((await abrir(principal, codigo)).status, 404);
+  const historicos = { sec: "https://mercadolivre.com/sec/2abcDEF", loja: "https://externo.pega.test/p?x=1" };
+  artigo("loja", historicos.loja, "outra");
+  // Simula o banco anterior à política: a migração marca as linhas que já existem, uma vez só.
+  db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = '__migrado'").run();
+  migrarOfertasLegado(db);
+  artigo("nova-loja", historicos.loja, "outra");
+  migrarOfertasLegado(db);
+  const marcas = () => db.prepare("SELECT COUNT(*) n FROM ofertas_legado WHERE oferta_id IN ('loja', 'nova-loja')").get().n;
+  assert.equal(marcas(), 1, "migração idempotente: oferta criada depois não vira legado");
+  const novaLoja = await antigos.GET(req(principal, "/ir/nova-loja"), { params: Promise.resolve({ id: "nova-loja" }) });
+  assert.equal(novaLoja.headers.get("location"), "/vitrine");
+  assert.equal(db.prepare("SELECT cliques FROM ofertas WHERE id = 'nova-loja'").get().cliques, 0);
+  for (const [id, url] of Object.entries(historicos)) {
+    if (id !== "loja") artigo(id, url, "outra");
+    const r = await antigos.GET(req(principal, `/ir/${id}`), { params: Promise.resolve({ id }) });
+    assert.equal(r.headers.get("location"), url);
+    assert.equal(db.prepare("SELECT cliques FROM ofertas WHERE id = ?").get(id).cliques, 1);
+    const cod = `Hist${id}`.slice(0, 7).padEnd(7, "0");
+    db.prepare("INSERT INTO links_curtos (codigo, oferta_id, jid, url, criado_em) VALUES (?, ?, ?, ?, ?)")
+      .run(cod, id, grupos[0], url, new Date().toISOString());
+    assert.equal((await abrir(principal, cod)).headers.get("location"), url);
+  }
+  const editar = (id, corpo) => editarOferta(new Request(`http://${principal}/api/ofertas/${id}`, { method: "PATCH", body: JSON.stringify(corpo) }), { params: Promise.resolve({ id }) });
+  assert.equal((await editar("loja", { url_afiliado: "https://outro.pega.test/x" })).status, 400);
+  assert.equal((await editar("loja", { url_afiliado: historicos.loja })).status, 200);
+  assert.equal((await editar("loja", { url_afiliado: "https://www.amazon.com.br/dp/B000000001?tag=pega-20" })).status, 200);
+  assert.equal((await editar("loja", { url_afiliado: historicos.loja })).status, 400, "voltar ao destino antigo é troca de destino");
+  db.prepare("UPDATE ofertas SET url_afiliado = ? WHERE id = 'loja'").run(historicos.loja);
+  const trocado = await antigos.GET(req(principal, "/ir/loja"), { params: Promise.resolve({ id: "loja" }) });
+  assert.equal(trocado.headers.get("location"), "/vitrine", "destino trocado perde o legado");
+  for (const [i, perigoso] of ["javascript:alert(1)", "data:text/html,x", "https://u:p@externo.pega.test/", "http://127.0.0.1/", "http://localhost/", "http://[::1]/", "https://interno/", "https://x.internal/", "ftp://externo.pega.test/"].entries()) {
+    const id = `ruim${i}`;
+    artigo(id, perigoso, "outra");
+    const r = await antigos.GET(req(principal, `/ir/${id}`), { params: Promise.resolve({ id }) });
+    assert.equal(r.headers.get("location"), "/vitrine", perigoso);
+    assert.equal(db.prepare("SELECT cliques FROM ofertas WHERE id = ?").get(id).cliques, 0);
+    const cod = `Ruim${i}`.padEnd(7, "0");
+    db.prepare("INSERT INTO links_curtos (codigo, oferta_id, jid, url, criado_em) VALUES (?, ?, ?, ?, ?)")
+      .run(cod, id, grupos[0], perigoso, new Date().toISOString());
+    assert.equal((await abrir(principal, cod)).status, 404, perigoso);
+  }
   const legado = "Histor1";
   db.prepare("INSERT INTO links_curtos (codigo, oferta_id, jid, url, criado_em) VALUES (?, ?, ?, ?, ?)")
     .run(legado, "oferta-antiga", grupos[0], linkML, new Date().toISOString());
   assert.equal((await abrir(principal, legado)).headers.get("location"), linkML);
+});
+
+test("visitantes únicos: sem PEGA_CONFIAR_PROXY o IP do cabeçalho é ignorado; com ele, distingue visitantes", async () => {
+  const contar = (cod) => db.prepare("SELECT COUNT(*) n, SUM(unico) u FROM cliques WHERE codigo = ?").get(cod);
+  const abrirCom = (cod, ip) => atalhos.GET(req(principal, `/l/${cod}`, { "x-real-ip": ip }), { params: Promise.resolve({ codigo: cod }) });
+  const inserir = (cod) => db.prepare("INSERT INTO links_curtos (codigo, oferta_id, jid, url, criado_em) VALUES (?, ?, ?, ?, ?)")
+    .run(cod, `o-${cod}`, grupos[0], linkML, new Date().toISOString());
+  const anterior = process.env.PEGA_CONFIAR_PROXY;
+  try {
+    delete process.env.PEGA_CONFIAR_PROXY;
+    inserir("SemPrx1");
+    await abrirCom("SemPrx1", "198.51.100.1");
+    await abrirCom("SemPrx1", "198.51.100.2");
+    assert.equal(contar("SemPrx1").n, 1);
+    process.env.PEGA_CONFIAR_PROXY = "1";
+    inserir("ComPrx1");
+    await abrirCom("ComPrx1", "198.51.100.1");
+    await abrirCom("ComPrx1", "198.51.100.2");
+    assert.deepEqual({ ...contar("ComPrx1") }, { n: 2, u: 2 });
+  } finally {
+    if (anterior === undefined) delete process.env.PEGA_CONFIAR_PROXY; else process.env.PEGA_CONFIAR_PROXY = anterior;
+  }
+});
+
+test("sonda HTTP no loopback: só com o Host do painel em /l/ping; loopback puro e host de grupo seguem bloqueados", async () => {
+  assert.equal(middleware(req(principal, "/l/ping")).status, 200);
+  assert.equal(await (await atalhos.GET(req(principal, "/l/ping"), { params: Promise.resolve({ codigo: "ping" }) })).text(), "pega-ok");
+  assert.equal(middleware(req("127.0.0.1:3000", "/l/ping")).status, 403);
+  assert.equal(middleware(req("host-qualquer.exemplo.net", "/l/ping")).status, 403);
+  assert.equal(middleware(req(marca1, "/l/ping")).status, 403);
+  assert.equal(middleware(req(marca1, "/api/dominios")).status, 403);
 });

@@ -12,6 +12,8 @@ import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { linkDoDestino } from "./rastreio";
 import { origemDosLinksDoGrupo } from "./dominios";
 import { grupoPorJid } from "./grupos";
+import { MSG_LINK_AGREGADOR, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG, MSG_SEM_SUA_TAG } from "./motivos-link";
+export { MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG } from "./motivos-link";
 import { EnderecoBloqueado, fetchConexao } from "./rede-segura";
 import { lerTagMercadoLivre, linkComTagDoUsuario, linkDeLojaOficial, listaDeOutroPerfil } from "./afiliado";
 import { credenciaisShopee } from "./shopee-api";
@@ -33,15 +35,6 @@ export function linkDeAgregador(url: string | null | undefined, tagMercadoLivre?
   return !linkDeLojaOficial(url, tagMercadoLivre);
 }
 
-const MSG_SEM_SUA_TAG =
-  "O link dessa oferta nao tem a SUA tag de afiliado (ou e um link curto gerado por outra pessoa). Ela foi bloqueada para nao postar sem a sua comissao. Confira suas tags em Afiliados.";
-
-/** Lista /social/ do Mercado Livre que nao e do dono: bloqueada em todo envio, e a esteira mostra o mesmo texto. */
-export const MSG_LISTA_OUTRO_PERFIL =
-  "Esta oferta aponta para uma lista do Mercado Livre de outro perfil e não foi enviada. Troque o link pelo de uma lista do seu próprio perfil (o mesmo usuário da sua tag de afiliado do Mercado Livre).";
-export const MSG_LISTA_SEM_TAG =
-  "Esta oferta aponta para uma lista do Mercado Livre e não foi enviada, porque falta a tag completa do Mercado Livre (usuário e ID) para conferir se a lista é sua. Configure a tag em Afiliados e use o link de uma lista do seu próprio perfil.";
-
 /** Texto de bloqueio da lista social (ou null se o link nao e lista ou e lista do dono). */
 export function motivoListaSocial(url: string | null | undefined, marca: Pick<Marca, "mercadolivre_tag"> | undefined): string | null {
   const tag = marca?.mercadolivre_tag;
@@ -62,8 +55,6 @@ export function motivoBloqueioLink(oferta: Oferta, marca: Marca | undefined): st
   return comTag ? null : MSG_SEM_SUA_TAG;
 }
 
-const MSG_LINK_AGREGADOR =
-  "Essa oferta nao tem link oficial de loja (Amazon, Mercado Livre, Shopee ou AliExpress). Ela foi bloqueada para nao postar link sem a sua comissao.";
 
 /** Texto padrao de quando o modo teste segura um envio. */
 export const MSG_MODO_TESTE = "Modo teste ativo: nada foi enviado de verdade (registrado como simulado).";

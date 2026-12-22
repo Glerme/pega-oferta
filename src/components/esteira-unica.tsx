@@ -1,5 +1,6 @@
 "use client";
 
+import { motivoPedeNovoLink } from "@/lib/motivos-link";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -327,7 +328,7 @@ export function EsteiraUnica(props: {
                               ) : null}
                               {c.motivo || "Não combinou"}
                             </p>
-                            {c.motivo !== "Sem link oficial de loja" && !/^Esta oferta aponta para uma lista do Mercado Livre/.test(c.motivo) && (
+                            {!motivoPedeNovoLink(c.motivo) && (
                               <button
                                 type="button"
                                 disabled={ocupado !== null}

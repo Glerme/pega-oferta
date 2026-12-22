@@ -6,6 +6,7 @@ import { reavaliarLink, reavaliarSemFoto } from "@/lib/grupos";
 import { linkAfiliadoEditado } from "@/lib/afiliado";
 import type { Marca } from "@/lib/db";
 import { temFoto } from "@/lib/disparador";
+import { destinoAfiliadoValido } from "@/lib/destino-link";
 
 const urlHttp = (campo: string, genero = "inválido") => z.string({
   invalid_type_error: `${campo} deve ser um texto.`,
@@ -50,6 +51,10 @@ export async function PATCH(
     const marca = db.prepare("SELECT * FROM marcas WHERE id = ?").get(existente.marca_id) as Marca | undefined;
     const r = marca ? await linkAfiliadoEditado(validacao.data.url_afiliado, marca) : { ok: true as const, url: validacao.data.url_afiliado };
     if (!r.ok) return NextResponse.json({ erro: r.erro }, { status: 502 });
+    // Só depois da expansão vale a regra estrita; lista /social/ de outro perfil passa (e fica retida com motivo).
+    if (!destinoAfiliadoValido(r.url)) {
+      return NextResponse.json({ erro: "Link de afiliado deve ser de uma loja ou afiliado reconhecido." }, { status: 400 });
+    }
     validacao.data.url_afiliado = r.url;
     linkMudou = true;
   }
@@ -57,6 +62,7 @@ export async function PATCH(
   if (campos.length) {
     const set = campos.map(([campo]) => `${campo} = ?`).join(", ");
     db.prepare(`UPDATE ofertas SET ${set} WHERE id = ?`).run(...campos.map(([, valor]) => valor), id);
+    if (linkMudou) db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = ?").run(id);
     if (temFoto(validacao.data.imagem_url)) reavaliarSemFoto(id);
     if (linkMudou) reavaliarLink(id);
   }

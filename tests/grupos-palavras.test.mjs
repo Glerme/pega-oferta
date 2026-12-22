@@ -13,6 +13,7 @@ await registrar();
 
 const { getDb } = await import("../src/lib/db.ts");
 const { dispararOfertaEmGrupos } = await import("../src/lib/disparador.ts");
+const { MSG_LINK_AGREGADOR } = await import("../src/lib/motivos-link.ts");
 const { criarTokenApi } = await import("../src/lib/api-tokens.ts");
 const { salvarConfigAutomacao } = await import("../src/lib/db-v4.ts");
 const { listarGrupos, moverNaEsteira, triarGrupo, enviarDoGrupo } = await import("../src/lib/grupos.ts");
@@ -145,7 +146,7 @@ test("filtros reais compõem categoria ou nicho com inclusão, exclusão e condi
   for (const [id, motivo] of [
     ["pc-bloqueado", "Palavra excluída pelo grupo"], ["pcx", "Fora do nicho do grupo"],
     ["caro", "Acima de R$ 150"], ["barato", "Abaixo de R$ 50"], ["desconto", "Desconto 5% (mínimo 20%)"],
-    ["shopee", "Shopee desmarcada no grupo"], ["sem-link", "Sem link oficial de loja"],
+    ["shopee", "Shopee desmarcada no grupo"], ["sem-link", MSG_LINK_AGREGADOR],
   ]) assert.equal(estado("outro", id).motivo, motivo, id);
   assert.equal(estado("outro", "barbie").manual, 1);
   assert.equal(estado("outro", "magic").status, "enviada");
