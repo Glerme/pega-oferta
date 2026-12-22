@@ -1,5 +1,6 @@
 import {
   converterLinkAfiliado,
+  ehListaSocialML,
   detectarLoja,
   expandirLink,
   extrairHashDedup,
@@ -39,6 +40,11 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
   const hostPermitido = (u: URL) => /(^|\.)mercadolivre\.com\.br$/i.test(u.hostname);
   if (!/^\/social\//i.test(url.pathname)) return vazio(urlStr, true);
   if (!hostPermitido(url)) return vazio(urlStr, false);
+  // Lista social nao vira produto: segue como lista (do dono recebe a tag dele; de outro perfil fica retida).
+  if (ehListaSocialML(urlStr)) {
+    for (const p of [...url.searchParams.keys()]) if (p.startsWith("matt_")) url.searchParams.delete(p);
+    return vazio(url.toString(), false);
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const controller = new AbortController();
@@ -279,7 +285,7 @@ export async function parsearTextoOferta(
   const linhaProduto = primeiraLinha && tituloCandidatoProduto(primeiraLinha) ? primeiraLinha : "";
   const nome_produto = (limparTituloOferta(meta.tituloPagina) || linhaProduto || "").slice(0, 140);
 
-  const conv = urlExpandida && social.valido
+  const conv = urlExpandida && (social.valido || ehListaSocialML(urlExpandida))
     ? await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida)
     : urlExpandida ? { urlAfiliado: urlExpandida, loja: detectarLoja(urlExpandida), convertido: false }
     : { urlAfiliado: "", loja: "outra" as LojaDetectada, convertido: false };

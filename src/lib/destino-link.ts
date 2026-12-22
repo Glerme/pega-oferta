@@ -1,4 +1,4 @@
-import { linkDeLojaOficial } from "./afiliado";
+import { ehVitrineML, linkDeLojaOficial } from "./afiliado";
 
 function urlLoja(valor: string): URL | null {
   try {
@@ -21,5 +21,6 @@ export function destinoAfiliadoValido(valor: string): boolean {
   }
   if (linkDeLojaOficial(url.href)) return true;
   return /^(?:amzn\.to|amzn\.com|a\.co|shope\.ee|shp\.ee|meli\.la|(?:www\.)?awin1\.com|tidd\.ly)$/.test(hostname) ||
-    (/^(?:www\.)?mercadolivre\.com\.br$/.test(hostname) && /^\/(?:sec|social)\//.test(pathname));
+    (/^(?:www\.)?mercadolivre\.com\.br$/.test(hostname) && /^\/sec\//.test(pathname)) ||
+    ehVitrineML(url.href); // links ja publicados com /social/ continuam redirecionando
 }

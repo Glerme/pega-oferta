@@ -11,7 +11,7 @@ import { diaBrasil, escolherTema } from "./arte-temas";
 import { canaisFeedBuffer, PREFIXO_BUFFER, publicarFeedNoBuffer, type EnvioFeed } from "./buffer";
 import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { legendaCarrossel, legendaPost } from "./legenda-feed";
-import { inicioDoDiaISO, MSG_MODO_TESTE } from "./disparador";
+import { inicioDoDiaISO, motivoListaSocial, MSG_MODO_TESTE } from "./disparador";
 import { notaOferta } from "./nota-oferta";
 
 /** Limite de legenda do Instagram. */
@@ -106,6 +106,13 @@ export async function mandarFeed(p: {
   const legenda = filtro()(p.legenda.trim());
   const motivo = conferirLegenda(legenda);
   if (motivo) return { ok: false, detalhe: motivo };
+
+  // Feed nao leva o link, mas a /bio leva: lista de outro perfil do ML nunca entra
+  for (const x of r.ofertas) {
+    const marca = getDb().prepare("SELECT mercadolivre_tag FROM marcas WHERE id = ?").get(x.marca_id) as { mercadolivre_tag: string } | undefined;
+    const bloqueio = motivoListaSocial(x.url_afiliado, marca);
+    if (bloqueio) return { ok: false, detalhe: bloqueio };
+  }
 
   const o = r.ofertas[0];
   const titulo = p.titulo || "";

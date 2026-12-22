@@ -848,7 +848,7 @@ function ConversaDoGrupo(props: {
                   </p>
                   <p className="mt-1 text-sm text-tinta-2">{i.motivo || "Não combinou"}</p>
                 </div>
-                {i.motivo !== "Sem link oficial de loja" && (
+                {i.motivo !== "Sem link oficial de loja" && !/^Esta oferta aponta para uma lista do Mercado Livre/.test(i.motivo) && (
                   <button
                     type="button"
                     onClick={() => devolver(i.oferta_id)}
