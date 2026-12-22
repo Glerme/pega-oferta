@@ -21,5 +21,19 @@ export function destinoAfiliadoValido(valor: string): boolean {
   }
   if (linkDeLojaOficial(url.href)) return true;
   return /^(?:amzn\.to|amzn\.com|a\.co|shope\.ee|shp\.ee|meli\.la|(?:www\.)?awin1\.com|tidd\.ly)$/.test(hostname) ||
-    (/^(?:www\.)?mercadolivre\.com\.br$/.test(hostname) && /^\/(?:sec|social)\//.test(pathname));
+    (/^(?:www\.)?mercadolivre\.com(?:\.br)?$/.test(hostname) && /^\/(?:sec|social)\//.test(pathname));
+}
+
+/**
+ * Destinos já gravados (ofertas em /ir e códigos em /l) vinham sem filtro de domínio. Para não quebrar
+ * esse histórico, aceita qualquer http(s) público: sem credenciais, porta, IP literal, nome sem ponto
+ * ou sufixo interno. Links novos continuam passando por destinoAfiliadoValido.
+ */
+export function destinoHistoricoValido(valor: string): boolean {
+  if (destinoAfiliadoValido(valor)) return true;
+  const url = urlLoja(valor);
+  if (!url) return false;
+  const host = url.hostname.replace(/\.$/, "");
+  return host.includes(".") && !/^[\d.]+$/.test(host) && !host.includes(":") &&
+    !/\.(local|localhost|internal|lan|home|corp|intranet)$/.test(host);
 }

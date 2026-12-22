@@ -6,7 +6,7 @@
 import crypto from "node:crypto";
 import { getDb } from "./db";
 import { fetchSeguro } from "./rede-segura";
-import { destinoAfiliadoValido } from "./destino-link";
+import { destinoAfiliadoValido, destinoHistoricoValido } from "./destino-link";
 import { LOJAS_LINK_PROPRIO, lojaDoLink, normalizarUrlPublica, type LojaLinkProprio } from "./rastreio-link";
 
 export type ModoLinkProprio = "nenhum" | "tunel" | "vps";
@@ -191,7 +191,7 @@ export function destinoDoCodigo(codigo: string, host: string, ehPadrao: boolean,
        NOT EXISTS (SELECT 1 FROM links_curtos_hosts WHERE codigo = ?)))
     )
   `).get(codigo, Number(ehPadrao), codigo, host, Number(ehLegado), codigo, codigo) as { url: string } | undefined;
-  return linha && destinoAfiliadoValido(linha.url) ? linha.url : null;
+  return linha && destinoHistoricoValido(linha.url) ? linha.url : null;
 }
 
 /** Visitante = hash do IP + navegador com um sal do dia: conta unicos sem guardar IP. */

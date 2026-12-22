@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb, type Oferta } from "@/lib/db";
-import { destinoAfiliadoValido } from "@/lib/destino-link";
+import { destinoHistoricoValido } from "@/lib/destino-link";
 import { limparUrlPlaceholder } from "@/lib/mensagem-oferta";
 
 export async function GET(
@@ -14,7 +14,7 @@ export async function GET(
     | undefined;
 
   const url = limparUrlPlaceholder(oferta?.url_afiliado || "");
-  if (!oferta || !destinoAfiliadoValido(url)) {
+  if (!oferta || !destinoHistoricoValido(url)) {
     return new NextResponse(null, { status: 302, headers: { Location: "/vitrine", "Cache-Control": "no-store" } });
   }
 
