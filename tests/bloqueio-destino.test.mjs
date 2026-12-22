@@ -218,3 +218,13 @@ test("motivos antigos já gravados continuam reconhecidos (botões da Esteira, r
   assert.equal(motivoPedeNovoLink(MSG_SEM_SUA_TAG), false);
   assert.match(MSG_LINK_AGREGADOR, /não.*Troque o link/);
 });
+
+test("feed: oferta legado com destino antigo continua publicável como hoje; a nova com o mesmo destino não", async () => {
+  const url = "https://loja-antiga.pega.test/feed";
+  const antiga = oferta(url);
+  db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = '__migrado'").run();
+  migrarOfertasLegado(db);
+  const nova = oferta(url);
+  assert.equal((await mandarFeed({ ids: [antiga], canal_id: "canal-teste", legenda: "Oferta #publi" })).ok, true);
+  assert.equal((await mandarFeed({ ids: [nova], canal_id: "canal-teste", legenda: "Oferta #publi" })).detalhe, MSG_LINK_AGREGADOR);
+});

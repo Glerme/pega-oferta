@@ -43,13 +43,13 @@ globalThis.fetch = async (url, init) => {
   return Response.json({ data: { createPost: recusar ? { message: "recusado" } : { post: { id: "p1", status: "scheduled", dueAt } } } });
 };
 
-db.prepare("INSERT INTO marcas (id, nome, slug, template_mensagem, criado_em) VALUES ('m1', 'M', 'm', '', ?)").run(new Date().toISOString());
+db.prepare("INSERT INTO marcas (id, nome, slug, amazon_tag, template_mensagem, criado_em) VALUES ('m1', 'M', 'm', 'conta-20', '', ?)").run(new Date().toISOString());
 let n = 0;
 function novaOferta(extra = {}) {
   const o = { titulo: "Fone Bluetooth JBL com cancelamento", preco: 99.9, imagem_url: "https://exemplo.invalid/foto.jpg", cupom: "", desconto_pct: 0, ...extra };
   const id = `of${++n}`;
   db.prepare(
-    "INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, desconto_pct, cupom, imagem_url, hash_dedup, criado_em) VALUES (?, 'm1', ?, 'amazon', '', 'https://amzn.to/x', ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, desconto_pct, cupom, imagem_url, hash_dedup, criado_em) VALUES (?, 'm1', ?, 'amazon', '', 'https://www.amazon.com.br/dp/B0FEED0001?tag=conta-20', ?, ?, ?, ?, ?, ?)"
   ).run(id, o.titulo, o.preco, o.desconto_pct, o.cupom, o.imagem_url, id, new Date().toISOString());
   return id;
 }

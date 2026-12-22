@@ -12,6 +12,7 @@ import { canaisFeedBuffer, PREFIXO_BUFFER, publicarFeedNoBuffer, type EnvioFeed 
 import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { legendaCarrossel, legendaPost } from "./legenda-feed";
 import { inicioDoDiaISO, motivoBloqueioLink, MSG_MODO_TESTE } from "./disparador";
+import { MOTIVOS_LISTA } from "./motivos-link";
 import { notaOferta } from "./nota-oferta";
 
 /** Limite de legenda do Instagram. */
@@ -54,7 +55,10 @@ export function ofertasDoFeed(ids: string[]): { ofertas: Oferta[] } | { erro: st
 /** Motivo para a oferta não entrar no feed (mesma regra de link do envio), ou null. */
 function bloqueioDeLinkNoFeed(o: Oferta): string | null {
   const marca = getDb().prepare("SELECT * FROM marcas WHERE id = ?").get(o.marca_id) as Marca | undefined;
-  return motivoBloqueioLink(o, marca);
+  const motivo = motivoBloqueioLink(o, marca);
+  // Oferta legado (já existia quando a regra entrou) segue publicável no feed como antes, exceto lista de outro perfil do ML.
+  if (!motivo || MOTIVOS_LISTA.includes(motivo)) return motivo;
+  return getDb().prepare("SELECT 1 FROM ofertas_legado WHERE oferta_id = ? AND url = ?").get(o.id, o.url_afiliado) ? null : motivo;
 }
 
 function filtro() {
