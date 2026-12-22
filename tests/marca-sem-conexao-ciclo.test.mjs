@@ -41,7 +41,9 @@ beforeEach(() => {
   db.exec("DELETE FROM envios; DELETE FROM ofertas; DELETE FROM conexoes; DELETE FROM marcas");
   marca("viva");
   marca("sem");
+  marca("nenhuma");
   db.prepare("INSERT INTO conexoes (id, marca_id, tipo, nome, destino, endpoint, ativa, criado_em) VALUES ('c1', 'viva', 'webhook', 'Hook', 'x', 'https://8.8.8.8/hook', 1, ?)").run(iso(0));
+  db.prepare("INSERT INTO conexoes (id, marca_id, tipo, nome, destino, endpoint, ativa, criado_em) VALUES ('c2', 'sem', 'webhook', 'Hook2', 'x', 'https://8.8.4.4/hook', 0, ?)").run(iso(0));
   salvarConfigAutomacao({ ativo: true, coletar_rss: false, checar_monitores: false, disparar_aprovadas: true });
   salvarConfigOperacao({ modo_teste: false, horario_inicio: "00:00", horario_fim: "00:00", limite_diario: 1000, intervalo_segundos: 0, intervalo_max_segundos: 0 });
 });
@@ -54,6 +56,15 @@ test("marca sem conexão ativa na frente não segura a de outra marca, e continu
   assert.equal(status("viva1"), "enviada");
   assert.equal(status("sem1"), "aprovada");
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM envios WHERE oferta_id = 'sem1'").get().n, 0);
+});
+
+test("marca sem conexão nenhuma também é pulada e continua aprovada", async () => {
+  oferta("nenhuma1", "nenhuma", 2000);
+  oferta("viva1", "viva", 1000);
+  const r = await executarCicloAutomacao(true);
+  assert.equal(r.envios_feitos, 1);
+  assert.equal(status("viva1"), "enviada");
+  assert.equal(status("nenhuma1"), "aprovada");
 });
 
 test("mais de 20 sem conexão na frente não ocupam as vagas do corte", async () => {
@@ -70,7 +81,7 @@ test("quando a conexão volta, a oferta aprovada sai normalmente", async () => {
   oferta("viva1", "viva", 1000);
   await executarCicloAutomacao(true);
   assert.equal(status("sem1"), "aprovada");
-  db.prepare("INSERT INTO conexoes (id, marca_id, tipo, nome, destino, endpoint, ativa, criado_em) VALUES ('c2', 'sem', 'webhook', 'Hook2', 'x', 'https://8.8.4.4/hook', 1, ?)").run(iso(0));
+  db.prepare("UPDATE conexoes SET ativa = 1 WHERE id = 'c2'").run();
   const r = await executarCicloAutomacao(true);
   assert.equal(r.envios_feitos, 1);
   assert.equal(status("sem1"), "enviada");
