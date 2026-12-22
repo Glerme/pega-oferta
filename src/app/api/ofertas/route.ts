@@ -6,7 +6,7 @@ import { jaExisteRecente } from "@/lib/coletor";
 import { registrarCupomAutomatico } from "@/lib/scraper-og";
 import { registrarPrecoHistorico } from "@/lib/db-v3";
 import { conexoesAntigasRecebem } from "@/lib/automacao";
-import { avisoCurto } from "@/lib/motivos-link";
+import { MSG_MARCA_APAGADA, avisoCurto } from "@/lib/motivos-link";
 import { motivoBloqueioLink } from "@/lib/disparador";
 import { credenciaisShopee } from "@/lib/shopee-api";
 import { credenciaisAliExpress } from "@/lib/aliexpress-api";
@@ -62,7 +62,8 @@ export async function GET(req: Request) {
     const marcas = new Map((db.prepare("SELECT * FROM marcas").all() as unknown as Marca[]).map((m) => [m.id, m]));
     const apis = { shopeeApiAtiva: Boolean(credenciaisShopee()), aliexpressApiAtiva: Boolean(credenciaisAliExpress()) };
     motivoRetencao = (o) => {
-      const motivo = motivoBloqueioLink(o, marcas.get(o.marca_id), apis);
+      const marca = marcas.get(o.marca_id);
+      const motivo = marca ? motivoBloqueioLink(o, marca, apis) : MSG_MARCA_APAGADA;
       return motivo && avisoCurto(motivo);
     };
   }
