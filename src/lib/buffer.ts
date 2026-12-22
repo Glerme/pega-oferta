@@ -6,6 +6,7 @@
 import { gerarId, getConfigOperacao, getDb, type Oferta } from "./db";
 import { gerarArteGrupo, gerarArteStory, lerModeloArte, modeloComIdentidade, numeroAchado } from "./arte-story";
 import type { TemaArte } from "./arte-temas";
+import { avisoMoedas } from "./mensagem-oferta";
 import { textoParaRede } from "./texto-redes";
 
 const API = "https://api.buffer.com";
@@ -316,7 +317,7 @@ export async function publicarOfertaNoBuffer(
       input.metadata = { instagram: { type: "story", shouldShareToFeed: false } };
       if (lembrete) comoLembrete(input);
     } else {
-      input.text = filtrarMensagem(textoParaRede(rede, oferta, mensagem));
+      input.text = filtrarMensagem(textoParaRede(rede, { ...oferta, aviso: avisoMoedas(oferta) }, mensagem));
       if (/^https:\/\//i.test(oferta.imagem_url || "")) input.assets = [{ image: { url: oferta.imagem_url } }];
       if (rede === "facebook") input.metadata = { facebook: { type: "post" } };
     }

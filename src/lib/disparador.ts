@@ -7,7 +7,7 @@ import {
   type Marca,
   type Oferta,
 } from "./db";
-import { extrasMensagemOferta, formatarMensagemOferta, limparTituloOferta, linkCurtoOferta } from "./mensagem-oferta";
+import { extrasMensagemOferta, formatarMensagemOferta, garantirAvisoMoedas, limparTituloOferta, linkCurtoOferta } from "./mensagem-oferta";
 import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { linkDoDestino } from "./rastreio";
 import { origemDosLinksDoGrupo } from "./dominios";
@@ -554,7 +554,8 @@ export async function dispararOfertaEmGrupos(
     marca?.template_mensagem || "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}";
   const cfg = getConfigOperacao();
   const filtrarMensagem = (texto: string) => aplicarPalavrasBloqueadas(texto, cfg.palavras_bloqueadas, cfg.substituto_palavras);
-  const mensagemCustom = opcoes.mensagemCustom?.trim();
+  const customBruta = opcoes.mensagemCustom?.trim();
+  const mensagemCustom = customBruta ? garantirAvisoMoedas(customBruta, oferta) : customBruta;
   const textoOriginal = mensagemCustom || formatarMensagemOferta(oferta, templatePadrao, extrasMensagemOferta(marca));
   const mensagem = filtrarMensagem(textoOriginal);
   const destinos = Array.from(new Set(destinosBrutos.map((d) => d.trim()).filter(Boolean)));
