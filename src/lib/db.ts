@@ -258,8 +258,28 @@ export function getDb(): DatabaseSync {
   }
   seedInitialData(db);
   limparDemosEDuplicadas(db);
+  migrarOfertasLegado(db);
   dbInstance = db;
   return db;
+}
+
+/**
+ * Ofertas que já existiam antes da validação estrita de /ir/<id> mantêm o destino gravado (com a
+ * validação defensiva de destino-link). Só esta migração, uma vez, escreve na tabela; nenhuma API, painel ou
+ * coletor a toca, e a linha vale apenas para o url_afiliado de então: trocar o destino perde o legado.
+ */
+export function migrarOfertasLegado(db: DatabaseSync) {
+  db.exec("CREATE TABLE IF NOT EXISTS ofertas_legado (oferta_id TEXT PRIMARY KEY, url TEXT NOT NULL)");
+  if (db.prepare("SELECT 1 FROM ofertas_legado WHERE oferta_id = '__migrado'").get()) return;
+  db.exec("BEGIN");
+  try {
+    db.exec("INSERT OR IGNORE INTO ofertas_legado (oferta_id, url) SELECT id, url_afiliado FROM ofertas");
+    db.exec("INSERT INTO ofertas_legado (oferta_id, url) VALUES ('__migrado', '')");
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
 }
 
 export function gerarId(prefixo: string): string {

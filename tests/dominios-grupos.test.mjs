@@ -14,7 +14,7 @@ process.env.PEGA_DADOS_DIR = pasta;
 process.env.NEXT_PUBLIC_APP_URL = "https://ofertas.pega.test";
 await registrar();
 
-const { getDb, salvarConfigOperacao } = await import("../src/lib/db.ts");
+const { getDb, migrarOfertasLegado, salvarConfigOperacao } = await import("../src/lib/db.ts");
 const { cadastrarDominio, listarDominios, origemDosLinksDoGrupo, pausarDominio } = await import("../src/lib/dominios.ts");
 const { provaDns, verificarDominio } = await import("../src/lib/verificar-dominio.ts");
 const { adicionarGrupo, atualizarGrupo, rodadaDeEnvios } = await import("../src/lib/grupos.ts");
@@ -25,6 +25,7 @@ const { middleware } = await import("../src/middleware.ts");
 const { NextRequest } = await import("next/server.js");
 const atalhos = await import("../src/app/l/[codigo]/route.ts");
 const antigos = await import("../src/app/ir/[id]/route.ts");
+const { PATCH: editarOferta } = await import("../src/app/api/ofertas/[id]/route.ts");
 
 const db = getDb();
 after(() => {
@@ -197,8 +198,19 @@ test("links antigos mantêm destino e histórico, inclusive ML .com/sec e lojas 
   assert.equal(res.headers.get("location"), linkML);
   assert.equal(db.prepare("SELECT cliques FROM ofertas WHERE id = 'antigo'").get().cliques, 1);
   const historicos = { sec: "https://mercadolivre.com/sec/2abcDEF", loja: "https://externo.pega.test/p?x=1" };
+  artigo("loja", historicos.loja, "outra");
+  // Simula o banco anterior à política: a migração marca as linhas que já existem, uma vez só.
+  db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = '__migrado'").run();
+  migrarOfertasLegado(db);
+  artigo("nova-loja", historicos.loja, "outra");
+  migrarOfertasLegado(db);
+  const marcas = () => db.prepare("SELECT COUNT(*) n FROM ofertas_legado WHERE oferta_id IN ('loja', 'nova-loja')").get().n;
+  assert.equal(marcas(), 1, "migração idempotente: oferta criada depois não vira legado");
+  const novaLoja = await antigos.GET(req(principal, "/ir/nova-loja"), { params: Promise.resolve({ id: "nova-loja" }) });
+  assert.equal(novaLoja.headers.get("location"), "/vitrine");
+  assert.equal(db.prepare("SELECT cliques FROM ofertas WHERE id = 'nova-loja'").get().cliques, 0);
   for (const [id, url] of Object.entries(historicos)) {
-    artigo(id, url, "outra");
+    if (id !== "loja") artigo(id, url, "outra");
     const r = await antigos.GET(req(principal, `/ir/${id}`), { params: Promise.resolve({ id }) });
     assert.equal(r.headers.get("location"), url);
     assert.equal(db.prepare("SELECT cliques FROM ofertas WHERE id = ?").get(id).cliques, 1);
@@ -207,6 +219,14 @@ test("links antigos mantêm destino e histórico, inclusive ML .com/sec e lojas 
       .run(cod, id, grupos[0], url, new Date().toISOString());
     assert.equal((await abrir(principal, cod)).headers.get("location"), url);
   }
+  const editar = (id, corpo) => editarOferta(new Request(`http://${principal}/api/ofertas/${id}`, { method: "PATCH", body: JSON.stringify(corpo) }), { params: Promise.resolve({ id }) });
+  assert.equal((await editar("loja", { url_afiliado: "https://outro.pega.test/x" })).status, 400);
+  assert.equal((await editar("loja", { url_afiliado: historicos.loja })).status, 200);
+  assert.equal((await editar("loja", { url_afiliado: "https://www.amazon.com.br/dp/B000000001?tag=pega-20" })).status, 200);
+  assert.equal((await editar("loja", { url_afiliado: historicos.loja })).status, 400, "voltar ao destino antigo é troca de destino");
+  db.prepare("UPDATE ofertas SET url_afiliado = ? WHERE id = 'loja'").run(historicos.loja);
+  const trocado = await antigos.GET(req(principal, "/ir/loja"), { params: Promise.resolve({ id: "loja" }) });
+  assert.equal(trocado.headers.get("location"), "/vitrine", "destino trocado perde o legado");
   for (const [i, perigoso] of ["javascript:alert(1)", "data:text/html,x", "https://u:p@externo.pega.test/", "http://127.0.0.1/", "http://localhost/", "http://[::1]/", "https://interno/", "https://x.internal/", "ftp://externo.pega.test/"].entries()) {
     const id = `ruim${i}`;
     artigo(id, perigoso, "outra");

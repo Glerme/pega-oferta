@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb, type Oferta } from "@/lib/db";
-import { destinoHistoricoValido } from "@/lib/destino-link";
+import { destinoAfiliadoValido, destinoHistoricoValido } from "@/lib/destino-link";
 import { limparUrlPlaceholder } from "@/lib/mensagem-oferta";
 
 export async function GET(
@@ -14,7 +14,9 @@ export async function GET(
     | undefined;
 
   const url = limparUrlPlaceholder(oferta?.url_afiliado || "");
-  if (!oferta || !destinoHistoricoValido(url)) {
+  // Oferta nova ou com destino trocado: só lojas e afiliados reconhecidos. O legado é a marca da migração.
+  const legado = oferta && db.prepare("SELECT 1 FROM ofertas_legado WHERE oferta_id = ? AND url = ?").get(id, oferta.url_afiliado);
+  if (!oferta || !(destinoAfiliadoValido(url) || (legado && destinoHistoricoValido(url)))) {
     return new NextResponse(null, { status: 302, headers: { Location: "/vitrine", "Cache-Control": "no-store" } });
   }
 

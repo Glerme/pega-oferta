@@ -4,6 +4,7 @@ import { z } from "zod";
 import { NOMES_LOJAS, type LojaDetectada } from "@/lib/mensagem-oferta";
 import { reavaliarSemFoto } from "@/lib/grupos";
 import { temFoto } from "@/lib/disparador";
+import { destinoAfiliadoValido } from "@/lib/destino-link";
 
 const urlHttp = (campo: string, genero = "inválido") => z.string({
   invalid_type_error: `${campo} deve ser um texto.`,
@@ -31,7 +32,7 @@ export async function PATCH(
 ) {
   const { id } = await context.params;
   const db = getDb();
-  const existente = db.prepare("SELECT id FROM ofertas WHERE id = ?").get(id);
+  const existente = db.prepare("SELECT id, url_afiliado FROM ofertas WHERE id = ?").get(id) as { id: string; url_afiliado: string } | undefined;
   if (!existente) {
     return NextResponse.json({ erro: "Oferta nao encontrada." }, { status: 404 });
   }
@@ -39,10 +40,15 @@ export async function PATCH(
   if (!validacao.success) {
     return NextResponse.json({ erro: validacao.error.issues[0]?.message || "Dados invalidos." }, { status: 400 });
   }
+  const novoDestino = validacao.data.url_afiliado;
+  if (novoDestino !== undefined && novoDestino !== existente.url_afiliado && !destinoAfiliadoValido(novoDestino)) {
+    return NextResponse.json({ erro: "Link de afiliado deve ser de uma loja ou afiliado reconhecido." }, { status: 400 });
+  }
   const campos = Object.entries(validacao.data).filter(([, valor]) => valor !== undefined);
   if (campos.length) {
     const set = campos.map(([campo]) => `${campo} = ?`).join(", ");
     db.prepare(`UPDATE ofertas SET ${set} WHERE id = ?`).run(...campos.map(([, valor]) => valor), id);
+    if (novoDestino !== undefined && novoDestino !== existente.url_afiliado) db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = ?").run(id);
     if (temFoto(validacao.data.imagem_url)) reavaliarSemFoto(id);
   }
 
