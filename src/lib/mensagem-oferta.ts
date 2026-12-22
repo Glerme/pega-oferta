@@ -56,6 +56,45 @@ export function linkCurtoOferta(oferta: { id?: string; url_afiliado: string }): 
   return limparUrlPlaceholder(oferta.url_afiliado);
 }
 
+/**
+ * Marca no url_original que o link recebido era o de moedas (coin-index, "Link APP"): a pagina de moedas
+ * some quando o link vira o produto, e o aviso precisa continuar derivavel do que ja esta gravado.
+ */
+export const MARCA_MOEDAS = "pega_moedas=1";
+
+const QTD = "(\\d{1,3}(?:\\.\\d{3})+|\\d+)";
+// "moedas" so conta como desconto quando vem de "+ N moedas", "moedas no app", "com moedas"...
+// "porta-moedas", "cofre para moedas" e "moedas colecionaveis" nao casam.
+const MOEDAS_MAIS = new RegExp(`\\+\\s*${QTD}\\s+moedas?(?![\\p{L}-])`, "iu");
+const MOEDAS_APP = new RegExp(`(?<![\\p{L}-])(?:${QTD}\\s+)?moedas?\\s+(?:no|do|pelo|via|em)\\s+app\\b`, "iu");
+const MOEDAS_COM = /(?<![\p{L}-])(?:com|usando|use|usar|resgate|resgatando)\s+(?:as\s+|suas\s+|[\d.]+\s+)?moedas?(?![\p{L}-])/iu;
+
+/** O preco da oferta do AliExpress depende de moedas no app? `qtd` so quando o texto diz quantas. */
+export function usoDeMoedas(oferta: {
+  loja: string;
+  texto_original?: string | null;
+  url_original?: string | null;
+}): { usa: boolean; qtd: string } {
+  if (oferta.loja !== "aliexpress") return { usa: false, qtd: "" };
+  const texto = (oferta.texto_original || "").replace(/https?:\/\/\S+/g, " ");
+  const m = texto.match(MOEDAS_MAIS) || texto.match(MOEDAS_APP);
+  if (m) return { usa: true, qtd: m[1] || "" };
+  if (MOEDAS_COM.test(texto) || (oferta.url_original || "").includes(MARCA_MOEDAS)) return { usa: true, qtd: "" };
+  return { usa: false, qtd: "" };
+}
+
+export function avisoMoedas(oferta: Parameters<typeof usoDeMoedas>[0]): string {
+  const { usa, qtd } = usoDeMoedas(oferta);
+  return usa ? `🪙 Preço usando ${qtd ? `${qtd} moedas` : "moedas"} no app do AliExpress` : "";
+}
+
+/** Texto ja pronto (editado a mao): se a oferta usa moedas e o texto nao avisa, poe o aviso antes do link/no fim. */
+export function garantirAvisoMoedas(texto: string, oferta: Parameters<typeof usoDeMoedas>[0]): string {
+  const aviso = avisoMoedas(oferta);
+  if (!aviso || /🪙|moedas/i.test(texto)) return texto;
+  return `${texto.trimEnd()}\n${aviso}`;
+}
+
 export function formatarMensagemOferta(
   oferta: {
     id?: string;
@@ -68,6 +107,8 @@ export function formatarMensagemOferta(
     cupom: string;
     url_afiliado: string;
     imagem_url: string;
+    url_original?: string | null;
+    texto_original?: string | null;
   },
   template: string,
   extras?: { marca?: string; vitrine?: string; link?: string }
@@ -87,6 +128,7 @@ export function formatarMensagemOferta(
   const blocoCupom = oferta.cupom ? `🏷️ Cupom: \`${oferta.cupom}\`` : "";
   const tituloLimpo = limparTituloOferta(oferta.titulo) || oferta.titulo;
   const nomeProdutoLimpo = limparTituloOferta(oferta.nome_produto || "") || tituloLimpo;
+  const aviso = avisoMoedas(oferta);
   const linkLimpo = extras?.link ?? linkCurtoOferta(oferta);
   const mapa: Record<string, string> = {
     "{{titulo}}": tituloLimpo,
@@ -103,8 +145,14 @@ export function formatarMensagemOferta(
     "{{bloco_cupom}}": blocoCupom,
     "{{marca}}": extras?.marca || "",
     "{{vitrine}}": extras?.vitrine || "",
+    "{{aviso_moedas}}": aviso,
   };
   const linhas = template.split(/\r?\n/);
+  // Template sem {{aviso_moedas}} (todos os de hoje): o aviso entra logo abaixo do preco, ou no fim.
+  if (aviso && !template.includes("{{aviso_moedas}}")) {
+    const i = linhas.findIndex((l) => /\{\{(?:bloco_preco|preco)\}\}/.test(l));
+    linhas.splice(i >= 0 ? i + 1 : linhas.length, 0, aviso);
+  }
   const saida: string[] = [];
   for (const linha of linhas) {
     const varsNaLinha = linha.match(/\{\{[a-z_]+\}\}/g) || [];

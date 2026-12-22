@@ -8,6 +8,8 @@ import { aplicarPalavrasBloqueadas } from "@/lib/filtro-oferta";
 
 export interface OfertaEditavel {
   id: string;
+  url_original?: string | null;
+  texto_original?: string | null;
   titulo: string;
   loja: string;
   preco: number;
@@ -91,6 +93,8 @@ export function EditarOfertaModal({
   const texto = aplicarPalavrasBloqueadas(formatarMensagemOferta(
     {
       ...f,
+      url_original: oferta.url_original,
+      texto_original: oferta.texto_original,
       preco: num(f.preco) || 0,
       preco_antigo: num(f.preco_antigo) || null,
       desconto_pct: num(f.desconto_pct) || null,

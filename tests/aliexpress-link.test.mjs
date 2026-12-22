@@ -32,6 +32,7 @@ beforeEach(() => {
 
 const { converterLinkAfiliado, desencurtarUrl } = await import("../src/lib/afiliado.ts");
 const { urlDaLojaNaMensagem } = await import("../src/lib/parser.ts");
+const { MARCA_MOEDAS, formatarMensagemOferta } = await import("../src/lib/mensagem-oferta.ts");
 
 const marca = { amazon_tag: "", shopee_id: "", mercadolivre_tag: "", aliexpress_id: "_DONO123", awin_id: "" };
 const PRODUTO = "https://pt.aliexpress.com/item/1005012807765854.html";
@@ -118,8 +119,11 @@ for (const [nome, links] of [["APP primeiro", [APP, PC]], ["PC primeiro", [PC, A
 test("mensagem so com o link de moedas: monta o produto a partir de productIds", async () => {
   rede.set(APP, MOEDAS);
   const r = await urlDaLojaNaMensagem(`Fone XYZ R$ 83\nLink APP: ${APP}`);
-  assert.equal(r.expandida, PRODUTO);
+  assert.equal(r.expandida, `${PRODUTO}?${MARCA_MOEDAS}`);
   assert.equal(converterLinkAfiliado(r.expandida, marca).urlAfiliado, DEEP);
+  // so o link de moedas: o aviso sai mesmo sem "moedas" no texto
+  const o = { titulo: "Fone XYZ", loja: "aliexpress", preco: 83, preco_antigo: null, desconto_pct: null, cupom: "", url_afiliado: DEEP, imagem_url: "", url_original: r.expandida, texto_original: `Fone XYZ R$ 83\nLink APP: ${APP}` };
+  assert.match(formatarMensagemOferta(o, "Por {{preco}}\n{{link}}"), /\n🪙 Preço usando moedas no app do AliExpress\n/);
 });
 
 test("links para produtos diferentes: vale o /item/ e o link de moedas e descartado", async () => {

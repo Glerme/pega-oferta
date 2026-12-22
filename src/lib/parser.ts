@@ -297,6 +297,8 @@ export async function parsearTextoOferta(
       cupom,
       url_afiliado: conv.urlAfiliado || urlEncontrada,
     imagem_url: meta.imagemUrl,
+      url_original: urlExpandida || urlEncontrada,
+      texto_original: textoBruto,
     },
     marca.template_mensagem,
     extrasMensagemOferta(marca)

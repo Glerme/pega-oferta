@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { EnderecoBloqueado, fetchSeguro } from "./rede-segura";
 import type { Marca } from "./db";
+import { MARCA_MOEDAS } from "./mensagem-oferta";
 
 export const USER_AGENT_MERCADOLIVRE = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
 
@@ -278,7 +279,7 @@ export async function expandirLink(urlInicial: string): Promise<{ url: string; p
   for (let pulo = 0; pulo < 10; pulo++) {
     if (ehAli(atual) && !/\/item\/\d+\.html/.test(atual)) {
       const id = idProdutoAliExpress(atual);
-      if (id) return { url: `https://pt.aliexpress.com/item/${id}.html`, porMoedas: true };
+      if (id) return { url: `https://pt.aliexpress.com/item/${id}.html?${MARCA_MOEDAS}`, porMoedas: true };
     }
     if (chegouNaLoja(atual)) return fim(atual);
     if (vistos.has(atual)) return fim(atual);
