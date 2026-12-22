@@ -45,3 +45,21 @@ test("titulo curto nao e cortado", () => {
 test("Threads usa a mensagem do grupo, sem marcacao", () => {
   assert.equal(textoParaRede("threads", longa, `*Fone*\n${LINK_ML}`), `Fone\n${LINK_ML}`);
 });
+
+const AVISO = "🪙 Preço usando 841 moedas no app do AliExpress";
+
+test("aviso de moedas entra no texto curto das redes, cabe no limite e o link fica inteiro", () => {
+  const l = { ...longa, aviso: AVISO };
+  const x = textoParaRede("twitter", l, "");
+  assert.ok(x.includes(`\n${AVISO}\n🛒 ${LINK_ML}`), x);
+  assert.ok([...x.replace(LINK_ML, "")].length + 23 <= 280);
+  const b = textoParaRede("bluesky", l, "");
+  assert.ok(b.includes(AVISO) && b.endsWith(LINK_ML) && [...b].length <= 300);
+  const muito = textoParaRede("threads", l, "x".repeat(600));
+  assert.ok(muito.includes(AVISO) && muito.endsWith(LINK_ML) && [...muito].length <= 500);
+});
+
+test("sem aviso o texto curto e identico ao de hoje", () => {
+  assert.equal(textoCurto({ ...longa, titulo: "Fone XYZ" }, 280, 23), `🔥 Fone XYZ\n💰 R$ 132,92 (-17%) · cupom LAVA10\n🛒 ${LINK_ML}`);
+  assert.equal(textoCurto({ ...longa, titulo: "Fone XYZ", aviso: "" }, 280, 23), textoCurto({ ...longa, titulo: "Fone XYZ" }, 280, 23));
+});

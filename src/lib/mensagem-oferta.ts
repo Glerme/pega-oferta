@@ -93,7 +93,7 @@ export function usoDeMoedas(oferta: {
 
 export function avisoMoedas(oferta: Parameters<typeof usoDeMoedas>[0]): string {
   const { usa, qtd } = usoDeMoedas(oferta);
-  return usa ? `🪙 Preço usando ${qtd ? `${qtd} moedas` : "moedas"} no app do AliExpress` : "";
+  return usa ? `🪙 Preço usando ${qtd ? `${qtd} ${qtd === "1" ? "moeda" : "moedas"}` : "moedas"} no app do AliExpress` : "";
 }
 
 /** Texto ja pronto (editado a mao): se a oferta usa moedas e o texto nao avisa, poe o aviso antes do link/no fim. */
