@@ -96,7 +96,7 @@ export function detectarLoja(urlStr: string): LojaDetectada {
  * Excecoes que sao link oficial gerado com a SUA conta: s.shopee.com.br (API da Shopee) e o
  * deep link s.click.aliexpress.com/deep_link.htm (montado com a sua aff_short_key).
  */
-export function linkDeLojaOficial(url: string | null | undefined): boolean {
+export function linkDeLojaOficial(url: string | null | undefined, tagMercadoLivre?: string | null): boolean {
   const u = (url || "").trim();
   const host = hostDoLink(u);
   if (!host) return false;
@@ -106,7 +106,9 @@ export function linkDeLojaOficial(url: string | null | undefined): boolean {
   if (!hostDeLoja(host)) return false;
   // a.aliexpress.* e encurtador de campanha de terceiro (nao e pagina de loja): mesma regra de chegouNaLoja
   if (/^a\.aliexpress\./.test(host)) return false;
-  if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/sec\//i.test(u) || ehVitrineML(u)) return false;
+  if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/sec\//i.test(u)) return false;
+  // /social/: so a lista do proprio dono e loja oficial (a de outro perfil abre o canal dele)
+  if (ehVitrineML(u)) return listaSocialDoDono(u, tagMercadoLivre);
   return true;
 }
 
@@ -137,16 +139,114 @@ export function ehVitrineML(url: string): boolean {
   }
 }
 
-/** A vitrine/lista /social/<perfil> e do dono? Sem campo de perfil na config, vale perfil == matt_word da tag dele. */
-export function socialDoDono(url: string, tagMercadoLivre?: string | null): boolean {
-  const word = lerTagMercadoLivre(tagMercadoLivre).word.toLowerCase();
-  if (!word || !ehVitrineML(url)) return false;
-  return new URL(url).pathname.replace(/^\/+social\/+/i, "").split("/")[0].toLowerCase() === word;
+/** Segmentos do caminho ja decodificados (so para reconhecer lista; "%6cists" nao esconde a lista). */
+function segmentosSocial(url: string): string[] {
+  try {
+    return new URL(url).pathname.split("/").filter(Boolean).map((x) => decodeURIComponent(x).toLowerCase());
+  } catch {
+    return [];
+  }
 }
 
-/** Vitrine/lista /social/ de OUTRO afiliado: abre o canal dele, nunca vira o link da oferta. */
+/** Lista social (/social/<perfil>/lists/<id>) de qualquer perfil, em qualquer dominio do ML. */
+export function ehListaSocialML(url: string): boolean {
+  const seg = segmentosSocial(url);
+  return ehVitrineML(url) && seg[0] === "social" && seg[2] === "lists";
+}
+
+/**
+ * UNICA regra de "perfil do dono": o perfil do link e igual ao usuario (matt_word) da tag do Mercado Livre
+ * salva, sem diferenciar maiusculas. Exige tag completa (usuario e ID). Nao olha matt_tool do link:
+ * ele pode ser colado em lista de outra pessoa.
+ */
+export function perfilEhDoDono(perfil: string, tagMercadoLivre?: string | null): boolean {
+  const t = lerTagMercadoLivre(tagMercadoLivre);
+  return t.completa && perfil.toLowerCase() === t.word.toLowerCase();
+}
+
+/** /social/<perfil>[/...] do dono: host do ML e segmento exato do perfil (sem //, prefixo ou codificacao). */
+export function socialDoDono(url: string, tagMercadoLivre?: string | null): boolean {
+  if (!ehVitrineML(url)) return false;
+  const seg = new URL(url).pathname.split("/");
+  return seg[1] === "social" && /^[A-Za-z0-9._-]+$/.test(seg[2] || "") && perfilEhDoDono(seg[2], tagMercadoLivre);
+}
+
+/** Lista social do proprio dono: a unica /social/ que pode ser enviada. */
+export function listaSocialDoDono(url: string, tagMercadoLivre?: string | null): boolean {
+  if (!socialDoDono(url, tagMercadoLivre)) return false;
+  const seg = new URL(url).pathname.split("/"); // exato, sem decodificar: ["", "social", perfil, "lists", id]
+  return seg[3] === "lists" && Boolean(seg[4]);
+}
+
+/** Lista de OUTRO perfil (ou sem tag completa para conferir): abre o canal dele, nunca e enviada. */
+export function listaDeOutroPerfil(url: string, tagMercadoLivre?: string | null): boolean {
+  return ehListaSocialML(url) && !listaSocialDoDono(url, tagMercadoLivre);
+}
+
+/** Vitrine/lista /social/ de OUTRO afiliado: nunca recebe a nossa tag. */
 export function socialDeTerceiro(url: string, tagMercadoLivre?: string | null): boolean {
   return ehVitrineML(url) && !socialDoDono(url, tagMercadoLivre);
+}
+
+/** Link curto do ML que esconde a pagina final: meli.la ou /sec/. */
+export function linkCurtoML(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /(^|\.)meli\.la$/i.test(u.hostname) || (hostDeLoja(u.hostname.toLowerCase()) === "mercadolivre" && /^\/+sec\//i.test(u.pathname));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Abre meli.la ou /sec/ seguindo so redirecionamentos entre meli.la e hosts do ML (fetch seguro, 10 s).
+ * null = nao deu para abrir (rede, outro host, muitos pulos): quem chamou nao deve aceitar o link.
+ */
+async function abrirLinkCurtoML(url: string): Promise<string | null> {
+  let atual = url;
+  for (let pulo = 0; pulo < 6; pulo++) {
+    const r = await abrir(atual);
+    if (!r) return null;
+    if (r.status < 300) {
+      // vitrine geral (nao lista) pode ter produto em destaque; lista nunca troca por produto
+      if (ehVitrineML(atual) && !ehListaSocialML(atual)) return produtoDoHtmlDaVitrineML(r.html) || atual;
+      return atual;
+    }
+    if (r.status >= 400 || !r.local) return null;
+    let proximo: URL;
+    try {
+      proximo = new URL(r.local, atual);
+    } catch {
+      return null;
+    }
+    if (!/^https?:$/.test(proximo.protocol)) return null;
+    if (!/(^|\.)meli\.la$/i.test(proximo.hostname) && hostDeLoja(proximo.hostname.toLowerCase()) !== "mercadolivre") return null;
+    atual = proximo.toString();
+  }
+  return null;
+}
+
+/**
+ * Link digitado a mao no campo da oferta (Editar oferta). Link curto do ML (meli.la, /sec/) e expandido no
+ * servidor e so entao validado; /social/ do dono ganha matt_word e matt_tool dele (troca os de outra pessoa).
+ * Outro link fica como foi digitado. ok:false = nao abriu o link curto: nada deve ser salvo.
+ */
+export async function linkAfiliadoEditado(
+  url: string,
+  marca: Pick<Marca, "amazon_tag" | "shopee_id" | "mercadolivre_tag" | "aliexpress_id" | "awin_id">
+): Promise<{ ok: true; url: string } | { ok: false; erro: string }> {
+  let final = url.trim();
+  if (linkCurtoML(final)) {
+    const aberto = await abrirLinkCurtoML(final);
+    if (!aberto) {
+      return { ok: false, erro: "Não consegui abrir esse link curto do Mercado Livre agora. Nada foi alterado: confira o link ou tente de novo em instantes." };
+    }
+    final = aberto;
+  }
+  if (ehVitrineML(final) || (final !== url.trim() && detectarLoja(final) === "mercadolivre")) {
+    return { ok: true, url: converterLinkAfiliado(final, marca).urlAfiliado };
+  }
+  return { ok: true, url };
 }
 
 /**
@@ -270,12 +370,12 @@ function produtoUnicoNoHtml(html: string): string | null {
  * (/social/<perfil>?matt_tool=<tag dela>), nao o produto. A vitrine traz o produto em destaque
  * no card "card-featured": pega o link limpo do produto, sem a tag de ninguem.
  */
-function produtoDoHtmlDaVitrineML(htmlBruto: string, urlPagina = ""): string | null {
+function produtoDoHtmlDaVitrineML(htmlBruto: string): string | null {
   const html = htmlBruto.replace(/\\u002F/gi, "/");
   // So o card "card-featured" diz qual produto o link divulga. Sem ele (produto acabou, link
   // de vitrine geral), NAO chuta: o carrossel da vitrine muda a cada acesso e mandaria o produto errado.
   const inicio = html.indexOf('"id":"card-featured"');
-  if (inicio < 0) return ehListaML(urlPagina) ? produtoUnicoDaListaML(html) : null;
+  if (inicio < 0) return null;
   const trecho = html.slice(inicio, inicio + 40000);
   const m =
     trecho.match(/"url":"(?:https?:\/\/)?((?:www\.)?mercadolivre\.com\.br\/[^"?#]*\/p\/MLB\d+)/i) ||
@@ -283,31 +383,10 @@ function produtoDoHtmlDaVitrineML(htmlBruto: string, urlPagina = ""): string | n
   return m ? `https://${m[1]}` : null;
 }
 
-function ehListaML(url: string): boolean {
-  try {
-    return /\/lists\//i.test(new URL(url).pathname);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Lista social (/social/<perfil>/lists/<id>) sem produto em destaque: so vale quando a pagina inteira
- * cita UM unico produto do ML. Com mais de um (o normal), nao escolhe: a oferta fica retida.
- */
-function produtoUnicoDaListaML(html: string): string | null {
-  const ids = new Set([...html.matchAll(/MLB-?(\d{7,})/gi)].map((m) => m[1]));
-  if (ids.size !== 1) return null;
-  const m =
-    html.match(/https?:\/\/(?:www\.)?mercadolivre\.com\.br\/[^"'\s<>?#\\]*\/p\/MLB\d+/i) ||
-    html.match(/https?:\/\/produto\.mercadolivre\.com\.br\/MLB-\d+[^"'\s<>?#\\]*/i);
-  return m ? m[0] : null;
-}
-
 export async function produtoDaVitrineML(urlVitrine: string): Promise<string | null> {
   if (!ehVitrineML(urlVitrine)) return null;
   const r = await abrir(urlVitrine);
-  return r?.html ? produtoDoHtmlDaVitrineML(r.html, urlVitrine) : null;
+  return r?.html ? produtoDoHtmlDaVitrineML(r.html) : null;
 }
 
 /**
@@ -349,7 +428,7 @@ export async function expandirLink(urlInicial: string): Promise<{ url: string; p
         return fim(atual);
       }
     } else {
-      if (ehVitrineML(atual)) return fim(produtoDoHtmlDaVitrineML(r.html, atual) || atual);
+      if (ehVitrineML(atual)) return fim(produtoDoHtmlDaVitrineML(r.html) || atual);
       if (!r.html) return fim(atual);
       proximo = proximoPuloNoHtml(r.html, atual) || produtoUnicoNoHtml(r.html);
       if (!proximo || proximo === atual) return fim(atual);

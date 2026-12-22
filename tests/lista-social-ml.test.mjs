@@ -1,4 +1,4 @@
-// Rode com: npm test. ENG-28: lista/vitrine social de OUTRO afiliado do ML nunca sai como link da oferta.
+// Rode com: npm test. ENG-28: lista social do ML de OUTRO perfil nunca e enviada; lista do dono sai com a tag dele.
 import assert from "node:assert/strict";
 import dnsp from "node:dns/promises";
 import fs from "node:fs";
@@ -17,78 +17,186 @@ await registrar();
 dnsp.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 syncBuiltinESMExports();
 const rede = new Map();
+const pedidos = [];
 globalThis.fetch = async (url) => {
+  pedidos.push(String(url));
   const destino = rede.get(String(url));
   if (destino === "falha") throw new Error("rede caiu");
+  if (typeof destino === "string" && destino.startsWith("->")) return new Response(null, { status: 302, headers: { location: destino.slice(2) } });
   return new Response(destino ?? "<html></html>", { status: 200, headers: { "content-type": "text/html" } });
 };
-beforeEach(() => rede.clear());
+beforeEach(() => {
+  rede.clear();
+  pedidos.length = 0;
+});
 
-const { converterLinkAfiliado, expandirLink, linkComTagDoUsuario, ehVitrineML } = await import("../src/lib/afiliado.ts");
-const { motivoBloqueioLink } = await import("../src/lib/disparador.ts");
+const { converterLinkAfiliado, linkAfiliadoEditado, linkComTagDoUsuario, linkDeLojaOficial } = await import("../src/lib/afiliado.ts");
+const { motivoBloqueioLink, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG } = await import("../src/lib/disparador.ts");
 const { parsearTextoOferta } = await import("../src/lib/parser.ts");
+const { motivoDescarte } = await import("../src/lib/grupos.ts");
 const { destinoAfiliadoValido } = await import("../src/lib/destino-link.ts");
+const { getDb } = await import("../src/lib/db.ts");
+const { PATCH } = await import("../src/app/api/ofertas/[id]/route.ts");
+const { GET: irGET } = await import("../src/app/ir/[id]/route.ts");
 
-const marca = { amazon_tag: "", shopee_id: "", mercadolivre_tag: "dono:123456", aliexpress_id: "", awin_id: "", template_mensagem: "" };
-const LISTA = "https://www.mercadolivre.com.br/social/linksbrazil/lists/b802d155-3565-4b07-8893-04c9e80ed084?forceInApp=true";
-const prod = (n) => `<a href="https://www.mercadolivre.com.br/tenis-corrida/p/MLB${n}">x</a>`;
-const opcoes = { shopeeApiAtiva: false };
+// Tag do dono confirmada: perfil == matt_word (matt_tool 67100026)
+const TAG = "bp20260513110121:67100026";
+const marca = { amazon_tag: "", shopee_id: "", mercadolivre_tag: TAG, aliexpress_id: "", awin_id: "", template_mensagem: "" };
+const semTag = { ...marca, mercadolivre_tag: "" };
+const PERFIL = "bp20260513110121";
+const MELI = "https://meli.la/1mKJkp9";
+const LISTA_DONO_LONGA = `https://www.mercadolivre.com.br/social/${PERFIL}/lists/d0e1f3ad-67a1-477c-ba58-12fe183b4890?matt_tool=67100026&forceInApp=true`;
+const LISTA_DONO_FINAL = `https://www.mercadolivre.com.br/social/${PERFIL}/lists/d0e1f3ad-67a1-477c-ba58-12fe183b4890?matt_word=${PERFIL}&matt_tool=67100026`;
+const LISTA_TERCEIRO = "https://www.mercadolivre.com.br/social/linksbrazil/lists/b802d155-3565-4b07-8893-04c9e80ed084?forceInApp=true";
+const GRUPO = { lojas: [], nichos: [], desconto_min: 0, preco_min: 0, preco_max: 0 };
+const oferta = (url) => ({ url_afiliado: url, url_original: url });
+const descarte = (url, tag = TAG) =>
+  motivoDescarte(GRUPO, { id: "x", titulo: "15% OFF, Limite", loja: "mercadolivre", preco: 40, preco_antigo: null, imagem_url: "https://x.com/a.jpg", desconto_pct: null, cupom: "", url_afiliado: url, nichos: "", ml_tag: tag });
 
-test("link exato do exemplo: nao recebe a tag do dono e e retido com motivo claro", () => {
-  const conv = converterLinkAfiliado(LISTA, marca);
-  assert.equal(conv.convertido, false);
-  assert.doesNotMatch(conv.urlAfiliado, /matt_word=dono|matt_tool=123456/);
-  assert.equal(linkComTagDoUsuario(LISTA, marca, opcoes), false);
-  assert.match(motivoBloqueioLink({ url_afiliado: LISTA, url_original: LISTA }, marca), /lista ou vitrine social/);
+test("lista de terceiro (link exato do exemplo), manual: nao recebe tag, nao envia e pede lista do dono", async () => {
+  assert.equal(MSG_LISTA_OUTRO_PERFIL, "Esta oferta aponta para uma lista do Mercado Livre de outro perfil e não foi enviada. Troque o link pelo de uma lista do seu próprio perfil (o mesmo usuário da sua tag de afiliado do Mercado Livre).");
+  const r = await linkAfiliadoEditado(LISTA_TERCEIRO, marca);
+  assert.equal(r.ok, true);
+  assert.doesNotMatch(r.url, new RegExp(`matt_word=${PERFIL}`));
+  assert.equal(motivoBloqueioLink(oferta(LISTA_TERCEIRO), marca), MSG_LISTA_OUTRO_PERFIL);
+  assert.equal(motivoBloqueioLink(oferta(r.url), marca), MSG_LISTA_OUTRO_PERFIL);
+  assert.equal(linkDeLojaOficial(LISTA_TERCEIRO, TAG), false);
 });
 
-test("lista com varios produtos: nao escolhe um, oferta fica retida", async () => {
-  rede.set(LISTA, `<html>${prod(1111111111)}${prod(2222222222)}${prod(3333333333)}</html>`);
-  assert.equal((await expandirLink(LISTA)).url, LISTA);
-  const o = await parsearTextoOferta(`15% OFF, Limite\nPor R$ 40\n${LISTA}`, marca);
+test("lista de terceiro, automatico: oferta criada pelo texto fica sem tag; esteira mostra o mesmo pedido", async () => {
+  const o = await parsearTextoOferta(`15% OFF, Limite\nPor R$ 40\n${LISTA_TERCEIRO}`, marca);
   assert.equal(o.convertido, false);
-  assert.match(o.url_afiliado, /\/social\/linksbrazil\/lists\//);
-  assert.doesNotMatch(o.url_afiliado, /dono|123456/);
-  assert.ok(motivoBloqueioLink({ url_afiliado: o.url_afiliado, url_original: o.url_original }, marca));
+  assert.doesNotMatch(o.url_afiliado, new RegExp(PERFIL));
+  assert.equal(motivoBloqueioLink(oferta(o.url_afiliado), marca), MSG_LISTA_OUTRO_PERFIL);
+  assert.equal(descarte(o.url_afiliado), MSG_LISTA_OUTRO_PERFIL);
 });
 
-test("lista com um unico produto: usa o produto com a tag do dono", async () => {
-  rede.set(LISTA, `<html>${prod(1111111111)}${prod(1111111111)}</html>`);
-  const { url } = await expandirLink(LISTA);
-  assert.equal(url, "https://www.mercadolivre.com.br/tenis-corrida/p/MLB1111111111");
-  const conv = converterLinkAfiliado(url, marca);
-  assert.equal(conv.convertido, true);
-  assert.match(conv.urlAfiliado, /p\/MLB1111111111\?matt_word=dono&matt_tool=123456$/);
-  assert.equal(motivoBloqueioLink({ url_afiliado: conv.urlAfiliado, url_original: url }, marca), null);
+test("coletor (RSS) e monitor chamam o conversor direto: ele nao cola a tag do dono em lista de terceiro", () => {
+  const c = converterLinkAfiliado(LISTA_TERCEIRO, {
+    amazon_tag: marca.amazon_tag, shopee_id: marca.shopee_id, mercadolivre_tag: marca.mercadolivre_tag, aliexpress_id: marca.aliexpress_id, awin_id: marca.awin_id,
+  });
+  assert.equal(c.convertido, false);
+  assert.doesNotMatch(c.urlAfiliado, /matt_word|matt_tool/);
+  // produto do ML continua com a tag
+  assert.match(converterLinkAfiliado("https://www.mercadolivre.com.br/tenis/p/MLB1111111111", marca).urlAfiliado, /matt_word=bp20260513110121&matt_tool=67100026$/);
 });
 
-test("perfil social do proprio dono continua aceito na conversao", () => {
-  const meu = "https://www.mercadolivre.com.br/social/Dono/lists/abc";
-  const conv = converterLinkAfiliado(meu, marca);
-  assert.equal(conv.convertido, true);
-  assert.equal(linkComTagDoUsuario(conv.urlAfiliado, marca, opcoes), true);
-});
-
-test("falha de rede: link da lista nao vira link da oferta", async () => {
-  rede.set(LISTA, "falha");
-  const { url } = await expandirLink(LISTA);
-  assert.equal(url, LISTA);
-  const o = await parsearTextoOferta(`15% OFF, Limite\nPor R$ 40\n${LISTA}`, marca);
-  assert.equal(o.convertido, false);
-  assert.match(motivoBloqueioLink({ url_afiliado: o.url_afiliado, url_original: o.url_original }, marca), /outro afiliado/);
-});
-
-test("link editado a mao no painel: com a tag do dono colada, ou em outro dominio do ML, continua bloqueado", () => {
-  const colado = `${LISTA.split("?")[0]}?matt_word=dono&matt_tool=123456`;
-  const cl = "https://www.mercadolibre.cl/social/otro/lists/abc?matt_word=dono&matt_tool=123456";
-  for (const url of [colado, cl, "https://www.mercadolivre.com.br//social/otro?matt_word=dono&matt_tool=123456"]) {
-    assert.ok(ehVitrineML(url), url);
-    assert.match(motivoBloqueioLink({ url_afiliado: url, url_original: url }, marca), /lista ou vitrine social/, url);
+test("lista do dono, manual: sai com matt_word e matt_tool dele (acrescenta, ou troca a tag de outra pessoa)", async () => {
+  for (const colado of [
+    `https://www.mercadolivre.com.br/social/BP20260513110121/lists/d0e1f3ad-67a1-477c-ba58-12fe183b4890`,
+    `https://www.mercadolivre.com.br/social/${PERFIL}/lists/d0e1f3ad-67a1-477c-ba58-12fe183b4890?matt_word=outro&matt_tool=999999`,
+  ]) {
+    const r = await linkAfiliadoEditado(colado, marca);
+    assert.equal(r.ok, true);
+    assert.match(r.url, new RegExp(`matt_word=${PERFIL}&matt_tool=67100026$`));
+    assert.doesNotMatch(r.url, /outro|999999/);
+    assert.equal(motivoBloqueioLink(oferta(r.url), marca), null);
+    assert.equal(descarte(r.url), null);
   }
 });
 
+test("lista do dono, automatico: oferta criada pelo texto sai com a tag e passa na esteira", async () => {
+  const o = await parsearTextoOferta(`Lista\nPor R$ 40\nhttps://www.mercadolivre.com.br/social/${PERFIL}/lists/d0e1f3ad-67a1-477c-ba58-12fe183b4890`, marca);
+  assert.equal(o.convertido, true);
+  assert.equal(o.url_afiliado, LISTA_DONO_FINAL);
+  assert.equal(motivoBloqueioLink(oferta(o.url_afiliado), marca), null);
+  assert.equal(descarte(o.url_afiliado), null);
+});
+
+test("meli.la exato do dono: expande no servidor, valida o perfil, libera e envia com a tag", async () => {
+  rede.set(MELI, `->${LISTA_DONO_LONGA}`);
+  rede.set(LISTA_DONO_LONGA, "<html></html>");
+  const r = await linkAfiliadoEditado(MELI, marca);
+  assert.deepEqual(r, { ok: true, url: LISTA_DONO_FINAL });
+  assert.equal(motivoBloqueioLink(oferta(r.url), marca), null);
+  assert.equal(linkComTagDoUsuario(r.url, marca, { shopeeApiAtiva: false }), true);
+});
+
+test("meli.la para lista de outro perfil fica retido; meli.la de produto segue a conversao de sempre", async () => {
+  rede.set(MELI, `->${LISTA_TERCEIRO}`);
+  const r = await linkAfiliadoEditado(MELI, marca);
+  assert.equal(r.ok, true);
+  assert.equal(motivoBloqueioLink(oferta(r.url), marca), MSG_LISTA_OUTRO_PERFIL);
+  rede.set(MELI, "->https://www.mercadolivre.com.br/tenis/p/MLB1111111111?matt_word=outro");
+  const p = await linkAfiliadoEditado(MELI, marca);
+  assert.equal(p.url, "https://www.mercadolivre.com.br/tenis/p/MLB1111111111?matt_word=bp20260513110121&matt_tool=67100026");
+});
+
+test("meli.la: falha de rede ou redirecionamento para fora do ML nao e aceito", async () => {
+  rede.set(MELI, "falha");
+  const r = await linkAfiliadoEditado(MELI, marca);
+  assert.equal(r.ok, false);
+  assert.match(r.erro, /Não consegui abrir esse link curto do Mercado Livre/);
+  rede.set(MELI, "->https://exemplo-malicioso.com/social/bp20260513110121/lists/x");
+  assert.equal((await linkAfiliadoEditado(MELI, marca)).ok, false);
+  assert.ok(!pedidos.some((p) => p.includes("exemplo-malicioso")));
+});
+
+test("perfil parecido, //, codificacao e matt_tool do dono colado em lista de outro perfil continuam retidos", () => {
+  const dono = { ...marca, mercadolivre_tag: "linksbrazil:67100026" };
+  const casos = [
+    "https://www.mercadolivre.com.br/social/linksbrazil2/lists/abc?matt_word=linksbrazil&matt_tool=67100026",
+    "https://www.mercadolivre.com.br/social/xlinksbrazil/lists/abc?matt_word=linksbrazil&matt_tool=67100026",
+    "https://www.mercadolivre.com.br//social/linksbrazil/lists/abc?matt_word=linksbrazil&matt_tool=67100026",
+    "https://www.mercadolivre.com.br/social/%6cinksbrazil/lists/abc?matt_word=linksbrazil&matt_tool=67100026",
+    "https://www.mercadolivre.com.br/social/linksbrazil/%6cists/abc?matt_word=linksbrazil&matt_tool=67100026",
+    "https://www.mercadolivre.com.br/social/linksbrazil/lists/?matt_word=linksbrazil&matt_tool=67100026",
+    "https://mercadolivre.com.br.exemplo.com/social/linksbrazil/lists/abc?matt_word=linksbrazil&matt_tool=67100026",
+    "https://mercadolivre.com.br@exemplo.com/social/linksbrazil/lists/abc?matt_word=linksbrazil&matt_tool=67100026",
+  ];
+  for (const url of casos) assert.ok(motivoBloqueioLink(oferta(url), dono), url);
+  // lista de terceiro com o matt_tool do dono colado: nao e do dono so por causa do ID
+  const colada = `https://www.mercadolivre.com.br/social/linksbrazil/lists/b802d155?matt_word=${PERFIL}&matt_tool=67100026`;
+  assert.equal(motivoBloqueioLink(oferta(colada), marca), MSG_LISTA_OUTRO_PERFIL);
+  assert.equal(motivoBloqueioLink(oferta(`${LISTA_TERCEIRO.split("?")[0]}?matt_tool=67100026`), marca), MSG_LISTA_OUTRO_PERFIL);
+});
+
+test("sem tag completa configurada: lista fica retida e pede para configurar", () => {
+  for (const m of [semTag, { ...marca, mercadolivre_tag: PERFIL }, { ...marca, mercadolivre_tag: "67100026" }]) {
+    assert.equal(motivoBloqueioLink(oferta(LISTA_DONO_FINAL), m), MSG_LISTA_SEM_TAG);
+  }
+  assert.match(MSG_LISTA_SEM_TAG, /Configure a tag em Afiliados/);
+  assert.equal(descarte(LISTA_DONO_FINAL, ""), MSG_LISTA_SEM_TAG);
+});
+
+// ---- rotas com banco: PATCH do painel e /ir ----
+const db = getDb();
+db.prepare("DELETE FROM marcas").run();
+db.prepare("INSERT INTO marcas (id, nome, slug, mercadolivre_tag, template_mensagem, criado_em) VALUES ('m1', 'M', 'm', ?, 't', ?)").run(TAG, new Date().toISOString());
+function criar(id, url) {
+  db.prepare("INSERT INTO ofertas (id, marca_id, titulo, loja, url_original, url_afiliado, preco, imagem_url, hash_dedup, criado_em) VALUES (?, 'm1', 't', 'mercadolivre', '', ?, 40, 'https://x.com/a.jpg', ?, ?)").run(id, url, id, new Date().toISOString());
+}
+const patch = (id, corpo) => PATCH(new Request("http://x", { method: "PATCH", body: JSON.stringify(corpo) }), { params: Promise.resolve({ id }) });
+const urlSalva = (id) => db.prepare("SELECT url_afiliado FROM ofertas WHERE id = ?").get(id).url_afiliado;
+
+test("Editar oferta: colar o meli.la salva a lista do dono com a tag; falha de rede nao salva nada", async () => {
+  criar("o1", "https://www.amazon.com.br/dp/B0ABC12345");
+  rede.set(MELI, `->${LISTA_DONO_LONGA}`);
+  const ok = await patch("o1", { url_afiliado: MELI, titulo: "15% OFF, Limite", preco: 40 });
+  assert.equal(ok.status, 200);
+  assert.equal(urlSalva("o1"), LISTA_DONO_FINAL);
+
+  criar("o2", "https://www.amazon.com.br/dp/B0ABC12345");
+  rede.set(MELI, "falha");
+  const erro = await patch("o2", { url_afiliado: MELI, titulo: "novo titulo" });
+  assert.equal(erro.status, 502);
+  assert.match((await erro.json()).erro, /Não consegui abrir/);
+  assert.equal(urlSalva("o2"), "https://www.amazon.com.br/dp/B0ABC12345");
+  assert.equal(db.prepare("SELECT titulo FROM ofertas WHERE id = 'o2'").get().titulo, "t");
+});
+
+test("/ir: oferta nunca enviada com lista de outro perfil nao leva ao canal dele; ja publicada e a do dono seguem", async () => {
+  const ir = async (id) => (await irGET(new Request("http://x"), { params: Promise.resolve({ id }) })).headers.get("location");
+  criar("o3", LISTA_TERCEIRO);
+  assert.equal(await ir("o3"), "/vitrine");
+  db.prepare("INSERT INTO envios (id, oferta_id, canal, destino, status, criado_em) VALUES ('e1', 'o3', 'whatsapp_baileys', 'g', 'enviado', ?)").run(new Date().toISOString());
+  assert.equal(await ir("o3"), LISTA_TERCEIRO);
+  criar("o4", LISTA_DONO_FINAL);
+  assert.equal(await ir("o4"), LISTA_DONO_FINAL);
+});
+
 test("links ja publicados com /social/ continuam redirecionando em /l e /ir", () => {
-  assert.equal(destinoAfiliadoValido(LISTA), true);
+  assert.equal(destinoAfiliadoValido(LISTA_TERCEIRO), true);
   assert.equal(destinoAfiliadoValido("https://www.mercadolivre.com.br/social/linksbrazil?matt_word=x&matt_tool=1"), true);
   assert.equal(destinoAfiliadoValido("https://www.mercadolibre.cl/social/x?matt_word=x"), true);
 });

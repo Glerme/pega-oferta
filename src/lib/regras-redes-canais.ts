@@ -40,7 +40,8 @@ export function previaDasRegras(regras: RegrasRedes): PreviaRegras {
   const desde = new Date(Date.now() - 3 * 86_400_000).toISOString();
   const ofertas = getDb()
     .prepare(
-      `SELECT id, titulo, loja, preco, preco_antigo, imagem_url, desconto_pct, cupom, url_afiliado, nichos
+      `SELECT id, titulo, loja, preco, preco_antigo, imagem_url, desconto_pct, cupom, url_afiliado, nichos,
+              (SELECT m.mercadolivre_tag FROM marcas m WHERE m.id = ofertas.marca_id) AS ml_tag
        FROM ofertas WHERE exemplo = 0 AND status != 'descartada' AND criado_em >= ? ORDER BY criado_em DESC LIMIT 1500`
     )
     .all(desde) as unknown as Array<{
@@ -54,6 +55,7 @@ export function previaDasRegras(regras: RegrasRedes): PreviaRegras {
     cupom: string;
     url_afiliado: string;
     nichos: string | null;
+    ml_tag: string | null;
   }>;
   const canal = {
     nichos: regras.nichos,
