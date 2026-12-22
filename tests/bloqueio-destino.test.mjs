@@ -1,4 +1,5 @@
-// Mapa dos bloqueios de destino não reconhecido em cada caminho de envio (comportamento atual, sem mudar src/).
+// Bloqueio de destino não reconhecido e da tag do dono em cada caminho de envio (manual, grupos, automático, API v1, CRM, feed, /bio,
+// PATCH e /ir), com a exceção do legado. Os testes iniciais descrevem o comportamento que já existia; os de feed e /bio, o que foi fechado depois.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -227,4 +228,27 @@ test("feed: oferta legado com destino antigo continua publicável como hoje; a n
   const nova = oferta(url);
   assert.equal((await mandarFeed({ ids: [antiga], canal_id: "canal-teste", legenda: "Oferta #publi" })).ok, true);
   assert.equal((await mandarFeed({ ids: [nova], canal_id: "canal-teste", legenda: "Oferta #publi" })).detalhe, MSG_LINK_AGREGADOR);
+});
+
+test("feed: oferta legado com a tag de outra pessoa é recusada nos dois caminhos; legado com destino não reconhecido segue aceito", async () => {
+  const tercei = "https://www.amazon.com.br/dp/B000000777?tag=outra-pessoa-20";
+  const semTag = "https://www.amazon.com.br/dp/B000000778";
+  const antigaTercei = oferta(tercei, { titulo: "Legado tag de terceiro" });
+  const antigaSemTag = oferta(semTag, { titulo: "Legado sem tag" });
+  const antigaOutroSite = oferta("https://loja-antiga.pega.test/rascunho", { titulo: "Legado outro site" });
+  db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = '__migrado'").run();
+  migrarOfertasLegado(db);
+  for (const id of [antigaTercei, antigaSemTag]) {
+    const r = await mandarFeed({ ids: [id], canal_id: "canal-teste", legenda: "Oferta #publi" });
+    assert.equal(r.ok, false);
+    assert.equal(r.detalhe, MSG_SEM_SUA_TAG);
+  }
+  assert.equal((await mandarFeed({ ids: [antigaOutroSite], canal_id: "canal-teste", legenda: "Oferta #publi" })).ok, true);
+  // Rascunho automático: mesmas ofertas, mesma regra.
+  db.prepare("DELETE FROM configuracoes WHERE chave LIKE '%rascunho%'").run();
+  db.prepare("UPDATE ofertas SET preco = 900, desconto_pct = 90 WHERE id IN (?, ?, ?)").run(antigaTercei, antigaSemTag, antigaOutroSite);
+  const r = rascunhoDoDia();
+  assert.ok(r);
+  assert.ok(!r.ids.includes(antigaTercei) && !r.ids.includes(antigaSemTag));
+  assert.ok(r.ids.includes(antigaOutroSite));
 });

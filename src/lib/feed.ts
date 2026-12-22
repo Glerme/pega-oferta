@@ -12,7 +12,7 @@ import { canaisFeedBuffer, PREFIXO_BUFFER, publicarFeedNoBuffer, type EnvioFeed 
 import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { legendaCarrossel, legendaPost } from "./legenda-feed";
 import { inicioDoDiaISO, motivoBloqueioLink, MSG_MODO_TESTE } from "./disparador";
-import { MOTIVOS_LISTA } from "./motivos-link";
+import { MOTIVOS_SEM_LINK } from "./motivos-link";
 import { notaOferta } from "./nota-oferta";
 
 /** Limite de legenda do Instagram. */
@@ -56,8 +56,9 @@ export function ofertasDoFeed(ids: string[]): { ofertas: Oferta[] } | { erro: st
 function bloqueioDeLinkNoFeed(o: Oferta): string | null {
   const marca = getDb().prepare("SELECT * FROM marcas WHERE id = ?").get(o.marca_id) as Marca | undefined;
   const motivo = motivoBloqueioLink(o, marca);
-  // Oferta legado (já existia quando a regra entrou) segue publicável no feed como antes, exceto lista de outro perfil do ML.
-  if (!motivo || MOTIVOS_LISTA.includes(motivo)) return motivo;
+  // Oferta legado (já existia quando a regra entrou) segue publicável no feed como antes só quando o destino
+  // não é reconhecido (MOTIVOS_SEM_LINK). Sem a tag do dono ou lista de outro perfil do ML: sempre barrada.
+  if (!motivo || !MOTIVOS_SEM_LINK.includes(motivo)) return motivo;
   return getDb().prepare("SELECT 1 FROM ofertas_legado WHERE oferta_id = ? AND url = ?").get(o.id, o.url_afiliado) ? null : motivo;
 }
 
@@ -117,7 +118,7 @@ export async function mandarFeed(p: {
   const motivo = conferirLegenda(legenda);
   if (motivo) return { ok: false, detalhe: motivo };
 
-  // O feed não leva o link, mas a /bio leva: a mesma regra do envio vale (destino reconhecido e a sua tag).
+  // O feed não leva o link, mas a /bio leva: a mesma regra do envio vale (destino reconhecido e a sua tag; só oferta legado com destino não reconhecido é poupada).
   for (const x of r.ofertas) {
     const bloqueio = bloqueioDeLinkNoFeed(x);
     if (bloqueio) return { ok: false, detalhe: bloqueio };
