@@ -20,7 +20,7 @@ O proxy desta instalação é o Traefik do EasyPanel, que gera as rotas a partir
 
 1. No serviço, em **Domínios → Adicionar domínio**, informe o host do grupo, ligue HTTPS (certificado automático), defina o caminho (Path) `/l/` e a porta `3000`. O caminho vira `Host(...) && PathPrefix("/l/")`. Repita por domínio.
 2. Confirme que o domínio do painel continua sem Path e que `NEXT_PUBLIC_APP_URL` e `PEGA_CONFIAR_PROXY` (se usado) estão nas variáveis do serviço. Mudar `NEXT_PUBLIC_APP_URL` exige novo build.
-3. Verifique o último salto: `curl -sI https://<host-do-grupo>/` deve dar 404 do Traefik (fora de `/l/`), e `https://<host-do-grupo>/l/verificar` deve responder `pega=...`. Se for ligar `PEGA_CONFIAR_PROXY=1`, confirme que o Traefik repassa o IP real e que a porta 3000 não está publicada no host.
+3. Verifique o último salto: `curl -sI https://<host-do-grupo>/` deve dar 404 do Traefik (fora de `/l/`), e `https://<host-do-grupo>/l/verificar` deve responder 200 com a prova de texto. Se for ligar `PEGA_CONFIAR_PROXY=1`, confirme que o Traefik repassa o IP real e que a porta 3000 não está publicada no host.
 4. Ajuste a sonda de saúde, se houver, como descrito em **Sonda de saúde HTTP**.
 5. Em **Configurações → Domínios**, clique em **Verificar agora** e só então escolha o domínio nos grupos.
 
