@@ -170,6 +170,8 @@ export async function executarCicloAutomacao(forcar = false) {
 
   // Conexoes antigas (Telegram, webhook, Evolution...) continuam recebendo o que voce aprovar
   if (conexoesAntigasRecebem()) {
+    // Marca apagada: a oferta volta para "nova" (com o selo da Esteira) antes do corte, senao trava o ciclo e ocupa vaga.
+    db.prepare("UPDATE ofertas SET status = 'nova' WHERE status = 'aprovada' AND marca_id NOT IN (SELECT id FROM marcas)").run();
     const aprovadas = db
       .prepare("SELECT id FROM ofertas WHERE status = 'aprovada' ORDER BY criado_em DESC LIMIT 20")
       .all() as unknown as Array<{ id: string }>;

@@ -10,12 +10,17 @@ export const MSG_LISTA_OUTRO_PERFIL =
 export const MSG_LISTA_SEM_TAG =
   "Esta oferta aponta para uma lista do Mercado Livre e não foi enviada, porque falta a tag completa do Mercado Livre (usuário e ID) para conferir se a lista é sua. Configure a tag em Afiliados e use o link de uma lista do seu próprio perfil.";
 
+/** Marca da oferta não existe mais (não é problema de link, por isso fica fora de MOTIVOS_DE_LINK). */
+export const MSG_MARCA_APAGADA =
+  "A marca desta oferta foi apagada e ela não foi enviada. Descarte esta oferta e cadastre de novo em uma marca que existe.";
+
 /** Aviso curto do selo da Esteira clássica (Telegram/webhook): o que vai acontecer e o que fazer. Sem entrada aqui, vale a mensagem completa. */
 const AVISOS_CURTOS: Record<string, string> = {
   [MSG_LINK_AGREGADOR]: "Não vai sair no Telegram/webhook: o link não é de uma loja oficial. Troque pelo link da página da loja.",
   [MSG_SEM_SUA_TAG]: "Não vai sair no Telegram/webhook: o link não tem a sua tag de afiliado. Confira as tags em Afiliados e gere o link de novo.",
   [MSG_LISTA_OUTRO_PERFIL]: "Não vai sair no Telegram/webhook: é lista do Mercado Livre de outro perfil. Use uma lista do seu perfil.",
   [MSG_LISTA_SEM_TAG]: "Não vai sair no Telegram/webhook: falta a tag completa do Mercado Livre. Configure em Afiliados.",
+  [MSG_MARCA_APAGADA]: "Não vai sair no Telegram/webhook: a marca desta oferta foi apagada. Descarte esta oferta e cadastre de novo em uma marca que existe.",
 };
 export const avisoCurto = (motivo: string) => AVISOS_CURTOS[motivo] ?? motivo;
 
