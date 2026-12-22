@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDb, type Marca } from "@/lib/db";
-import { converterLinkAfiliado } from "@/lib/afiliado";
+import { converterLinkAfiliado, linkAliExpressDeTerceiro } from "@/lib/afiliado";
 
 export interface PadraoCupom {
   estilo: "oficial" | "dark" | "personalizado";
@@ -86,7 +86,9 @@ export function resolverLinksLojasComAfiliado(padrao: PadraoCupom): Record<strin
       continue;
     }
     if (marca) {
-      resultado[loja] = converterLinkAfiliado(alvo, marca).urlAfiliado;
+      const conv = converterLinkAfiliado(alvo, marca);
+      // Link colado de terceiro (a.aliexpress.com, moedas) que nao deu pra converter: sem link, nao o dele
+      resultado[loja] = !conv.convertido && loja === "aliexpress" && linkAliExpressDeTerceiro(alvo) ? "" : conv.urlAfiliado;
     } else {
       resultado[loja] = alvo;
     }

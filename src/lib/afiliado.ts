@@ -104,8 +104,24 @@ export function linkDeLojaOficial(url: string | null | undefined): boolean {
   // deep_link.htm (sua aff_short_key) ou /e/ (promotion_link da API de afiliados): a tag e conferida em linkComTagDoUsuario
   if (/^s\.click\.aliexpress\.com$/.test(host)) return /\/(deep_link\.htm|e\/)/i.test(u);
   if (!hostDeLoja(host)) return false;
+  // a.aliexpress.* e encurtador de campanha de terceiro (nao e pagina de loja): mesma regra de chegouNaLoja
+  if (/^a\.aliexpress\./.test(host)) return false;
   if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/(sec|social)\//i.test(u)) return false;
   return true;
+}
+
+/** Link do AliExpress que e encurtador, pagina de moedas ou traz rastreio de outro afiliado: nunca vira alvo do nosso deep link. */
+export function linkAliExpressDeTerceiro(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return (
+      /^(a|s\.click)\.aliexpress\./i.test(u.hostname) ||
+      /\/p\/coin-index/i.test(u.pathname) ||
+      [...u.searchParams.keys()].some((k) => /^(aff_|sk$|productIds$)/i.test(k))
+    );
+  } catch {
+    return false;
+  }
 }
 
 const UA_EXPANDIR =
@@ -539,10 +555,7 @@ export function converterLinkAfiliado(
       const id = idProdutoAliExpress(urlExpandida);
       // Encurtador (a./s.click) ou pagina de campanha de outro afiliado sem produto identificavel: nao
       // aninha o link dele no nosso deep link (abriria a campanha dele). Fica sem converter.
-      const deTerceiro =
-        /^(a|s\.click)\.aliexpress\./i.test(u.hostname) ||
-        [...new URL(urlExpandida).searchParams.keys()].some((k) => /^(aff_|sk$|productIds$)/i.test(k));
-      if (!id && deTerceiro) return { urlAfiliado: urlExpandida, loja, convertido: false };
+      if (!id && linkAliExpressDeTerceiro(urlExpandida)) return { urlAfiliado: urlExpandida, loja, convertido: false };
       const alvo = id ? `https://pt.aliexpress.com/item/${id}.html` : `${u.origin}${u.pathname}`;
       return {
         urlAfiliado: `https://s.click.aliexpress.com/deep_link.htm?aff_short_key=${encodeURIComponent(
