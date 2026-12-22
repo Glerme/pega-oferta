@@ -5,6 +5,10 @@ import { parsearTextoOferta } from "@/lib/parser";
 import { jaExisteRecente } from "@/lib/coletor";
 import { registrarCupomAutomatico } from "@/lib/scraper-og";
 import { registrarPrecoHistorico } from "@/lib/db-v3";
+import { conexoesAntigasRecebem } from "@/lib/automacao";
+import { motivoBloqueioLink } from "@/lib/disparador";
+import { credenciaisShopee } from "@/lib/shopee-api";
+import { credenciaisAliExpress } from "@/lib/aliexpress-api";
 
 export async function GET(req: Request) {
   expirarOfertasAntigas();
@@ -51,7 +55,17 @@ export async function GET(req: Request) {
     expiradas: por.descartada || 0,
     todas: (por.nova || 0) + (por.aprovada || 0) + (por.enviada || 0),
   };
-  return NextResponse.json({ ofertas, contagem });
+  // Selo da Esteira classica: so oferta nova que o Piloto seguraria nas conexoes antigas. Config e marcas lidas uma vez.
+  let motivoRetencao = (_o: Oferta): string | null => null;
+  if (conexoesAntigasRecebem()) {
+    const marcas = new Map((db.prepare("SELECT * FROM marcas").all() as unknown as Marca[]).map((m) => [m.id, m]));
+    const apis = { shopeeApiAtiva: Boolean(credenciaisShopee()), aliexpressApiAtiva: Boolean(credenciaisAliExpress()) };
+    motivoRetencao = (o) => motivoBloqueioLink(o, marcas.get(o.marca_id), apis);
+  }
+  return NextResponse.json({
+    ofertas: ofertas.map((o) => (o.status === "nova" ? { ...o, motivo_retencao: motivoRetencao(o) } : o)),
+    contagem,
+  });
 }
 
 export async function POST(req: Request) {

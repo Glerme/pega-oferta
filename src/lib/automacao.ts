@@ -114,6 +114,11 @@ export async function checarMonitor(monitorId: string): Promise<ResultadoMonitor
   };
 }
 
+/** O Piloto manda as aprovadas para as conexoes antigas (Telegram, webhook...)? So ai uma oferta de link barrado fica retida. */
+export function conexoesAntigasRecebem(): boolean {
+  return getConfigAutomacao().disparar_aprovadas && Boolean(getDbV4().prepare("SELECT 1 FROM conexoes WHERE ativa = 1 LIMIT 1").get());
+}
+
 export async function executarCicloAutomacao(forcar = false) {
   const db = getDbV4();
   const cfg = getConfigAutomacao();
@@ -164,8 +169,7 @@ export async function executarCicloAutomacao(forcar = false) {
   triarTodos();
 
   // Conexoes antigas (Telegram, webhook, Evolution...) continuam recebendo o que voce aprovar
-  const temConexao = db.prepare("SELECT 1 FROM conexoes WHERE ativa = 1 LIMIT 1").get();
-  if (cfg.disparar_aprovadas && temConexao) {
+  if (conexoesAntigasRecebem()) {
     const aprovadas = db
       .prepare("SELECT id FROM ofertas WHERE status = 'aprovada' ORDER BY criado_em DESC LIMIT 20")
       .all() as unknown as Array<{ id: string }>;

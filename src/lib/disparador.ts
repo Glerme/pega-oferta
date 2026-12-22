@@ -43,13 +43,17 @@ export function motivoListaSocial(url: string | null | undefined, marca: Pick<Ma
 }
 
 /** Motivo para bloquear o envio, ou null se o link e de loja oficial e tem a sua tag. */
-export function motivoBloqueioLink(oferta: Oferta, marca: Marca | undefined): string | null {
+export function motivoBloqueioLink(
+  oferta: Oferta,
+  marca: Marca | undefined,
+  // Quem lista varias ofertas le as credenciais uma vez e passa aqui.
+  apis = { shopeeApiAtiva: Boolean(credenciaisShopee()), aliexpressApiAtiva: Boolean(credenciaisAliExpress()) }
+): string | null {
   const lista = motivoListaSocial(oferta.url_afiliado, marca);
   if (lista) return lista;
   if (linkDeAgregador(oferta.url_afiliado, marca?.mercadolivre_tag)) return MSG_LINK_AGREGADOR;
   const comTag = linkComTagDoUsuario(oferta.url_afiliado, marca, {
-    shopeeApiAtiva: Boolean(credenciaisShopee()),
-    aliexpressApiAtiva: Boolean(credenciaisAliExpress()),
+    ...apis,
     urlOriginal: oferta.url_original,
   });
   return comTag ? null : MSG_SEM_SUA_TAG;
