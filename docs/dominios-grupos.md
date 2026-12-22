@@ -18,11 +18,31 @@ O domínio padrão é usado se a seleção estiver vazia, pausada ou indisponív
 
 O proxy desta instalação é o Traefik do EasyPanel, que gera as rotas a partir de **Domínios** do serviço `apps_pega-oferta`. O painel (`NEXT_PUBLIC_APP_URL`) é um domínio **sem** Path e os domínios de grupo ficam restritos a `/l/`. A aplicação ainda recusa qualquer rota além de `/l/verificar` e `/l/<7 caracteres>` (GET/HEAD) nesses hosts. O mesmo guia aparece em **Configurações → Domínios**, sempre com exemplos fixos (`meudominio.com.br`, `painel.exemplo.com.br`, `203.0.113.10`); os valores reais (TXT, destino do CNAME e IP) ficam só no cartão de cada domínio.
 
-1. No serviço, em **Domínios → Adicionar domínio**, informe o host do grupo, ligue HTTPS (certificado automático), defina o caminho (Path) `/l/` e a porta `3000`. O caminho vira `Host(...) && PathPrefix("/l/")`. Repita por domínio.
+1. No serviço, em **Domínios → Adicionar domínio**, informe o host do grupo, ligue HTTPS (certificado automático) e a porta `3000`. Preencha `/l/` nos **dois** campos de caminho do EasyPanel: o do domínio (Path que a rota Traefik casa) e o do destino (caminho enviado à aplicação). Os dois com `/l/` fazem o pedido chegar como `/l/<código>`. Não use StripPrefix nem reescrita que remova `/l/`: a aplicação só serve `/l/verificar` e `/l/<7 caracteres>` e responde 403 a qualquer outro caminho nesses hosts. A rota vira `Host(...) && PathPrefix("/l/")`. Repita por domínio.
 2. Confirme que o domínio do painel continua sem Path e que `NEXT_PUBLIC_APP_URL` e `PEGA_CONFIAR_PROXY` (se usado) estão nas variáveis do serviço. Mudar `NEXT_PUBLIC_APP_URL` exige novo build.
 3. Verifique o último salto: `curl -sI https://<host-do-grupo>/` deve dar 404 do Traefik (fora de `/l/`), e `https://<host-do-grupo>/l/verificar` deve responder 200 com a prova de texto. Se for ligar `PEGA_CONFIAR_PROXY=1`, confirme que o Traefik repassa o IP real e que a porta 3000 não está publicada no host.
 4. Ajuste a sonda de saúde, se houver, como descrito em **Sonda de saúde HTTP**.
 5. Em **Configurações → Domínios**, clique em **Verificar agora** e só então escolha o domínio nos grupos.
+
+### Se `/l/verificar` falha
+
+Teste de fora, `curl -isS https://<host-do-grupo>/l/verificar`, e de dentro do último salto, `curl -isS -H "Host: <host-do-grupo>" http://127.0.0.1:3000/l/verificar`. O esperado é 200 com a prova de texto.
+
+- **404 sem corpo da aplicação (página do Traefik):** a rota não existe para esse host ou caminho. Confira se o domínio foi adicionado no serviço, se o Path do domínio é `/l/` e se a porta é `3000`.
+- **404 "Domínio não encontrado." (texto da aplicação):** o proxy chegou, mas o host não está cadastrado em **Configurações → Domínios**, ou chegou com outro `Host`. Cadastre o domínio ou faça o proxy preservar o `Host` original.
+- **403 "Endereço ou rota não permitidos":** o caminho chegou diferente de `/l/verificar` (campo de destino vazio, `/`, StripPrefix ou reescrita), o método não é GET/HEAD, ou o `Host` não é o cadastrado. Confira os dois campos de caminho e remova StripPrefix.
+- **301/302/308 (redirect):** o proxy ou o provedor redireciona HTTP→HTTPS ou para `www`. A verificação não segue redirects: use o host exato cadastrado e deixe o HTTPS responder direto nele.
+- **Erro de certificado ou timeout:** o HTTPS não foi emitido ou o DNS ainda não aponta ao proxy. Confira os registros A/AAAA/CNAME (e o TXT) com `dig`, aguarde a propagação, e depois a emissão do certificado no EasyPanel. Todos os IPs A/AAAA anunciados precisam responder.
+- **200 com texto diferente ou 502/503:** outro serviço responde nesse host, ou a aplicação está fora. Veja os logs do serviço e a porta `3000`.
+
+### Registro de ambiente e pendências
+
+**Confirmado pelo painel (somente isto):** no domínio Achado Ninja, o controle (TXT), o DNS e o HTTPS foram verificados com esse mapeamento de Path `/l/`. Não se estende a outros domínios nem ao restante da instalação.
+
+**Ainda pendente de checagem no ambiente real:**
+- cabeçalhos do último salto no Traefik (`Host`, `X-Real-IP`, `X-Forwarded-Proto`) e porta `3000` não publicada, antes de ligar `PEGA_CONFIAR_PROXY=1`;
+- abertura de um link curto `/l/<código>` real pelo domínio de grupo (302 ao destino e clique registrado);
+- a sonda de saúde HTTP (ou o healthcheck do EasyPanel) funcionando com o `Host` do painel em `/l/ping`.
 
 **Reversão no EasyPanel.** Antes de reimplantar a versão anterior (que não isola hosts por rota), mantenha os domínios de grupo com Path `/l/` no Traefik, para que continuem sem alcançar painel e API. Depois reimplante a imagem/commit anterior e remova `PEGA_CONFIAR_PROXY` se não era usada antes. Para só parar de usar um domínio, escolha **Padrão** nos grupos ou **Pausar** o domínio (veja Reversão abaixo) e mantenha a rota enquanto houver links publicados.
 
