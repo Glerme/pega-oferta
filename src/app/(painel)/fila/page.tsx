@@ -8,6 +8,7 @@ import { ComoFunciona, type GrupoCadastrado } from "@/components/central-grupos"
 import { EsteiraUnica } from "@/components/esteira-unica";
 import { RascunhoCarrossel } from "@/components/rascunho-carrossel";
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   ExternalLink,
@@ -56,6 +57,7 @@ interface OfertaEsteira {
   origem_label?: string;
   texto_original?: string | null;
   status: "nova" | "aprovada" | "enviada" | "descartada";
+  motivo_retencao?: string | null;
   cliques: number;
   nichos?: string | null;
 }
@@ -664,6 +666,12 @@ export default function FilaPage() {
                             <span className="mt-1 inline-block rounded bg-fogo-suave px-1.5 py-0.5 text-[10px] font-bold text-fogo">
                               ⚠️ Link nao convertido
                             </span>
+                          )}
+                          {o.motivo_retencao && (
+                            <p className="mt-1.5 flex items-start gap-1.5 rounded-[8px] bg-fogo-suave px-2 py-1.5 text-xs font-medium leading-snug text-tinta">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fogo" aria-hidden />
+                              <span>{o.motivo_retencao}</span>
+                            </p>
                           )}
                           <div className="mt-1.5 flex items-center justify-between">
                             <span className="num text-xs font-bold text-tinta">{fmt(o.preco)}</span>

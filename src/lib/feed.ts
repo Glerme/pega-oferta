@@ -12,6 +12,7 @@ import { canaisFeedBuffer, PREFIXO_BUFFER, publicarFeedNoBuffer, type EnvioFeed 
 import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { legendaCarrossel, legendaPost } from "./legenda-feed";
 import { inicioDoDiaISO, motivoBloqueioLink, MSG_MODO_TESTE } from "./disparador";
+import { destinoAfiliadoValido } from "./destino-link";
 import { MOTIVOS_SEM_LINK } from "./motivos-link";
 import { notaOferta } from "./nota-oferta";
 
@@ -57,8 +58,9 @@ function bloqueioDeLinkNoFeed(o: Oferta): string | null {
   const marca = getDb().prepare("SELECT * FROM marcas WHERE id = ?").get(o.marca_id) as Marca | undefined;
   const motivo = motivoBloqueioLink(o, marca);
   // Oferta legado (já existia quando a regra entrou) segue publicável no feed como antes só quando o destino
-  // não é reconhecido (MOTIVOS_SEM_LINK). Sem a tag do dono ou lista de outro perfil do ML: sempre barrada.
-  if (!motivo || !MOTIVOS_SEM_LINK.includes(motivo)) return motivo;
+  // não é reconhecido. Todo link reconhecido de loja sem a tag do dono (não só encurtador: amzn.to, meli.la, ML /sec),
+  // e lista de outro perfil, é sempre barrado.
+  if (!motivo || !MOTIVOS_SEM_LINK.includes(motivo) || destinoAfiliadoValido(o.url_afiliado)) return motivo;
   return getDb().prepare("SELECT 1 FROM ofertas_legado WHERE oferta_id = ? AND url = ?").get(o.id, o.url_afiliado) ? null : motivo;
 }
 

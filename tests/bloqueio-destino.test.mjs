@@ -252,3 +252,25 @@ test("feed: oferta legado com a tag de outra pessoa é recusada nos dois caminho
   assert.ok(!r.ids.includes(antigaTercei) && !r.ids.includes(antigaSemTag));
   assert.ok(r.ids.includes(antigaOutroSite));
 });
+
+test("feed: oferta legado com encurtador (amzn.to, meli.la, ML /sec) é recusada nos dois caminhos; lista de outro perfil também", async () => {
+  const lista = "https://www.mercadolivre.com.br/social/outroperfil/lists/b802d155-3565-4b07-8893-04c9e80ed084";
+  const ids = [
+    oferta("https://amzn.to/legado1", { titulo: "Legado amzn.to" }),
+    oferta("https://meli.la/legado2", { titulo: "Legado meli.la" }),
+    oferta("https://mercadolivre.com/sec/legado3", { titulo: "Legado ML sec" }),
+  ];
+  const idLista = oferta(lista, { titulo: "Legado lista de outro perfil" });
+  db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = '__migrado'").run();
+  migrarOfertasLegado(db);
+  for (const id of ids) {
+    const r = await mandarFeed({ ids: [id], canal_id: "canal-teste", legenda: "Oferta #publi" });
+    assert.equal(r.ok, false);
+    assert.equal(r.detalhe, MSG_LINK_AGREGADOR);
+  }
+  assert.equal((await mandarFeed({ ids: [idLista], canal_id: "canal-teste", legenda: "Oferta #publi" })).ok, false);
+  db.prepare("DELETE FROM configuracoes WHERE chave LIKE '%rascunho%'").run();
+  db.prepare("UPDATE ofertas SET preco = 900, desconto_pct = 90 WHERE id IN (?, ?, ?, ?)").run(...ids, idLista);
+  const r = rascunhoDoDia();
+  assert.ok(!r || ![...ids, idLista].some((id) => r.ids.includes(id)));
+});

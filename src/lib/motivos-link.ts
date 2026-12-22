@@ -10,6 +10,15 @@ export const MSG_LISTA_OUTRO_PERFIL =
 export const MSG_LISTA_SEM_TAG =
   "Esta oferta aponta para uma lista do Mercado Livre e não foi enviada, porque falta a tag completa do Mercado Livre (usuário e ID) para conferir se a lista é sua. Configure a tag em Afiliados e use o link de uma lista do seu próprio perfil.";
 
+/** Aviso curto do selo da Esteira clássica (Telegram/webhook): o que vai acontecer e o que fazer. Sem entrada aqui, vale a mensagem completa. */
+const AVISOS_CURTOS: Record<string, string> = {
+  [MSG_LINK_AGREGADOR]: "Não vai sair no Telegram/webhook: o link não é de uma loja oficial. Troque pelo link da página da loja.",
+  [MSG_SEM_SUA_TAG]: "Não vai sair no Telegram/webhook: o link não tem a sua tag de afiliado. Confira as tags em Afiliados e gere o link de novo.",
+  [MSG_LISTA_OUTRO_PERFIL]: "Não vai sair no Telegram/webhook: é lista do Mercado Livre de outro perfil. Use uma lista do seu perfil.",
+  [MSG_LISTA_SEM_TAG]: "Não vai sair no Telegram/webhook: falta a tag completa do Mercado Livre. Configure em Afiliados.",
+};
+export const avisoCurto = (motivo: string) => AVISOS_CURTOS[motivo] ?? motivo;
+
 /** Textos curtos que a Esteira gravava antes das mensagens completas. */
 const SEM_LINK_ANTIGO = "Sem link oficial de loja";
 const SEM_TAG_ANTIGO = "Link sem a sua tag de afiliado";
