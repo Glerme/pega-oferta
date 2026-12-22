@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { z } from "zod";
 import { NOMES_LOJAS, type LojaDetectada } from "@/lib/mensagem-oferta";
-import { reavaliarSemFoto } from "@/lib/grupos";
+import { reavaliarLink, reavaliarSemFoto } from "@/lib/grupos";
+import { linkAfiliadoEditado } from "@/lib/afiliado";
+import type { Marca } from "@/lib/db";
 import { temFoto } from "@/lib/disparador";
 import { destinoAfiliadoValido } from "@/lib/destino-link";
 
@@ -32,7 +34,9 @@ export async function PATCH(
 ) {
   const { id } = await context.params;
   const db = getDb();
-  const existente = db.prepare("SELECT id, url_afiliado FROM ofertas WHERE id = ?").get(id) as { id: string; url_afiliado: string } | undefined;
+  const existente = db.prepare("SELECT id, marca_id, url_afiliado FROM ofertas WHERE id = ?").get(id) as
+    | { id: string; marca_id: string; url_afiliado: string }
+    | undefined;
   if (!existente) {
     return NextResponse.json({ erro: "Oferta nao encontrada." }, { status: 404 });
   }
@@ -40,16 +44,27 @@ export async function PATCH(
   if (!validacao.success) {
     return NextResponse.json({ erro: validacao.error.issues[0]?.message || "Dados invalidos." }, { status: 400 });
   }
-  const novoDestino = validacao.data.url_afiliado;
-  if (novoDestino !== undefined && novoDestino !== existente.url_afiliado && !destinoAfiliadoValido(novoDestino)) {
-    return NextResponse.json({ erro: "Link de afiliado deve ser de uma loja ou afiliado reconhecido." }, { status: 400 });
+  // Link novo: link curto do ML (meli.la, /sec/) e expandido aqui e so entao validado; lista do dono ganha a tag dele.
+  // Se nao abrir, nada e salvo e o painel mantem o que foi digitado.
+  let linkMudou = false;
+  if (validacao.data.url_afiliado && validacao.data.url_afiliado !== existente.url_afiliado) {
+    const marca = db.prepare("SELECT * FROM marcas WHERE id = ?").get(existente.marca_id) as Marca | undefined;
+    const r = marca ? await linkAfiliadoEditado(validacao.data.url_afiliado, marca) : { ok: true as const, url: validacao.data.url_afiliado };
+    if (!r.ok) return NextResponse.json({ erro: r.erro }, { status: 502 });
+    // Só depois da expansão vale a regra estrita; lista /social/ de outro perfil passa (e fica retida com motivo).
+    if (!destinoAfiliadoValido(r.url)) {
+      return NextResponse.json({ erro: "Link de afiliado deve ser de uma loja ou afiliado reconhecido." }, { status: 400 });
+    }
+    validacao.data.url_afiliado = r.url;
+    linkMudou = true;
   }
   const campos = Object.entries(validacao.data).filter(([, valor]) => valor !== undefined);
   if (campos.length) {
     const set = campos.map(([campo]) => `${campo} = ?`).join(", ");
     db.prepare(`UPDATE ofertas SET ${set} WHERE id = ?`).run(...campos.map(([, valor]) => valor), id);
-    if (novoDestino !== undefined && novoDestino !== existente.url_afiliado) db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = ?").run(id);
+    if (linkMudou) db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = ?").run(id);
     if (temFoto(validacao.data.imagem_url)) reavaliarSemFoto(id);
+    if (linkMudou) reavaliarLink(id);
   }
 
   const oferta = db.prepare("SELECT * FROM ofertas WHERE id = ?").get(id);

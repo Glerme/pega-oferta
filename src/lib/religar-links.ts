@@ -81,7 +81,7 @@ export async function religarLinksSemLoja(): Promise<{ religadas: number; tentad
       if (!loja) continue;
 
       const conv = await finalizarLinkAfiliado(converterLinkAfiliado(loja, marca), loja);
-      if (!linkDeLojaOficial(conv.urlAfiliado)) continue;
+      if (!linkDeLojaOficial(conv.urlAfiliado, marca.mercadolivre_tag)) continue;
       // So devolve pra fila se agora o link sai com a tag dele (senao travaria de novo no envio)
       if (!linkComTagDoUsuario(conv.urlAfiliado, marca, {
         shopeeApiAtiva: Boolean(credenciaisShopee()),

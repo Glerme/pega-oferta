@@ -327,7 +327,7 @@ export function EsteiraUnica(props: {
                               ) : null}
                               {c.motivo || "Não combinou"}
                             </p>
-                            {c.motivo !== "Sem link oficial de loja" && (
+                            {c.motivo !== "Sem link oficial de loja" && !/^Esta oferta aponta para uma lista do Mercado Livre/.test(c.motivo) && (
                               <button
                                 type="button"
                                 disabled={ocupado !== null}

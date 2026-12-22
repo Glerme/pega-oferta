@@ -4,7 +4,7 @@ import {
   FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
   excluiCarroMoto, lerListaNichos, lerPalavrasNicho,
 } from "./nichos";
-import { bloqueioGlobal, dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, MOTIVO_SEM_FOTO, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
+import { bloqueioGlobal, dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, motivoListaSocial, MOTIVO_SEM_FOTO, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
 import { notaOferta, type DadosNota } from "./nota-oferta";
 import {
   avaliarPrioridadeBusca,
@@ -525,6 +525,8 @@ interface OfertaTriagem {
   cupom: string;
   url_afiliado: string;
   nichos: string | null;
+  /** Tag do Mercado Livre da marca da oferta: so ela diz se a lista /social/ e do dono. */
+  ml_tag?: string | null;
 }
 
 /** Motivo de quando o link nao leva a tag do usuario (ver religar-links). */
@@ -561,7 +563,10 @@ export function motivoDescarte(
   const casa = compararPalavrasNicho(o.titulo);
   if (filtro && casa(filtro.exclusoes)) return "Palavra excluída pelo grupo";
   const loja = detectarLoja(o.url_afiliado || "");
-  if (!linkDeLojaOficial(o.url_afiliado)) return "Sem link oficial de loja";
+  // Lista do Mercado Livre de outro perfil: a esteira mostra o mesmo pedido do envio (trocar pela lista do dono)
+  const lista = motivoListaSocial(o.url_afiliado, { mercadolivre_tag: o.ml_tag || "" });
+  if (lista) return lista;
+  if (!linkDeLojaOficial(o.url_afiliado, o.ml_tag)) return "Sem link oficial de loja";
   if (!temFoto(o.imagem_url)) return MOTIVO_SEM_FOTO;
   if (g.lojas.length && !(g.lojas as string[]).includes(loja)) return `${NOME_LOJA[loja] || loja} desmarcada no grupo`;
   if (g.nichos.length || filtro?.temCategorias) {
@@ -591,7 +596,8 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
   classificarOfertasPendentes();
   const novas = db
     .prepare(
-      `SELECT o.id, o.titulo, o.loja, o.preco, o.preco_antigo, o.imagem_url, o.desconto_pct, o.cupom, o.url_afiliado, o.nichos
+      `SELECT o.id, o.titulo, o.loja, o.preco, o.preco_antigo, o.imagem_url, o.desconto_pct, o.cupom, o.url_afiliado, o.nichos,
+              (SELECT m.mercadolivre_tag FROM marcas m WHERE m.id = o.marca_id) AS ml_tag
        FROM ofertas o
        LEFT JOIN fontes f ON f.id = o.fonte_id
        WHERE o.exemplo = 0 AND o.status != 'descartada'
@@ -642,6 +648,15 @@ export function reavaliarSemFoto(ofertaId: string) {
   getDbGrupos()
     .prepare("DELETE FROM grupo_esteira WHERE oferta_id = ? AND status = 'descartada' AND motivo = ? AND manual = 0")
     .run(ofertaId, MOTIVO_SEM_FOTO);
+}
+
+/** Link da oferta foi trocado: tira os descartes automaticos de link/lista para a proxima triagem reavaliar. */
+export function reavaliarLink(ofertaId: string) {
+  getDbGrupos()
+    .prepare(
+      "DELETE FROM grupo_esteira WHERE oferta_id = ? AND status = 'descartada' AND manual = 0 AND motivo IN (?, ?, ?, ?)"
+    )
+    .run(ofertaId, "Sem link oficial de loja", MOTIVO_SEM_TAG, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG);
 }
 
 export function triarTodos() {
@@ -862,6 +877,10 @@ async function enviarUma(
   if (r.enviados) {
     marcar("enviada");
     return { ok: true, parar: false, detalhe: r.detalhe };
+  }
+  if (r.status === "erro" && (r.detalhe === MSG_LISTA_OUTRO_PERFIL || r.detalhe === MSG_LISTA_SEM_TAG)) {
+    marcar("descartada", r.detalhe);
+    return { ok: false, parar: false, detalhe: r.detalhe };
   }
   if (r.status === "erro" && /link oficial/i.test(r.detalhe)) {
     marcar("descartada", "Sem link oficial de loja");
