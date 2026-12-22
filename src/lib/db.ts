@@ -270,11 +270,14 @@ export function getDb(): DatabaseSync {
  */
 export function migrarOfertasLegado(db: DatabaseSync) {
   db.exec("CREATE TABLE IF NOT EXISTS ofertas_legado (oferta_id TEXT PRIMARY KEY, url TEXT NOT NULL)");
-  if (db.prepare("SELECT 1 FROM ofertas_legado WHERE oferta_id = '__migrado'").get()) return;
-  db.exec("BEGIN");
+  // BEGIN IMMEDIATE serializa processos que sobem juntos: a checagem da sentinela e a marcação
+  // ficam na mesma transação de escrita, e quem chega depois vê a sentinela e sai.
+  db.exec("BEGIN IMMEDIATE");
   try {
-    db.exec("INSERT OR IGNORE INTO ofertas_legado (oferta_id, url) SELECT id, url_afiliado FROM ofertas");
-    db.exec("INSERT INTO ofertas_legado (oferta_id, url) VALUES ('__migrado', '')");
+    if (!db.prepare("SELECT 1 FROM ofertas_legado WHERE oferta_id = '__migrado'").get()) {
+      db.exec("INSERT OR IGNORE INTO ofertas_legado (oferta_id, url) SELECT id, url_afiliado FROM ofertas");
+      db.exec("INSERT INTO ofertas_legado (oferta_id, url) VALUES ('__migrado', '')");
+    }
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");

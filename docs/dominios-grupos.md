@@ -35,11 +35,9 @@ Teste de fora, `curl -isS https://<host-do-grupo>/l/verificar`, e de dentro do �
 - **Erro de certificado ou timeout:** o HTTPS não foi emitido ou o DNS ainda não aponta ao proxy. Confira os registros A/AAAA/CNAME (e o TXT) com `dig`, aguarde a propagação, e depois a emissão do certificado no EasyPanel. Todos os IPs A/AAAA anunciados precisam responder.
 - **200 com texto diferente ou 502/503:** outro serviço responde nesse host, ou a aplicação está fora. Veja os logs do serviço e a porta `3000`.
 
-### Registro de ambiente e pendências
+### Checagens a fazer no ambiente real
 
-**Confirmado pelo painel (somente isto):** no domínio Achado Ninja, o controle (TXT), o DNS e o HTTPS foram verificados com esse mapeamento de Path `/l/`. Não se estende a outros domínios nem ao restante da instalação.
-
-**Ainda pendente de checagem no ambiente real:**
+Depois de configurar o domínio, confirme:
 - cabeçalhos do último salto no Traefik (`Host`, `X-Real-IP`, `X-Forwarded-Proto`) e porta `3000` não publicada, antes de ligar `PEGA_CONFIAR_PROXY=1`;
 - abertura de um link curto `/l/<código>` real pelo domínio de grupo (302 ao destino e clique registrado);
 - a sonda de saúde HTTP (ou o healthcheck do EasyPanel) funcionando com o `Host` do painel em `/l/ping`.
