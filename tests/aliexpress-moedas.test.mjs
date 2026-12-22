@@ -37,7 +37,7 @@ test("falsos positivos: produto que fala de moedas e link de moedas em outra loj
   }
   assert.equal(avisoMoedas({ ...com("R$ 83 + 841 moedas no App"), loja: "shopee" }), "");
   assert.equal(avisoMoedas({ ...com("R$ 83", { url_original: "https://x.com/item/1.html?pega_moedas=1" }), loja: "amazon" }), "");
-  assert.equal(usoDeMoedas(com("link: https://a.aliexpress.com/_moedas com moedas")).usa, true);
+  assert.equal(usoDeMoedas(com("R$ 83 com moedas\nLink: https://a.aliexpress.com/_x")).usa, true);
 });
 
 test("template personalizado sem campo: o aviso entra mesmo assim; com {{aviso_moedas}} usa o campo", () => {
@@ -63,4 +63,24 @@ test("texto editado a mao (envio manual) ganha o aviso uma vez so", () => {
   assert.ok(t.endsWith("🪙 Preço usando 841 moedas no app do AliExpress"));
   assert.equal(garantirAvisoMoedas(t, o), t);
   assert.equal(garantirAvisoMoedas("texto", com("R$ 83")), "texto");
+});
+
+test("falsos positivos de 'com moedas' e formas novas de aviso", () => {
+  for (const t of ["Kit com moedas colecionáveis R$ 83", "Cofre com moedas R$ 83", "R$ 83 Cofre com moedas antigas", "Cofre com moedas"]) {
+    assert.equal(avisoMoedas(com(t)), "", t);
+  }
+  assert.equal(avisoMoedas(com("R$ 83 com moedas")), "🪙 Preço usando moedas no app do AliExpress");
+  assert.equal(avisoMoedas(com("Fone\nR$ 83,00 - com moedas")), "🪙 Preço usando moedas no app do AliExpress");
+  assert.equal(avisoMoedas(com("R$ 83 com moedas no app")), "🪙 Preço usando moedas no app do AliExpress");
+  assert.equal(avisoMoedas(com("R$ 83 e 841 moedas")), "🪙 Preço usando 841 moedas no app do AliExpress");
+  assert.equal(avisoMoedas(com("Fone por R$ 83 + 841 moedas de desconto")), "🪙 Preço usando 841 moedas no app do AliExpress");
+  assert.equal(avisoMoedas(com("841 moedas de desconto")), "🪙 Preço usando 841 moedas no app do AliExpress");
+});
+
+test("texto editado com 'moedas' no titulo (Porta-moedas) ainda recebe o aviso; o aviso proprio nao duplica", () => {
+  const o = com("R$ 83 + 841 moedas no App");
+  const t = garantirAvisoMoedas("Porta-moedas couro por R$ 83", o);
+  assert.ok(t.endsWith("🪙 Preço usando 841 moedas no app do AliExpress"));
+  assert.equal(garantirAvisoMoedas(t, o), t);
+  assert.equal(garantirAvisoMoedas("Fone R$ 83\nPreço usando 841 moedas no app", o), "Fone R$ 83\nPreço usando 841 moedas no app");
 });

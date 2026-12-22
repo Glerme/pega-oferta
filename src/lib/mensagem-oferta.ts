@@ -67,7 +67,15 @@ const QTD = "(\\d{1,3}(?:\\.\\d{3})+|\\d+)";
 // "porta-moedas", "cofre para moedas" e "moedas colecionaveis" nao casam.
 const MOEDAS_MAIS = new RegExp(`\\+\\s*${QTD}\\s+moedas?(?![\\p{L}-])`, "iu");
 const MOEDAS_APP = new RegExp(`(?<![\\p{L}-])(?:${QTD}\\s+)?moedas?\\s+(?:no|do|pelo|via|em)\\s+app\\b`, "iu");
-const MOEDAS_COM = /(?<![\p{L}-])(?:com|usando|use|usar|resgate|resgatando)\s+(?:as\s+|suas\s+|[\d.]+\s+)?moedas?(?![\p{L}-])/iu;
+// "usar/usando/resgate moedas" e "R$ 83 com moedas": nao pode vir palavra depois (menos "no app"/"de desconto"),
+// senao "Kit com moedas colecionaveis" e "Cofre com moedas" virariam aviso.
+const FIM_MOEDAS = "(?![\\p{L}-])(?![ \\t]+(?!no\\s+app|do\\s+app|de\\s+desconto|do\\s+ali)\\p{L})";
+const MOEDAS_COM = new RegExp(
+  `(?:(?<![\\p{L}-])(?:usando|use|usar|resgate|resgatando)|R\\$\\s*[\\d.,]+\\s*(?:[-–|•+,.:]\\s*|e\\s+|no\\s+pix\\s+)?com)\\s+(?:as\\s+|suas\\s+)?moedas?${FIM_MOEDAS}`,
+  "iu"
+);
+const MOEDAS_E = new RegExp(`R\\$\\s*[\\d.,]+\\s+e\\s+${QTD}\\s+moedas?(?![\\p{L}-])`, "iu");
+const MOEDAS_DESC = new RegExp(`${QTD}\\s+moedas?\\s+de\\s+desconto`, "iu");
 
 /** O preco da oferta do AliExpress depende de moedas no app? `qtd` so quando o texto diz quantas. */
 export function usoDeMoedas(oferta: {
@@ -77,7 +85,7 @@ export function usoDeMoedas(oferta: {
 }): { usa: boolean; qtd: string } {
   if (oferta.loja !== "aliexpress") return { usa: false, qtd: "" };
   const texto = (oferta.texto_original || "").replace(/https?:\/\/\S+/g, " ");
-  const m = texto.match(MOEDAS_MAIS) || texto.match(MOEDAS_APP);
+  const m = texto.match(MOEDAS_MAIS) || texto.match(MOEDAS_APP) || texto.match(MOEDAS_E) || texto.match(MOEDAS_DESC);
   if (m) return { usa: true, qtd: m[1] || "" };
   if (MOEDAS_COM.test(texto) || (oferta.url_original || "").includes(MARCA_MOEDAS)) return { usa: true, qtd: "" };
   return { usa: false, qtd: "" };
@@ -91,7 +99,8 @@ export function avisoMoedas(oferta: Parameters<typeof usoDeMoedas>[0]): string {
 /** Texto ja pronto (editado a mao): se a oferta usa moedas e o texto nao avisa, poe o aviso antes do link/no fim. */
 export function garantirAvisoMoedas(texto: string, oferta: Parameters<typeof usoDeMoedas>[0]): string {
   const aviso = avisoMoedas(oferta);
-  if (!aviso || /🪙|moedas/i.test(texto)) return texto;
+  // so conta como "ja avisou" o proprio aviso de uso de moedas; "Porta-moedas" no titulo nao
+  if (!aviso || /🪙|usando\s+(?:[\d.]+\s+)?moedas|moedas\s+no\s+app/i.test(texto)) return texto;
   return `${texto.trimEnd()}\n${aviso}`;
 }
 

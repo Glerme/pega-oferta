@@ -51,3 +51,28 @@ test("cupom padrao: link de terceiro do AliExpress nao sai; padrao e outras loja
   assert.equal(colado.amazon, padrao.amazon);
   assert.equal(colado.mercadolivre, padrao.mercadolivre);
 });
+
+// Link ja publicado (/l/jefGgVg e /ir/<id>) com o destino gravado antes da correcao: tem que continuar redirecionando.
+const GRAVADO = "https://s.click.aliexpress.com/deep_link.htm?aff_short_key=X&dl_target_url=https%3A%2F%2Fa.aliexpress.com%2F_c3DqSPbk";
+const { destinoDoCodigo } = await import("../src/lib/link-proprio.ts");
+const { GET: irGET } = await import("../src/app/ir/[id]/route.ts");
+
+test("links ja publicados: /l e /ir continuam redirecionando para o destino gravado e /ir conta clique", async () => {
+  const db = getDb();
+  destinoDoCodigo("inicia", "h", true, false); // cria a tabela links_curtos
+  db.prepare("INSERT INTO links_curtos (codigo, oferta_id, jid, url, criado_em) VALUES ('jefGgVg', 'of-gravada', 'g1', ?, ?)").run(GRAVADO, new Date().toISOString());
+  assert.equal(destinoDoCodigo("jefGgVg", "qualquer.host", true, false), GRAVADO);
+
+  const marcaId = db.prepare("SELECT id FROM marcas LIMIT 1").get().id;
+  db.prepare(
+    "INSERT INTO ofertas (id, marca_id, titulo, loja, preco, url_original, url_afiliado, imagem_url, hash_dedup, status, cliques, exemplo, criado_em) VALUES ('of-gravada', ?, 'x', 'aliexpress', 83, 'u', ?, '', 'h-gravada', 'enviada', 0, 0, ?)"
+  ).run(marcaId, GRAVADO, new Date().toISOString());
+  const r = await irGET(new Request("https://x/ir/of-gravada"), { params: Promise.resolve({ id: "of-gravada" }) });
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get("location"), GRAVADO);
+  assert.equal(db.prepare("SELECT cliques FROM ofertas WHERE id = 'of-gravada'").get().cliques, 1);
+});
+
+test("a entrada da fila continua recusando a.aliexpress, mesmo dentro do deep link novo", () => {
+  assert.equal(linkDeLojaOficial("https://a.aliexpress.com/_c3DqSPbk"), false);
+});

@@ -17,7 +17,7 @@ export function destinoAfiliadoValido(valor: string): boolean {
   if (hostname === "s.click.aliexpress.com" && pathname === "/deep_link.htm") {
     const produto = urlLoja(searchParams.get("dl_target_url") || "");
     return Boolean(produto && /(^|\.)aliexpress\.(com|us|ru)$/.test(produto.hostname) &&
-      produto.hostname !== "s.click.aliexpress.com" && linkDeLojaOficial(produto.href));
+      produto.hostname !== "s.click.aliexpress.com");
   }
   if (linkDeLojaOficial(url.href)) return true;
   return /^(?:amzn\.to|amzn\.com|a\.co|shope\.ee|shp\.ee|meli\.la|(?:www\.)?awin1\.com|tidd\.ly)$/.test(hostname) ||
