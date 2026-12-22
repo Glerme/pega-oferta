@@ -9,6 +9,8 @@ export interface OfertaTexto {
   desconto_pct: number | null;
   cupom: string;
   url_afiliado: string;
+  /** Aviso de moedas do AliExpress (avisoMoedas), vazio na maioria das ofertas. */
+  aviso?: string;
 }
 
 /**
@@ -30,7 +32,7 @@ function reais(v: number) {
 export function textoCurto(oferta: OfertaTexto, limite: number, tamanhoLink: number): string {
   const cupom = oferta.cupom ? ` · cupom ${oferta.cupom}` : "";
   const desconto = oferta.desconto_pct ? ` (-${oferta.desconto_pct}%)` : "";
-  const resto = `\n💰 ${reais(oferta.preco)}${desconto}${cupom}\n🛒 `;
+  const resto = `\n💰 ${reais(oferta.preco)}${desconto}${cupom}${oferta.aviso ? `\n${oferta.aviso}` : ""}\n🛒 `;
   // "🔥 " + titulo + resto + link; emoji conta 2 em algumas redes, entao sobra folga
   const espacoTitulo = limite - tamanhoLink - [...resto].length - 6;
   const titulo =

@@ -22,7 +22,7 @@ test("sem quantidade e variacoes de texto", () => {
   assert.equal(avisoMoedas(com("R$ 83 com moedas")), "🪙 Preço usando moedas no app do AliExpress");
   assert.equal(avisoMoedas(com("R$ 83 - MOEDAS NO APP")), "🪙 Preço usando moedas no app do AliExpress");
   assert.equal(avisoMoedas(com("R$ 83 + 1.200 Moedas")), "🪙 Preço usando 1.200 moedas no app do AliExpress");
-  assert.equal(avisoMoedas(com("R$ 83 + 1 moeda")), "🪙 Preço usando 1 moedas no app do AliExpress");
+  assert.equal(avisoMoedas(com("R$ 83 + 1 moeda")), "🪙 Preço usando 1 moeda no app do AliExpress");
   assert.equal(avisoMoedas(com("R$ 83 + 300 moedas no app")), "🪙 Preço usando 300 moedas no app do AliExpress");
 });
 
