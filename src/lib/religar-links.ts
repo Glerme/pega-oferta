@@ -2,11 +2,12 @@ import { chegouNaLoja, converterLinkAfiliado, desencurtarUrl, linkComTagDoUsuari
 import { credenciaisShopee } from "./shopee-api";
 import { credenciaisAliExpress } from "./aliexpress-api";
 import type { Marca } from "./db";
-import { getDbGrupos, MOTIVO_SEM_TAG, triarTodos } from "./grupos";
+import { getDbGrupos, triarTodos } from "./grupos";
+import { marcadores, MOTIVOS_SEM_LINK, MOTIVOS_SEM_TAG } from "./motivos-link";
 import { urlDaLojaNaMensagem } from "./parser";
 import { finalizarLinkAfiliado } from "./shopee-api";
 
-const MOTIVO_SEM_LINK = "Sem link oficial de loja";
+const MOTIVOS = [...MOTIVOS_SEM_LINK, ...MOTIVOS_SEM_TAG];
 const jaTentadas = new Set<string>();
 /** Tentativa vale por oferta + tags salvas: trocou/salvou a tag, tenta de novo. */
 function chave(ofertaId: string, marcaId: string): string {
@@ -36,10 +37,10 @@ export async function religarLinksSemLoja(): Promise<{ religadas: number; tentad
         .prepare(
           `SELECT DISTINCT o.id, o.marca_id, o.url_original, o.url_afiliado, COALESCE(o.texto_original, '') AS texto
            FROM ofertas o JOIN grupo_esteira x ON x.oferta_id = o.id
-           WHERE x.motivo IN (?, ?) AND x.manual = 0 AND o.exemplo = 0 AND o.status != 'descartada' AND o.criado_em >= ?
+           WHERE x.motivo IN (${marcadores(MOTIVOS.length)}) AND x.manual = 0 AND o.exemplo = 0 AND o.status != 'descartada' AND o.criado_em >= ?
            ORDER BY o.criado_em DESC LIMIT 60`
         )
-        .all(MOTIVO_SEM_LINK, MOTIVO_SEM_TAG, desde) as Array<{
+        .all(...MOTIVOS, desde) as Array<{
         id: string;
         marca_id: string;
         url_original: string;
@@ -53,7 +54,7 @@ export async function religarLinksSemLoja(): Promise<{ religadas: number; tentad
     const marcaPorId = db.prepare("SELECT * FROM marcas WHERE id = ?");
     const primeiraMarca = db.prepare("SELECT * FROM marcas ORDER BY criado_em ASC LIMIT 1");
     const atualizar = db.prepare("UPDATE ofertas SET url_original = ?, url_afiliado = ?, loja = ? WHERE id = ?");
-    const soltar = db.prepare("DELETE FROM grupo_esteira WHERE oferta_id = ? AND motivo IN (?, ?) AND manual = 0");
+    const soltar = db.prepare(`DELETE FROM grupo_esteira WHERE oferta_id = ? AND motivo IN (${marcadores(MOTIVOS.length)}) AND manual = 0`);
 
     let religadas = 0;
     for (const c of candidatas) {
@@ -89,7 +90,7 @@ export async function religarLinksSemLoja(): Promise<{ religadas: number; tentad
         urlOriginal: loja,
       })) continue;
       atualizar.run(loja, conv.urlAfiliado, conv.loja, c.id);
-      soltar.run(c.id, MOTIVO_SEM_LINK, MOTIVO_SEM_TAG);
+      soltar.run(c.id, ...MOTIVOS);
       religadas++;
     }
     if (religadas) {

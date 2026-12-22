@@ -1,5 +1,6 @@
 "use client";
 
+import { motivoPedeNovoLink } from "@/lib/motivos-link";
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, Plus, Search } from "lucide-react";
@@ -848,7 +849,7 @@ function ConversaDoGrupo(props: {
                   </p>
                   <p className="mt-1 text-sm text-tinta-2">{i.motivo || "Não combinou"}</p>
                 </div>
-                {i.motivo !== "Sem link oficial de loja" && !/^Esta oferta aponta para uma lista do Mercado Livre/.test(i.motivo) && (
+                {!motivoPedeNovoLink(i.motivo) && (
                   <button
                     type="button"
                     onClick={() => devolver(i.oferta_id)}

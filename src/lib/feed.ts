@@ -4,14 +4,14 @@
  * Mesmo caminho do story: respeita o modo teste, registra em envios e so gasta o ACHADO 0N se o Buffer aceitar.
  */
 import sharp from "sharp";
-import { gerarId, getConfigOperacao, getDb, type Oferta } from "./db";
+import { gerarId, getConfigOperacao, getDb, type Marca, type Oferta } from "./db";
 import { gerarArteAchado } from "./arte-achado";
 import { lerTemas, modeloComIdentidade, numeroAchado } from "./arte-story";
 import { diaBrasil, escolherTema } from "./arte-temas";
 import { canaisFeedBuffer, PREFIXO_BUFFER, publicarFeedNoBuffer, type EnvioFeed } from "./buffer";
 import { aplicarPalavrasBloqueadas } from "./filtro-oferta";
 import { legendaCarrossel, legendaPost } from "./legenda-feed";
-import { inicioDoDiaISO, motivoListaSocial, MSG_MODO_TESTE } from "./disparador";
+import { inicioDoDiaISO, motivoBloqueioLink, MSG_MODO_TESTE } from "./disparador";
 import { notaOferta } from "./nota-oferta";
 
 /** Limite de legenda do Instagram. */
@@ -49,6 +49,12 @@ export function ofertasDoFeed(ids: string[]): { ofertas: Oferta[] } | { erro: st
   const falha = (ofertas as Oferta[]).find((o) => !o.imagem_url?.trim() || !(o.preco > 0));
   if (falha) return { erro: `Oferta sem imagem ou sem preço não entra no feed: ${falha.titulo.slice(0, 60)}` };
   return { ofertas: ofertas as Oferta[] };
+}
+
+/** Motivo para a oferta não entrar no feed (mesma regra de link do envio), ou null. */
+function bloqueioDeLinkNoFeed(o: Oferta): string | null {
+  const marca = getDb().prepare("SELECT * FROM marcas WHERE id = ?").get(o.marca_id) as Marca | undefined;
+  return motivoBloqueioLink(o, marca);
 }
 
 function filtro() {
@@ -107,10 +113,9 @@ export async function mandarFeed(p: {
   const motivo = conferirLegenda(legenda);
   if (motivo) return { ok: false, detalhe: motivo };
 
-  // Feed nao leva o link, mas a /bio leva: lista de outro perfil do ML nunca entra
+  // O feed não leva o link, mas a /bio leva: a mesma regra do envio vale (destino reconhecido e a sua tag).
   for (const x of r.ofertas) {
-    const marca = getDb().prepare("SELECT mercadolivre_tag FROM marcas WHERE id = ?").get(x.marca_id) as { mercadolivre_tag: string } | undefined;
-    const bloqueio = motivoListaSocial(x.url_afiliado, marca);
+    const bloqueio = bloqueioDeLinkNoFeed(x);
     if (bloqueio) return { ok: false, detalhe: bloqueio };
   }
 
@@ -191,7 +196,9 @@ export function rascunhoDoDia(): RascunhoCarrossel | null {
       "SELECT * FROM ofertas WHERE criado_em >= ? AND status != 'descartada' AND imagem_url LIKE 'https://%' AND preco > 0 ORDER BY criado_em DESC LIMIT 200"
     )
     .all(inicioDoDiaISO()) as unknown as Oferta[];
+  // Oferta com destino bloqueado não entra no rascunho: o automático segue para a próxima.
   const melhores = candidatas
+    .filter((o) => !bloqueioDeLinkNoFeed(o))
     .map((o) => ({ o, nota: notaOferta(o).nota }))
     .sort((a, b) => b.nota - a.nota)
     .slice(0, OFERTAS_RASCUNHO)

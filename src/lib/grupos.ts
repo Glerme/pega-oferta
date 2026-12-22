@@ -4,7 +4,8 @@ import {
   FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
   excluiCarroMoto, lerListaNichos, lerPalavrasNicho,
 } from "./nichos";
-import { bloqueioGlobal, dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, motivoListaSocial, MOTIVO_SEM_FOTO, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
+import { bloqueioGlobal, dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, motivoListaSocial, MOTIVO_SEM_FOTO, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
+import { MOTIVOS_DE_LINK, MSG_LINK_AGREGADOR, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG, MSG_SEM_SUA_TAG, marcadores } from "./motivos-link";
 import { notaOferta, type DadosNota } from "./nota-oferta";
 import {
   avaliarPrioridadeBusca,
@@ -530,7 +531,7 @@ interface OfertaTriagem {
 }
 
 /** Motivo de quando o link nao leva a tag do usuario (ver religar-links). */
-export const MOTIVO_SEM_TAG = "Link sem a sua tag de afiliado";
+export const MOTIVO_SEM_TAG = MSG_SEM_SUA_TAG;
 
 const NOME_LOJA: Record<string, string> = {
   amazon: "Amazon",
@@ -566,7 +567,7 @@ export function motivoDescarte(
   // Lista do Mercado Livre de outro perfil: a esteira mostra o mesmo pedido do envio (trocar pela lista do dono)
   const lista = motivoListaSocial(o.url_afiliado, { mercadolivre_tag: o.ml_tag || "" });
   if (lista) return lista;
-  if (!linkDeLojaOficial(o.url_afiliado, o.ml_tag)) return "Sem link oficial de loja";
+  if (!linkDeLojaOficial(o.url_afiliado, o.ml_tag)) return MSG_LINK_AGREGADOR;
   if (!temFoto(o.imagem_url)) return MOTIVO_SEM_FOTO;
   if (g.lojas.length && !(g.lojas as string[]).includes(loja)) return `${NOME_LOJA[loja] || loja} desmarcada no grupo`;
   if (g.nichos.length || filtro?.temCategorias) {
@@ -654,9 +655,9 @@ export function reavaliarSemFoto(ofertaId: string) {
 export function reavaliarLink(ofertaId: string) {
   getDbGrupos()
     .prepare(
-      "DELETE FROM grupo_esteira WHERE oferta_id = ? AND status = 'descartada' AND manual = 0 AND motivo IN (?, ?, ?, ?)"
+      `DELETE FROM grupo_esteira WHERE oferta_id = ? AND status = 'descartada' AND manual = 0 AND motivo IN (${marcadores(MOTIVOS_DE_LINK.length)})`
     )
-    .run(ofertaId, "Sem link oficial de loja", MOTIVO_SEM_TAG, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG);
+    .run(ofertaId, ...MOTIVOS_DE_LINK);
 }
 
 export function triarTodos() {
@@ -882,13 +883,13 @@ async function enviarUma(
     marcar("descartada", r.detalhe);
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
-  if (r.status === "erro" && /link oficial/i.test(r.detalhe)) {
-    marcar("descartada", "Sem link oficial de loja");
+  if (r.status === "erro" && r.detalhe === MSG_LINK_AGREGADOR) {
+    marcar("descartada", MSG_LINK_AGREGADOR);
     return { ok: false, parar: false, detalhe: r.detalhe };
   }
   // Link sem a tag do usuario: tira da fila e segue com as proximas (antes travava o grupo inteiro).
   // Quando ele salvar/corrigir a tag, o religar-links devolve a oferta pra fila.
-  if (r.status === "erro" && /SUA tag/i.test(r.detalhe)) {
+  if (r.status === "erro" && r.detalhe === MSG_SEM_SUA_TAG) {
     marcar("descartada", MOTIVO_SEM_TAG);
     return { ok: false, parar: false, detalhe: r.detalhe };
   }

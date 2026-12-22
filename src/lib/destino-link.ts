@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { ehVitrineML, linkDeLojaOficial } from "./afiliado";
 
 function urlLoja(valor: string): URL | null {
@@ -37,4 +38,14 @@ export function destinoHistoricoValido(valor: string): boolean {
   const host = url.hostname.replace(/\.$/, "");
   return host.includes(".") && !/^[\d.]+$/.test(host) && !host.includes(":") &&
     !/\.(local|localhost|internal|lan|home|corp|intranet)$/.test(host);
+}
+
+/**
+ * Regra única do destino público de uma oferta (/ir e /bio): reconhecido, ou legado marcado pela migração
+ * e ainda com o mesmo destino gravado. Oferta nova ou com destino trocado só passa se for reconhecido.
+ */
+export function destinoPublicoDaOferta(db: DatabaseSync, oferta: { id: string; url_afiliado: string }, url: string): boolean {
+  if (destinoAfiliadoValido(url)) return true;
+  const legado = db.prepare("SELECT 1 FROM ofertas_legado WHERE oferta_id = ? AND url = ?").get(oferta.id, oferta.url_afiliado);
+  return Boolean(legado) && destinoHistoricoValido(url);
 }

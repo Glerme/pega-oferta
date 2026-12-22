@@ -17,7 +17,14 @@ const { dispararOferta, dispararOfertaEmGrupos, motivoBloqueioLink } = await imp
 const { adicionarGrupo, atualizarGrupo, motivoDescarte, rodadaDeEnvios } = await import("../src/lib/grupos.ts");
 const { criarTokenApi } = await import("../src/lib/api-tokens.ts");
 const v1 = await import("../src/app/api/v1/ofertas/route.ts");
-const { mandarFeed } = await import("../src/lib/feed.ts");
+const { mandarFeed, rascunhoDoDia } = await import("../src/lib/feed.ts");
+const { PATCH } = await import("../src/app/api/ofertas/[id]/route.ts");
+const irGET = (await import("../src/app/ir/[id]/route.ts")).GET;
+const bioGET = (await import("../src/app/bio/route.ts")).GET;
+const { migrarOfertasLegado } = await import("../src/lib/db.ts");
+const { reavaliarLink } = await import("../src/lib/grupos.ts");
+const { MOTIVOS_LISTA, motivoPedeNovoLink } = await import("../src/lib/motivos-link.ts");
+const { MSG_LINK_AGREGADOR, MSG_SEM_SUA_TAG } = await import("../src/lib/motivos-link.ts");
 const crm = await import("../src/app/api/crm/avisar/route.ts");
 
 const db = getDb();
@@ -57,11 +64,11 @@ test("manual: destino não reconhecido é bloqueado com motivo; loja reconhecida
     const r = await dispararOferta(id, true);
     assert.equal(r.ok, false, nome);
     assert.equal(r.status, "erro", nome);
-    assert.match(r.detalhe, /link oficial de loja/, nome);
+    assert.equal(r.detalhe, MSG_LINK_AGREGADOR, nome);
     assert.deepEqual(enviosDe(id), [], `${nome}: nada registrado como envio`);
     const g = await dispararOfertaEmGrupos(id, [GRUPO], { ignorarTravas: true });
     assert.equal(g.ok, false, nome);
-    assert.match(g.detalhe, /link oficial de loja/, nome);
+    assert.equal(g.detalhe, MSG_LINK_AGREGADOR, nome);
   }
   const ok = await dispararOferta(oferta(LOJA_OK), true);
   assert.equal(ok.status, "simulado");
@@ -71,7 +78,7 @@ test("exigência da tag do dono continua: loja oficial sem a tag ou com tag de t
   for (const link of [SEM_TAG, TERCEIRO]) {
     const r = await dispararOferta(oferta(link), true);
     assert.equal(r.status, "erro");
-    assert.match(r.detalhe, /SUA tag/);
+    assert.equal(r.detalhe, MSG_SEM_SUA_TAG);
   }
 });
 
@@ -86,7 +93,7 @@ test("oferta histórica (já gravada) com loja oficial e tag do dono continua en
 test("esteira: motivoDescarte recusa destino não reconhecido antes de gastar envio", () => {
   const base = { lojas: [], nichos: [], desconto_min: 0, preco_min: 0, preco_max: 0 };
   for (const link of Object.values(NAO_RECONHECIDOS)) {
-    assert.equal(motivoDescarte(base, { titulo: "x", url_afiliado: link, imagem_url: "https://i.pega.test/a.jpg", preco: 10, cupom: "" }), "Sem link oficial de loja");
+    assert.equal(motivoDescarte(base, { titulo: "x", url_afiliado: link, imagem_url: "https://i.pega.test/a.jpg", preco: 10, cupom: "" }), MSG_LINK_AGREGADOR);
   }
 });
 
@@ -99,7 +106,7 @@ test("automático: oferta retida não trava a fila nem gasta o limite; a próxim
   assert.deepEqual(enviosDe(boa), ["simulado"]);
   const linha = db.prepare("SELECT status, motivo FROM grupo_esteira WHERE jid = ? AND oferta_id = ?").get(GRUPO, retida);
   assert.equal(linha.status, "descartada");
-  assert.equal(linha.motivo, "Sem link oficial de loja");
+  assert.equal(linha.motivo, MSG_LINK_AGREGADOR);
   assert.equal((await rodadaDeEnvios()).postadas, 0); // sem nova tentativa em laço
   assert.deepEqual(enviosDe(retida), []);
 });
@@ -124,13 +131,90 @@ test("CRM: aviso privado com destino não reconhecido responde 422 com o motivo"
   const id = oferta(NAO_RECONHECIDOS["encurtador de terceiro"]);
   const r = await crm.POST(new Request("http://127.0.0.1/api/crm/avisar", { method: "POST", body: JSON.stringify({ contato_id: "c1", oferta_id: id }) }));
   assert.equal(r.status, 422);
-  assert.match((await r.json()).erro, /link oficial de loja/);
+  assert.equal((await r.json()).erro, MSG_LINK_AGREGADOR);
 });
 
-// Furo conhecido: o feed (Buffer) e a /bio não conferem o destino. Fica como todo até a regra compartilhada
-// entrar em feed.ts (depois da ENG-28, que já tem ali um filtro para lista social do ML).
-test("feed: oferta com destino não reconhecido não entra no post", { todo: "regra compartilhada de destino ainda não chega ao feed" }, async () => {
-  const id = oferta(NAO_RECONHECIDOS["site qualquer"]);
-  const r = await mandarFeed({ ids: [id], canal_id: "canal-teste", legenda: "Oferta #publi" });
+test("feed: destino não reconhecido não é publicado, com o motivo; loja com a tag do dono segue", async () => {
+  const ruim = oferta(NAO_RECONHECIDOS["site qualquer"]);
+  const boa = oferta(LOJA_OK);
+  const r = await mandarFeed({ ids: [ruim], canal_id: "canal-teste", legenda: "Oferta #publi" });
   assert.equal(r.ok, false);
+  assert.equal(r.detalhe, MSG_LINK_AGREGADOR);
+  assert.deepEqual(enviosDe(ruim), []);
+  const carrossel = await mandarFeed({ ids: [boa, ruim], canal_id: "canal-teste", legenda: "Oferta #publi" });
+  assert.equal(carrossel.detalhe, MSG_LINK_AGREGADOR);
+  const ok = await mandarFeed({ ids: [boa], canal_id: "canal-teste", legenda: "Oferta #publi" });
+  assert.equal(ok.ok, true); // modo teste: simulado, sem envio real
+});
+
+test("feed automático: o rascunho do dia deixa de fora a oferta bloqueada e segue para as próximas", () => {
+  db.prepare("DELETE FROM configuracoes WHERE chave LIKE '%rascunho%'").run();
+  const ruim = oferta(NAO_RECONHECIDOS["meli.la"], { titulo: "Bloqueada" });
+  db.prepare("UPDATE ofertas SET preco = 500, desconto_pct = 80 WHERE id = ?").run(ruim);
+  for (let i = 0; i < 3; i++) oferta(LOJA_OK, { titulo: `Boa ${i}` });
+  const r = rascunhoDoDia();
+  assert.ok(r && r.ids.length >= 2);
+  assert.ok(!r.ids.includes(ruim));
+});
+
+test("/bio: não mostra oferta nova com destino não reconhecido, mas mantém as já publicadas e o legado", async () => {
+  const nova = oferta(NAO_RECONHECIDOS["site qualquer"], { titulo: "Nova bloqueada" });
+  const publicada = oferta("https://www.amazon.com.br/dp/B000000009?tag=exemplo-20", { titulo: "Publicada ok" });
+  const antiga = oferta("https://loja-antiga.pega.test/p", { titulo: "Legado antigo" });
+  for (const id of [nova, publicada, antiga]) {
+    db.prepare("INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, criado_em, publicar_em) VALUES (?, ?, 'feed', 'buffer', 'x', 'enviado', ?, '')").run(`e-${id}`, id, agora());
+  }
+  db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = '__migrado'").run();
+  db.prepare("DELETE FROM ofertas_legado").run();
+  db.prepare("INSERT INTO ofertas_legado (oferta_id, url) SELECT id, url_afiliado FROM ofertas WHERE id = ?").run(antiga);
+  db.prepare("INSERT INTO ofertas_legado (oferta_id, url) VALUES ('__migrado', '')").run();
+  const html = await (await bioGET(new Request("http://127.0.0.1/bio", { headers: { "user-agent": "bot" } }))).text();
+  assert.ok(html.includes("Publicada ok"));
+  assert.ok(html.includes("Legado antigo"));
+  assert.ok(!html.includes("Nova bloqueada"));
+});
+
+test("legado com destino não reconhecido: redireciona em /ir, mas continua sem ser enviado", async () => {
+  const id = oferta("https://loja-antiga.pega.test/legado");
+  db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = '__migrado'").run();
+  migrarOfertasLegado(db);
+  const r = await irGET(new Request("http://x"), { params: Promise.resolve({ id }) });
+  assert.equal(r.headers.get("location"), "https://loja-antiga.pega.test/legado");
+  assert.equal((await dispararOferta(id, true)).detalhe, MSG_LINK_AGREGADOR);
+});
+
+test("Amazon: link direto sai no WhatsApp; /ir leva ao destino (Buffer e vitrine)", async () => {
+  const id = oferta(LOJA_OK);
+  assert.equal((await dispararOferta(id, true)).status, "simulado");
+  const r = await irGET(new Request("http://x"), { params: Promise.resolve({ id }) });
+  assert.equal(r.headers.get("location"), LOJA_OK);
+});
+
+test("PATCH: lista do ML de outro perfil é salva e retida com motivo (sem erro 400 novo); troca remove o legado", async () => {
+  const id = oferta(LOJA_OK);
+  db.prepare("DELETE FROM ofertas_legado WHERE oferta_id = '__migrado'").run();
+  migrarOfertasLegado(db);
+  const LISTA = "https://www.mercadolivre.com.br/social/outroperfil/lists/abc?forceInApp=true";
+  const r = await PATCH(new Request("http://x", { method: "PATCH", body: JSON.stringify({ url_afiliado: LISTA }) }), { params: Promise.resolve({ id }) });
+  assert.equal(r.status, 200);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM ofertas_legado WHERE oferta_id = ?").get(id).n, 0);
+  const e = await dispararOferta(id, true);
+  assert.equal(e.status, "erro");
+  assert.ok(MOTIVOS_LISTA.includes(e.detalhe));
+  const ruim = await PATCH(new Request("http://x", { method: "PATCH", body: JSON.stringify({ url_afiliado: "https://loja.pega.test/qualquer" }) }), { params: Promise.resolve({ id }) });
+  assert.equal(ruim.status, 400);
+});
+
+test("motivos antigos já gravados continuam reconhecidos (botões da Esteira, reavaliarLink, religar)", () => {
+  const antigos = ["Sem link oficial de loja", "Link sem a sua tag de afiliado"];
+  const id = oferta(LOJA_OK);
+  for (const motivo of [...antigos, MSG_LINK_AGREGADOR, MSG_SEM_SUA_TAG]) {
+    db.prepare("INSERT OR REPLACE INTO grupo_esteira (jid, oferta_id, status, motivo, manual, criado_em, atualizado_em) VALUES (?, ?, 'descartada', ?, 0, ?, ?)").run(GRUPO, id, motivo, agora(), agora());
+    reavaliarLink(id);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM grupo_esteira WHERE oferta_id = ?").get(id).n, 0, motivo);
+  }
+  assert.equal(motivoPedeNovoLink("Sem link oficial de loja"), true);
+  assert.equal(motivoPedeNovoLink(MSG_LINK_AGREGADOR), true);
+  assert.equal(motivoPedeNovoLink(MSG_SEM_SUA_TAG), false);
+  assert.match(MSG_LINK_AGREGADOR, /não.*Troque o link/);
 });

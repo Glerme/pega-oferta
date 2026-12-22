@@ -2,6 +2,8 @@ import { getDb, type Oferta } from "@/lib/db";
 import { lerModeloArte } from "@/lib/arte-story";
 import { limparTituloOferta } from "@/lib/parser";
 import { CODIGO_BIO, JID_BIO, codigoPara, lerLinkProprio, linkProprioAtivo, registrarClique } from "@/lib/link-proprio";
+import { destinoPublicoDaOferta } from "@/lib/destino-link";
+import { limparUrlPlaceholder } from "@/lib/mensagem-oferta";
 import { linkDoDestino } from "@/lib/rastreio";
 import { aparelhoDoUa, ehRobo, lojaDoLink } from "@/lib/rastreio-link";
 
@@ -17,7 +19,8 @@ const reais = (v: number) => v.toLocaleString("pt-BR", { style: "currency", curr
 /** As ofertas que foram para o Instagram nos ultimos 7 dias (stories da Esteira e posts de feed ja publicados), mais recentes primeiro. */
 function ofertasDosStories(): Oferta[] {
   const desde = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  return getDb()
+  const db = getDb();
+  return (db
     .prepare(
       `SELECT o.* FROM ofertas o
        JOIN (SELECT e.oferta_id, MAX(e.quando) AS quando FROM (
@@ -34,7 +37,9 @@ function ofertasDosStories(): Oferta[] {
              GROUP BY e.oferta_id) s ON s.oferta_id = o.id
        WHERE o.url_afiliado != '' ORDER BY s.quando DESC LIMIT 40`
     )
-    .all(desde, new Date().toISOString()) as unknown as Oferta[];
+    .all(desde, new Date().toISOString()) as unknown as Oferta[])
+    // Destino não reconhecido (e que não seja legado) não aparece; o que já foi publicado e é reconhecido ou legado fica.
+    .filter((o) => destinoPublicoDaOferta(db, o, limparUrlPlaceholder(o.url_afiliado)));
 }
 
 /** Link de cada oferta na bio: o guardado, ou um novo com a identificacao da bio (no maximo 8 novos por visita). */
