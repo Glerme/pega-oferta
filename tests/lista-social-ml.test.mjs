@@ -112,6 +112,29 @@ test("meli.la exato do dono: expande no servidor, valida o perfil, libera e envi
   assert.equal(linkComTagDoUsuario(r.url, marca, { shopeeApiAtiva: false }), true);
 });
 
+test("meli.la para a lista: a pagina da lista nao e aberta (mesmo se o ML responderia 403); terceiro continua retido", async () => {
+  const falhaSePedir = () => assert.fail("nao deveria abrir a pagina da lista");
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u === MELI) return new Response(null, { status: 302, headers: { location: LISTA_DONO_LONGA } });
+    if (u.includes("/lists/")) { pedidos.push(u); return new Response("negado", { status: 403 }); }
+    return original(url);
+  };
+  try {
+    const dono = await linkAfiliadoEditado(MELI, marca);
+    assert.deepEqual(dono, { ok: true, url: LISTA_DONO_FINAL });
+    assert.equal(motivoBloqueioLink(oferta(dono.url), marca), null);
+    globalThis.fetch = async (url) =>
+      String(url) === MELI ? new Response(null, { status: 302, headers: { location: LISTA_TERCEIRO } }) : falhaSePedir();
+    const terceiro = await linkAfiliadoEditado(MELI, marca);
+    assert.equal(motivoBloqueioLink(oferta(terceiro.url), marca), MSG_LISTA_OUTRO_PERFIL);
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.ok(!pedidos.some((p) => p.includes("/lists/")));
+});
+
 test("meli.la para lista de outro perfil fica retido; meli.la de produto segue a conversao de sempre", async () => {
   rede.set(MELI, `->${LISTA_TERCEIRO}`);
   const r = await linkAfiliadoEditado(MELI, marca);

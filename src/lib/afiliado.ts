@@ -222,6 +222,8 @@ async function abrirLinkCurtoML(url: string): Promise<string | null> {
     if (!/^https?:$/.test(proximo.protocol)) return null;
     if (!/(^|\.)meli\.la$/i.test(proximo.hostname) && hostDeLoja(proximo.hostname.toLowerCase()) !== "mercadolivre") return null;
     atual = proximo.toString();
+    // Lista ou produto: a validacao so precisa do endereco; nao abre a pagina (o ML pode negar o IP do servidor)
+    if (ehListaSocialML(atual) || ehPaginaDeProduto(atual)) return atual;
   }
   return null;
 }
