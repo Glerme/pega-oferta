@@ -1,7 +1,7 @@
 import {
   converterLinkAfiliado,
   detectarLoja,
-  desencurtarUrl,
+  expandirLink,
   extrairHashDedup,
   chegouNaLoja,
   type LojaDetectada,
@@ -206,16 +206,24 @@ export function extrairUrl(texto: string): string {
   return extrairUrls(texto)[0] || "";
 }
 
-/** Abre os links da mensagem (ate 4) e fica com o primeiro que chega numa loja oficial. */
+/**
+ * Abre os links da mensagem (ate 4) e fica com o primeiro que chega numa loja oficial. Mensagem do
+ * AliExpress costuma trazer "Link APP" (moedas) e "Link PC" (produto): o link que resolve numa pagina
+ * /item/ ganha do que so tem productIds, em qualquer ordem e sem olhar o rotulo. Se apontarem para
+ * produtos diferentes, vale o /item/ e o outro link e descartado (nunca mistura os dois).
+ */
 export async function urlDaLojaNaMensagem(texto: string): Promise<{ encontrada: string; expandida: string }> {
   const urls = extrairUrls(texto).slice(0, 4);
   let primeiro = { encontrada: urls[0] || "", expandida: "" };
+  let moedas: { encontrada: string; expandida: string } | null = null;
   for (const u of urls) {
-    const exp = await desencurtarUrl(u);
+    const { url: exp, porMoedas } = await expandirLink(u);
     if (!primeiro.expandida) primeiro = { encontrada: u, expandida: exp };
-    if (chegouNaLoja(exp)) return { encontrada: u, expandida: exp };
+    if (!chegouNaLoja(exp)) continue;
+    if (!porMoedas) return { encontrada: u, expandida: exp };
+    moedas ||= { encontrada: u, expandida: exp };
   }
-  return primeiro;
+  return moedas || primeiro;
 }
 
 function tituloCandidatoProduto(linha: string): boolean {
@@ -289,6 +297,8 @@ export async function parsearTextoOferta(
       cupom,
       url_afiliado: conv.urlAfiliado || urlEncontrada,
     imagem_url: meta.imagemUrl,
+      url_original: urlExpandida || urlEncontrada,
+      texto_original: textoBruto,
     },
     marca.template_mensagem,
     extrasMensagemOferta(marca)
