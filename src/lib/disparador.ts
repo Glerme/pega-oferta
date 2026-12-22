@@ -13,7 +13,7 @@ import { linkDoDestino } from "./rastreio";
 import { origemDosLinksDoGrupo } from "./dominios";
 import { grupoPorJid } from "./grupos";
 import { EnderecoBloqueado, fetchConexao } from "./rede-segura";
-import { linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
+import { linkComTagDoUsuario, linkDeLojaOficial, socialDeTerceiro } from "./afiliado";
 import { credenciaisShopee } from "./shopee-api";
 import { credenciaisAliExpress } from "./aliexpress-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
@@ -38,6 +38,7 @@ const MSG_SEM_SUA_TAG =
 
 /** Motivo para bloquear o envio, ou null se o link e de loja oficial e tem a sua tag. */
 export function motivoBloqueioLink(oferta: Oferta, marca: Marca | undefined): string | null {
+  if (socialDeTerceiro(oferta.url_afiliado, marca?.mercadolivre_tag)) return MSG_LISTA_SOCIAL;
   if (linkDeAgregador(oferta.url_afiliado)) return MSG_LINK_AGREGADOR;
   const comTag = linkComTagDoUsuario(oferta.url_afiliado, marca, {
     shopeeApiAtiva: Boolean(credenciaisShopee()),
@@ -46,6 +47,9 @@ export function motivoBloqueioLink(oferta: Oferta, marca: Marca | undefined): st
   });
   return comTag ? null : MSG_SEM_SUA_TAG;
 }
+
+const MSG_LISTA_SOCIAL =
+  "O link dessa oferta e uma lista ou vitrine social do Mercado Livre de outro afiliado (nao e link oficial de loja): ela abre o canal dele, nao o seu. Foi bloqueada. Abra a lista, escolha o produto e cole aqui o link do produto.";
 
 const MSG_LINK_AGREGADOR =
   "Essa oferta nao tem link oficial de loja (Amazon, Mercado Livre, Shopee ou AliExpress). Ela foi bloqueada para nao postar link sem a sua comissao.";

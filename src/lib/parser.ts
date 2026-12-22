@@ -39,6 +39,11 @@ async function resolverProdutoSocial(urlStr: string): Promise<{ url: string; val
   const hostPermitido = (u: URL) => /(^|\.)mercadolivre\.com\.br$/i.test(u.hostname);
   if (!/^\/social\//i.test(url.pathname)) return vazio(urlStr, true);
   if (!hostPermitido(url)) return vazio(urlStr, false);
+  // Lista social: o produto unico ja foi tentado ao expandir o link; aqui nao chuta um dos varios.
+  if (/\/lists\//i.test(url.pathname)) {
+    for (const p of [...url.searchParams.keys()]) if (p.startsWith("matt_")) url.searchParams.delete(p);
+    return vazio(url.toString(), false);
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const controller = new AbortController();
