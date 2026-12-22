@@ -13,7 +13,7 @@ await registrar();
 const { getDb } = await import("../src/lib/db.ts");
 const { salvarConfigAutomacao } = await import("../src/lib/db-v4.ts");
 const { GET } = await import("../src/app/api/ofertas/route.ts");
-const { MSG_LINK_AGREGADOR, MSG_SEM_SUA_TAG } = await import("../src/lib/motivos-link.ts");
+const { avisoCurto, MSG_LINK_AGREGADOR, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG, MSG_SEM_SUA_TAG } = await import("../src/lib/motivos-link.ts");
 
 const db = getDb();
 after(() => { db.close(); fs.rmSync(pasta, { recursive: true, force: true }); });
@@ -43,8 +43,8 @@ test("sem conexão antiga ativa ou com o envio das aprovadas desligado, nenhum s
 test("com conexão ativa e envio das aprovadas ligado: selo só para link não reconhecido e sem a tag", async () => {
   salvarConfigAutomacao({ disparar_aprovadas: true });
   const m = await motivos();
-  assert.equal(m.desconhecida, MSG_LINK_AGREGADOR);
-  assert.equal(m["sem-tag"], MSG_SEM_SUA_TAG);
+  assert.equal(m.desconhecida, avisoCurto(MSG_LINK_AGREGADOR));
+  assert.equal(m["sem-tag"], avisoCurto(MSG_SEM_SUA_TAG));
   assert.ok(!m.valida);
   assert.equal(m.fila, undefined); // só a coluna Novas
 });
@@ -52,4 +52,12 @@ test("com conexão ativa e envio das aprovadas ligado: selo só para link não r
 test("conexão desativada tira o selo", async () => {
   db.prepare("UPDATE conexoes SET ativa = 0").run();
   assert.ok(Object.values(await motivos()).every((x) => !x));
+});
+
+test("os 4 motivos de link têm aviso curto; motivo sem aviso cai na mensagem completa", () => {
+  const curtos = [MSG_LINK_AGREGADOR, MSG_SEM_SUA_TAG, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG].map(avisoCurto);
+  for (const c of curtos) assert.match(c, /^Não vai sair no Telegram\/webhook: /);
+  assert.equal(new Set(curtos).size, 4);
+  assert.ok(curtos.every((c) => c.length < 130));
+  assert.equal(avisoCurto("Motivo novo qualquer"), "Motivo novo qualquer");
 });

@@ -668,11 +668,9 @@ export default function FilaPage() {
                             </span>
                           )}
                           {o.motivo_retencao && (
-                            <p className="mt-1.5 flex items-start gap-1.5 rounded-[8px] bg-fogo-suave px-2 py-1.5 text-xs font-medium leading-snug text-fogo">
-                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                              <span>
-                                <strong className="font-bold">Retida:</strong> {o.motivo_retencao}
-                              </span>
+                            <p className="mt-1.5 flex items-start gap-1.5 rounded-[8px] bg-fogo-suave px-2 py-1.5 text-xs font-medium leading-snug text-tinta">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fogo" aria-hidden />
+                              <span>{o.motivo_retencao}</span>
                             </p>
                           )}
                           <div className="mt-1.5 flex items-center justify-between">
