@@ -172,8 +172,10 @@ export async function executarCicloAutomacao(forcar = false) {
   if (conexoesAntigasRecebem()) {
     // Marca apagada: a oferta volta para "nova" (com o selo da Esteira) antes do corte, senao trava o ciclo e ocupa vaga.
     db.prepare("UPDATE ofertas SET status = 'nova' WHERE status = 'aprovada' AND marca_id NOT IN (SELECT id FROM marcas)").run();
+    // Sem conexao ativa da marca (mesma regra do disparador) a oferta fica aprovada e espera, sem ocupar vaga nem travar o ciclo. No modo teste o disparador simula, entao nao filtra.
+    const comConexao = op.modo_teste ? "" : "AND marca_id IN (SELECT marca_id FROM conexoes WHERE ativa = 1)";
     const aprovadas = db
-      .prepare("SELECT id FROM ofertas WHERE status = 'aprovada' ORDER BY criado_em DESC LIMIT 20")
+      .prepare(`SELECT id FROM ofertas WHERE status = 'aprovada' ${comConexao} ORDER BY criado_em DESC LIMIT 20`)
       .all() as unknown as Array<{ id: string }>;
     let viaConexao = 0;
     for (const o of aprovadas) {
