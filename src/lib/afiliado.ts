@@ -114,6 +114,24 @@ export function ehVitrineML(url: string): boolean {
   return /mercadoli[vb]re\.com(\.[a-z]{2})?\/social\//i.test(url || "");
 }
 
+/**
+ * productId do AliExpress: /item/<id>.html ou, na pagina de moedas/campanha (m.aliexpress.com/p/coin-index),
+ * o parametro productIds. Com mais de um id diferente nao da pra saber qual e o produto: devolve null.
+ */
+export function idProdutoAliExpress(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (hostDeLoja(u.hostname.toLowerCase()) !== "aliexpress") return null;
+  const item = u.pathname.match(/\/item\/(\d+)\.html/);
+  if (item) return item[1];
+  const ids = new Set((u.searchParams.get("productIds") || "").split(/[,;\s]+/).filter((i) => /^\d{6,}$/.test(i)));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
 /** Pagina que e o produto em si (nao busca, nao vitrine). */
 export function ehPaginaDeProduto(url: string): boolean {
   const loja = hostDeLoja(hostDoLink(url));
@@ -131,7 +149,7 @@ export function ehPaginaDeProduto(url: string): boolean {
 export function chegouNaLoja(url: string): boolean {
   const host = hostDoLink(url);
   if (!hostDeLoja(host)) return false;
-  if (/^(s\.shopee\.|shope\.ee|shp\.ee|s\.click\.aliexpress\.)/.test(host)) return false;
+  if (/^(s\.shopee\.|shope\.ee|shp\.ee|s\.click\.aliexpress\.|a\.aliexpress\.)/.test(host)) return false;
   if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/(sec|social)\//i.test(url)) return false;
   let caminho = "";
   try {
@@ -243,30 +261,47 @@ export async function produtoDaVitrineML(urlVitrine: string): Promise<string | n
  * Se nao chegar na loja, devolve o ultimo endereco (e a oferta cai em "Sem link oficial de loja").
  */
 export async function desencurtarUrl(urlInicial: string): Promise<string> {
+  return (await expandirLink(urlInicial)).url;
+}
+
+/**
+ * Igual a desencurtarUrl, mas diz se o produto do AliExpress foi tirado do productIds da pagina de
+ * moedas/campanha (link "APP") e nao de uma pagina /item/ (link "PC"): quem tem os dois prefere o /item/.
+ * No AliExpress so segue pulo para outro host do AliExpress; o resultado vira pt.aliexpress.com/item/<id>.html.
+ */
+export async function expandirLink(urlInicial: string): Promise<{ url: string; porMoedas: boolean }> {
   let atual = urlInicial.trim();
-  if (!/^https?:\/\//i.test(atual)) return atual;
+  const fim = (url: string) => ({ url, porMoedas: false });
+  if (!/^https?:\/\//i.test(atual)) return fim(atual);
+  const ehAli = (u: string) => hostDeLoja(hostDoLink(u)) === "aliexpress";
   const vistos = new Set<string>();
   for (let pulo = 0; pulo < 10; pulo++) {
-    if (chegouNaLoja(atual)) return atual;
-    if (vistos.has(atual)) return atual;
+    if (ehAli(atual) && !/\/item\/\d+\.html/.test(atual)) {
+      const id = idProdutoAliExpress(atual);
+      if (id) return { url: `https://pt.aliexpress.com/item/${id}.html`, porMoedas: true };
+    }
+    if (chegouNaLoja(atual)) return fim(atual);
+    if (vistos.has(atual)) return fim(atual);
     vistos.add(atual);
     const r = await abrir(atual);
-    if (!r) return atual;
+    if (!r) return fim(atual);
+    let proximo: string | null = null;
     if (r.status >= 300 && r.status < 400 && r.local) {
       try {
-        atual = new URL(r.local, atual).toString();
+        proximo = new URL(r.local, atual).toString();
       } catch {
-        return atual;
+        return fim(atual);
       }
-      continue;
+    } else {
+      if (ehVitrineML(atual)) return fim(produtoDoHtmlDaVitrineML(r.html) || atual);
+      if (!r.html) return fim(atual);
+      proximo = proximoPuloNoHtml(r.html, atual) || produtoUnicoNoHtml(r.html);
+      if (!proximo || proximo === atual) return fim(atual);
     }
-    if (ehVitrineML(atual)) return produtoDoHtmlDaVitrineML(r.html) || atual;
-    if (!r.html) return atual;
-    const proximo = proximoPuloNoHtml(r.html, atual) || produtoUnicoNoHtml(r.html);
-    if (!proximo || proximo === atual) return atual;
+    if (ehAli(atual) && !ehAli(proximo)) return fim(atual);
     atual = proximo;
   }
-  return atual;
+  return fim(atual);
 }
 
 export function extrairHashDedup(urlStr: string, tituloFallback = ""): string {
@@ -294,8 +329,8 @@ export function extrairHashDedup(urlStr: string, tituloFallback = ""): string {
 
   // AliExpress item ID
   if (loja === "aliexpress") {
-    const m = urlStr.match(/\/item\/(\d+)\.html/);
-    if (m) return `aliexpress:${m[1]}`;
+    const id = idProdutoAliExpress(urlStr);
+    if (id) return `aliexpress:${id}`;
   }
 
   // Posts sociais do Mercado Livre ainda sem produto: ref identifica o post.
@@ -500,8 +535,14 @@ export function converterLinkAfiliado(
     // AliExpress Portals: a chave da conta (aff_short_key) vai no deep link oficial
     // s.click.aliexpress.com/deep_link.htm apontando pro produto limpo.
     if (loja === "aliexpress" && ali) {
-      const m = urlExpandida.match(/\/item\/(\d+)\.html/);
-      const alvo = m ? `https://pt.aliexpress.com/item/${m[1]}.html` : `${u.origin}${u.pathname}`;
+      const id = idProdutoAliExpress(urlExpandida);
+      // Encurtador (a./s.click) ou pagina de campanha de outro afiliado sem produto identificavel: nao
+      // aninha o link dele no nosso deep link (abriria a campanha dele). Fica sem converter.
+      const deTerceiro =
+        /^(a|s\.click)\.aliexpress\./i.test(u.hostname) ||
+        [...new URL(urlExpandida).searchParams.keys()].some((k) => /^(aff_|sk$|productIds$)/i.test(k));
+      if (!id && deTerceiro) return { urlAfiliado: urlExpandida, loja, convertido: false };
+      const alvo = id ? `https://pt.aliexpress.com/item/${id}.html` : `${u.origin}${u.pathname}`;
       return {
         urlAfiliado: `https://s.click.aliexpress.com/deep_link.htm?aff_short_key=${encodeURIComponent(
           ali
