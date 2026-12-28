@@ -1,8 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, ExternalLink } from "lucide-react";
-import { LandingEditor, type Campanha } from "@/components/landing-editor";
+import { Check, Copy, ExternalLink, LayoutTemplate, MessageCircle, Send } from "lucide-react";
 import type { LandingPage } from "@/lib/landing";
 
 interface GrupoConvite {
@@ -33,9 +33,12 @@ export function Convites({ gruposWa, conectado, avisar }: { gruposWa: GrupoWa[];
   const [puxando, setPuxando] = useState("");
   const [copiado, setCopiado] = useState("");
   const [f, setF] = useState(NOVO);
-  const [landings, setLandings] = useState<LandingPage[]>([]);
-  const [campanhas, setCampanhas] = useState<Campanha[]>([]);
-  const [landingAtualId, setLandingAtualId] = useState("");
+  const [landingAtiva, setLandingAtiva] = useState<LandingPage | null>(null);
+  const [hostPublico, setHostPublico] = useState("");
+
+  useEffect(() => {
+    setHostPublico(window.location.host);
+  }, []);
 
   const carregar = useCallback(async () => {
     const [rc, rl] = await Promise.all([
@@ -44,14 +47,8 @@ export function Convites({ gruposWa, conectado, avisar }: { gruposWa: GrupoWa[];
     ]);
     const d = rc as { grupos?: GrupoConvite[] };
     setGrupos(d.grupos || []);
-    const ld = rl as { landings?: LandingPage[]; campanhas?: Campanha[] };
-    const lista = ld.landings || [];
-    setLandings(lista);
-    setCampanhas(ld.campanhas || []);
-    setLandingAtualId((atual) => {
-      if (atual && lista.some((l) => l.id === atual)) return atual;
-      return lista.find((l) => l.ativa)?.id || lista[0]?.id || "";
-    });
+    const ld = rl as { landings?: LandingPage[] };
+    setLandingAtiva((ld.landings || []).find((l) => l.ativa) || null);
   }, []);
   useEffect(() => {
     carregar();
@@ -106,6 +103,13 @@ export function Convites({ gruposWa, conectado, avisar }: { gruposWa: GrupoWa[];
     setTimeout(() => setCopiado(""), 1500);
   }
 
+  function copiarLp() {
+    navigator.clipboard?.writeText(`${window.location.origin}/lp`).catch(() => {});
+    setCopiado("lp");
+    avisar("Link copiado");
+    setTimeout(() => setCopiado(""), 1800);
+  }
+
   const links = Object.entries(Object.groupBy(grupos || [], (g) => g.campanha_slug)) as Array<[string, GrupoConvite[]]>;
   const doWhats = gruposWa.filter((g) => !soAdmin || g.souAdmin);
   const campo = (chave: keyof typeof NOVO, rotulo: string, mais: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
@@ -118,7 +122,7 @@ export function Convites({ gruposWa, conectado, avisar }: { gruposWa: GrupoWa[];
   return (
     <div className="text-center">
       <p className="dica">Divulgue um link só. Quando um grupo lota, quem clicar cai no próximo.</p>
-      <div role="radiogroup" aria-label="Partes do link" className="troca my-5">
+      <div role="radiogroup" aria-label="Partes do link" className="troca cv-troca my-5">
         {(
           [
             ["links", "Seus links"],
@@ -191,44 +195,73 @@ export function Convites({ gruposWa, conectado, avisar }: { gruposWa: GrupoWa[];
           {doWhats.length === 0 && <p className="balcao-vazio">{conectado ? "Nenhum grupo aqui." : "O WhatsApp está desligado."}</p>}
         </div>
       ) : parte === "pagina" ? (
-        <div className="space-y-4 text-left">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {landings.length > 1 && (
-              <select
-                value={landingAtualId}
-                onChange={(e) => setLandingAtualId(e.target.value)}
-                aria-label="Página de captura"
-                className="campo"
-              >
-                {landings.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.nome}{l.ativa ? " (ativa)" : ""}
-                  </option>
-                ))}
-              </select>
-            )}
-            <a href="/lp" target="_blank" rel="noreferrer" className="fn-bot">
-              <ExternalLink className="h-4 w-4" /> Abrir /lp
-            </a>
+        landingAtiva ? (
+          <div className="chapa lp-atalho">
+            <div className="lp-atalho-topo">
+              <span className="lp-selo is-ativa">Ativa em /lp</span>
+              <span className="lp-atalho-url">{hostPublico ? `${hostPublico}/lp` : "/lp"}</span>
+            </div>
+
+            <div>
+              <h3>{landingAtiva.nome}</h3>
+              <p className="lp-atalho-desc">
+                A página pública em <strong>/lp</strong> leva visitantes para o WhatsApp e o Telegram juntos. Para editar, criar modelos ou trocar a página ativa, abra a tela dedicada.
+              </p>
+            </div>
+
+            <div className="lp-atalho-stats">
+              <div className="lp-stat">
+                <span className="marca-canal is-whatsapp" aria-hidden>
+                  <MessageCircle className="h-4 w-4" />
+                </span>
+                <div>
+                  <strong className="num">{landingAtiva.cliques_whatsapp}</strong>
+                  <span>Cliques no WhatsApp</span>
+                </div>
+              </div>
+              <div className="lp-stat">
+                <span className="marca-canal is-telegram" aria-hidden>
+                  <Send className="h-4 w-4" />
+                </span>
+                <div>
+                  <strong className="num">{landingAtiva.cliques_telegram}</strong>
+                  <span>Cliques no Telegram</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="lp-atalho-acoes">
+              <Link href="/landing" className="fn-bot is-forte">
+                <LayoutTemplate className="h-4 w-4" aria-hidden />
+                Gerenciar em Landing Page
+              </Link>
+              <a href="/lp" target="_blank" rel="noreferrer" className="fn-bot">
+                <ExternalLink className="h-4 w-4" aria-hidden />
+                Abrir /lp
+              </a>
+              <button type="button" onClick={copiarLp} className="fn-bot">
+                {copiado === "lp" ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
+                {copiado === "lp" ? "Link copiado" : "Copiar /lp"}
+              </button>
+            </div>
           </div>
-          {landings.find((l) => l.id === landingAtualId) ? (
-            <LandingEditor
-              key={landingAtualId}
-              landing={landings.find((l) => l.id === landingAtualId)!}
-              campanhas={campanhas}
-              onSaved={(salva) => {
-                setLandings((lista) => lista.map((l) => (l.id === salva.id ? salva : salva.ativa ? { ...l, ativa: 0 } : l)));
-                avisar("Página de captura salva.");
-              }}
-              onDeleted={(idRemovido) => {
-                setLandings((lista) => lista.filter((l) => l.id !== idRemovido));
-                avisar("Página removida.");
-              }}
-            />
-          ) : (
-            <p className="balcao-vazio">Nenhuma página de captura cadastrada ainda.</p>
-          )}
-        </div>
+        ) : (
+          <div className="chapa lp-atalho">
+            <span className="estado-desligado-selo">
+              <i aria-hidden />
+              Nenhuma página ativa
+            </span>
+            <p className="lp-atalho-desc">
+              Quem abrir <strong>/lp</strong> agora vai direto para a vitrine. Crie ou ative uma página de captura para receber cliques do WhatsApp e do Telegram.
+            </p>
+            <div className="lp-atalho-acoes">
+              <Link href="/landing" className="fn-bot is-forte">
+                <LayoutTemplate className="h-4 w-4" aria-hidden />
+                Criar em Landing Page
+              </Link>
+            </div>
+          </div>
+        )
       ) : (
         <form onSubmit={salvar} className="formu text-left">
           {campo("campanha", "Nome do link")}

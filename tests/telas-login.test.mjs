@@ -53,7 +53,8 @@ test("com conta criada, as telas pedem login e abrem para quem entrou", () => {
       telas.includes("/whatsapp") &&
       telas.includes("/telegram") &&
       telas.includes("/redes") &&
-      telas.includes("/redes/contas")
+      telas.includes("/redes/contas") &&
+      telas.includes("/landing")
   );
   const { id } = criarContaInicial({ nome: "Teste", operacao: "Teste", email: "teste@pega.test", senha: "senha-falsa" });
   abrir("/", { cookie: "po_sessao=a.b" }); // cria o segredo das sessoes
@@ -69,7 +70,7 @@ test("com conta criada, as telas pedem login e abrem para quem entrou", () => {
 });
 
 test("o que é público continua abrindo sem login", () => {
-  for (const rota of ["/vitrine", "/bio", "/lp", "/lp/ir/whatsapp", "/l/abc1234", "/l/verificar", "/ir/oferta", "/fotos/a.jpg", "/entrar", "/entrar/campanha",
+  for (const rota of ["/vitrine", "/bio", "/lp", "/lp/ir/whatsapp", "/lp/ir/telegram", "/l/abc1234", "/l/verificar", "/ir/oferta", "/fotos/a.jpg", "/entrar", "/entrar/campanha",
     "/instalar", "/instalar/whatsapp", "/termos", "/logos/amazon.svg", "/icon.svg", "/_next/static/chunks/a.js"]) {
     assert.equal(passou(abrir(rota)), true, rota);
   }

@@ -17,7 +17,6 @@ const nextConfig: NextConfig = {
     { source: "/fila", destination: "/whatsapp", permanent: false },
     { source: "/fila/redes", destination: "/redes/contas#regras", permanent: false },
     { source: "/redes/regras", destination: "/redes/contas#regras", permanent: false },
-    { source: "/landing", destination: "/cascata", permanent: false },
     { source: "/pedagio", destination: "/ofertas", permanent: false },
   ],
 };

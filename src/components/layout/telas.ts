@@ -5,6 +5,7 @@ import {
   Hammer,
   House,
   LayoutGrid,
+  LayoutTemplate,
   Megaphone,
   MessageCircle,
   MessagesSquare,
@@ -86,6 +87,7 @@ export const MENU: Parte[] = [
     ],
   },
   { href: "/rastreamento", nome: "Vendas", icone: TrendingUp },
+  { href: "/landing", nome: "Landing Page", icone: LayoutTemplate },
   { href: "/ia", nome: "Sua IA", icone: BrainCircuit },
   { href: "/marcas", nome: "Afiliado", icone: Tag },
 ];
