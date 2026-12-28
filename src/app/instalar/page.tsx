@@ -21,7 +21,8 @@ export default function InstalarPage() {
       .then((r) => r.json())
       .then((d: { instalado?: boolean; usuario?: unknown }) => {
         // Ja tem conta: logado segue pros passos da instalacao, deslogado vai entrar
-        if (d.instalado) router.replace(d.usuario ? "/instalar/whatsapp" : "/entrar");
+        if (d.usuario) window.location.replace("/instalar/whatsapp");
+        else if (d.instalado) router.replace("/entrar");
       })
       .catch(() => {});
   }, [router]);
@@ -41,7 +42,8 @@ export default function InstalarPage() {
         setErro(d.erro || "Não foi possível criar a conta.");
         return;
       }
-      router.push("/instalar/whatsapp");
+      // Página inteira: o Next pode ter buscado "/" antes da conta existir e reaproveitar a resposta velha
+      window.location.assign("/instalar/whatsapp");
     } finally {
       setEnviando(false);
     }

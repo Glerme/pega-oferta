@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { COOKIE_NOME, usuarioPorCookie } from "@/lib/auth";
+import { COOKIE_NOME, estaInstalado, usuarioPorCookie } from "@/lib/auth";
 import { tokenDoPedido, validarTokenApi } from "@/lib/api-tokens";
 import { ehChamadaInterna } from "@/lib/segredo-interno";
 import { tokenDoDominio } from "@/lib/dominios";
@@ -8,7 +8,7 @@ import { lerLinkProprio } from "@/lib/link-proprio";
 import { CAMINHO_VERIFICACAO } from "@/lib/verificar-dominio";
 
 /**
- * Toda a /api exige login (negacao por padrao). Liberado sem login: so entrar/instalar
+ * Telas e /api exigem login (negacao por padrao). Na /api, liberado sem login: so entrar/instalar
  * e o "reportar cupom" da vitrine publica. A /api/v1 tambem aceita token de API.
  * Chamadas entre os processos locais usam o segredo interno (dados/segredo-interno).
  */
@@ -21,6 +21,9 @@ const ROTAS_PUBLICAS: Array<{ metodos: string[]; rota: RegExp }> = [
   { metodos: ["GET", "POST"], rota: /^\/api\/auth\/?$/ },
   { metodos: ["POST"], rota: /^\/api\/cupons\/[^/]+\/reportar\/?$/ },
 ];
+
+/** O que qualquer pessoa abre fora da /api: vitrine, paginas e links dos grupos, entrar, instalar, termos e arquivos. */
+const TELAS_PUBLICAS = /^\/(vitrine|bio|lp|l|ir|fotos|entrar|instalar|termos|logos|icon\.svg|_next\/static|_next\/image)(\/|$)/;
 
 const METODOS_SEGUROS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -72,7 +75,12 @@ export function middleware(req: NextRequest) {
     return erro(403, "Endereço ou rota não permitidos.");
   }
 
-  if (!api || ehChamadaInterna(req.headers)) return NextResponse.next();
+  if (ehChamadaInterna(req.headers)) return NextResponse.next();
+
+  if (!api) {
+    if (TELAS_PUBLICAS.test(pathname) || usuarioPorCookie(req.cookies.get(COOKIE_NOME)?.value)) return NextResponse.next();
+    return NextResponse.redirect(new URL(estaInstalado() ? "/entrar" : "/instalar", req.url));
+  }
 
   // 3. /api/v1 com token de API (extensao, n8n, IA). Token nao e enviado sozinho pelo navegador,
   //    entao nao precisa da checagem de origem.

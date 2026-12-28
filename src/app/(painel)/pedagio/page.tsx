@@ -1,5 +1,6 @@
 import { ListaPedagio, type ItemPedagio } from "@/components/pedagio-lista";
 import { AvatarLogo } from "@/components/ui/avatar-logo";
+import { exigirLogin } from "@/lib/exigir-login";
 
 const ITENS: ItemPedagio[] = [
   {
@@ -36,7 +37,8 @@ const ITENS: ItemPedagio[] = [
   },
 ];
 
-export default function PedagioPage() {
+export default async function PedagioPage() {
+  await exigirLogin();
   return (
     <section className="caixa hachura relative isolate overflow-hidden">
       <div
