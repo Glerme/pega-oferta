@@ -1,5 +1,9 @@
+import type { DatabaseSync } from "node:sqlite";
 import { gerarId, getConfigOperacao, expirarOfertasAntigas } from "./db";
 import { getDbV4, salvarConfigAutomacao } from "./db-v4";
+import { canalDoDestino, PREFIXO_CONEXAO, PREFIXO_TELEGRAM, type Canal } from "./canais";
+import { prepararQuebra } from "./quebra-banco";
+import { guardarBotAntigo, prepararTelegram } from "./telegram";
 import {
   FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
   excluiCarroMoto, lerListaNichos, lerPalavrasNicho,
@@ -75,7 +79,10 @@ interface LinhaGrupo {
 /** Status de uma oferta na esteira de UM grupo. */
 export type StatusNaEsteira = "fila" | "enviada" | "descartada";
 
-let pronto = false;
+let pronto: DatabaseSync | null = null;
+
+/** So entra na fila o que a Sala de quebra liberou. Com a sala desligada ou oferta sem linha nela, segue normalmente. */
+export const PASSOU_NA_QUEBRA = "NOT EXISTS (SELECT 1 FROM quebra q WHERE q.oferta_id = o.id AND q.passa IS NOT 1)";
 
 export interface CategoriaGrupo {
   id: string;
@@ -85,7 +92,9 @@ export interface CategoriaGrupo {
 
 export function getDbGrupos() {
   const db = getDbV4();
-  if (pronto) return db;
+  prepararQuebra(db);
+  prepararTelegram();
+  if (pronto === db) return db;
   db.exec(`
     CREATE TABLE IF NOT EXISTS grupos_auto (
       jid TEXT PRIMARY KEY,
@@ -142,6 +151,11 @@ export function getDbGrupos() {
       PRIMARY KEY (jid, oferta_id)
     );
     CREATE INDEX IF NOT EXISTS idx_grupo_esteira_status ON grupo_esteira(jid, status);
+    CREATE INDEX IF NOT EXISTS idx_grupo_esteira_recente ON grupo_esteira(jid, status, atualizado_em);
+    CREATE INDEX IF NOT EXISTS idx_grupo_esteira_oferta ON grupo_esteira(oferta_id, status, jid);
+    CREATE TRIGGER IF NOT EXISTS oferta_apagada_sai_da_esteira AFTER DELETE ON ofertas
+      BEGIN DELETE FROM grupo_esteira WHERE oferta_id = OLD.id; END;
+    CREATE INDEX IF NOT EXISTS idx_ofertas_sem_nicho ON ofertas(id) WHERE nichos IS NULL;
     CREATE TABLE IF NOT EXISTS buscas_termos (
       jid TEXT PRIMARY KEY,
       fonte_id TEXT NOT NULL,
@@ -179,10 +193,61 @@ export function getDbGrupos() {
   db.exec("UPDATE grupos_auto SET modo = 'auto' WHERE modo IN ('seguro', 'total')");
   migrarDestinosAntigos(db);
   corrigirNichosCarroMotoUmaVez(db);
-  pronto = true;
+  pronto = db;
+  conexoesViramDestinos(db);
   ligarFontesDeNichoUmaVez(db);
   reclassificarNichosNovosUmaVez(db);
   return db;
+}
+
+/**
+ * Migracao de conexoes antigas (Telegram, Wuzapi, Evolution, Z-API, webhook) para destinos da 2.0.
+ * D5: conexoes nao-Telegram (como Wuzapi) permanecem na tabela conexoes e nascem SEMPRE como 'manual'
+ * na migracao para nunca disparar sozinhas sem o dono ligar. Telegram migra para telegram_bots e
+ * grupos_auto preservando o historico de envios.
+ */
+function conexoesViramDestinos(db: DatabaseSync) {
+  if (db.prepare("SELECT 1 FROM configuracoes WHERE chave = 'conexoes_destinos_v1'").get()) return;
+  const ler = (chave: string) =>
+    (db.prepare("SELECT valor FROM configuracoes WHERE chave = ?").get(chave) as { valor: string } | undefined)?.valor;
+  const modoTelegram: ModoGrupo =
+    ler("auto_aprovar") === "true" && ler("auto_disparar_aprovadas") === "true" ? "auto" : "manual";
+  const desconto = Number(ler("auto_aprovar_desconto_min")) || 0;
+  const lista = db
+    .prepare("SELECT id, tipo, nome, destino, token, ativa FROM conexoes")
+    .all() as Array<{ id: string; tipo: string; nome: string; destino: string; token: string; ativa: number }>;
+  const agora = new Date().toISOString();
+  const rodar = () => {
+    for (const c of lista) {
+      const telegram = c.tipo === "telegram";
+      if (telegram && (!c.token || !c.destino)) continue;
+      const jid = telegram ? `${PREFIXO_TELEGRAM}${c.destino}` : `${PREFIXO_CONEXAO}${c.id}`;
+      const bot = telegram ? guardarBotAntigo(c.token, c.nome) : "";
+      const modo: ModoGrupo = telegram ? modoTelegram : "manual";
+      db.prepare(
+        "INSERT OR IGNORE INTO grupos_auto (jid, nome, instancia, nichos, modo, desconto_min, ativo, criado_em) VALUES (?, ?, ?, '', ?, ?, ?, ?)"
+      ).run(jid, c.nome, bot, modo, desconto, c.ativa, agora);
+      db.prepare(
+        `INSERT OR IGNORE INTO grupo_esteira (jid, oferta_id, status, motivo, manual, criado_em, atualizado_em)
+         SELECT ?, oferta_id, 'enviada', '', 0, ?, MAX(criado_em)
+         FROM envios WHERE conexao_id = ? AND status IN ('enviado', 'simulado') GROUP BY oferta_id`
+      ).run(jid, agora, c.id);
+      if (telegram) db.prepare("DELETE FROM conexoes WHERE id = ?").run(c.id);
+    }
+    db.prepare("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES ('conexoes_destinos_v1', 'true')").run();
+  };
+  if (db.isTransaction) {
+    rodar();
+  } else {
+    db.exec("BEGIN");
+    try {
+      rodar();
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
 }
 
 function corrigirNichosCarroMotoUmaVez(db: ReturnType<typeof getDbV4>) {
@@ -340,9 +405,10 @@ function limparTriagemAutomatica(db: ReturnType<typeof getDbV4>, jid: string) {
   db.prepare("DELETE FROM grupo_esteira WHERE jid = ? AND status IN ('fila', 'descartada') AND manual = 0").run(jid);
 }
 
-export function listarGrupos(): GrupoAuto[] {
+export function listarGrupos(canal?: Canal): GrupoAuto[] {
   const db = getDbGrupos();
-  return (db.prepare("SELECT * FROM grupos_auto ORDER BY criado_em ASC").all() as unknown as LinhaGrupo[]).map(paraGrupo);
+  const todos = (db.prepare("SELECT * FROM grupos_auto ORDER BY criado_em ASC").all() as unknown as LinhaGrupo[]).map(paraGrupo);
+  return canal ? todos.filter((g) => canalDoDestino(g.jid) === canal) : todos;
 }
 
 export function grupoPorJid(jid: string): GrupoAuto | null {
