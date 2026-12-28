@@ -47,12 +47,17 @@ const CACHE_GRUPOS_TTL_MS = 5 * 60_000;
  * Segredo compartilhado com o painel (dados/segredo-interno na raiz do projeto).
  * Autentica os pedidos que chegam aqui e as chamadas que este servico faz ao painel.
  */
-function lerSegredoInterno(): string {
-  const doEnv = (process.env.PEGA_SEGREDO_INTERNO || "").trim();
-  if (doEnv) return doEnv;
+function dirDados(): string {
   const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const dir = process.env.PEGA_DADOS_DIR || path.join(raiz, "dados");
   fsSync.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function lerSegredoInterno(): string {
+  const doEnv = (process.env.PEGA_SEGREDO_INTERNO || "").trim();
+  if (doEnv) return doEnv;
+  const dir = dirDados();
   const arquivo = path.join(dir, "segredo-interno");
   for (let i = 0; i < 5; i++) {
     try {
@@ -124,6 +129,10 @@ interface InstanciaWa {
   vigia: ReturnType<typeof setInterval> | null;
   /** Motivo da ultima queda, para a tela e o log. */
   ultimaQueda: string;
+  /** "Saiu pelo celular" seguidos: so apaga a sessao se repetir (o 401 as vezes e passageiro). */
+  saidas: number;
+  /** Desde quando esta tentando reconectar (0 = conectado ou parado). */
+  reconectandoDesde: number;
 }
 
 interface MsgCache {
@@ -184,6 +193,8 @@ function criarRegistroInstancia(id: string, nome?: string): InstanciaWa {
     reconexao: null,
     vigia: null,
     ultimaQueda: "",
+    saidas: 0,
+    reconectandoDesde: 0,
   };
   instancias.set(id, inst);
   return inst;
@@ -479,6 +490,41 @@ function agora() {
   return new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
 }
 
+/**
+ * Historico de quedas em dados/whatsapp-quedas.log (so data, numero da conexao e motivo; nada de
+ * mensagem ou sessao). Quando o WhatsApp cair de novo, o motivo exato fica registrado aqui.
+ */
+const LOG_QUEDAS = path.join(dirDados(), "whatsapp-quedas.log");
+function registrar(inst: InstanciaWa | null, texto: string) {
+  const linha = `[whatsapp${inst ? `:${inst.id}` : ""}] ${agora()} ${texto}`;
+  console.log(linha);
+  try {
+    if (fsSync.existsSync(LOG_QUEDAS) && fsSync.statSync(LOG_QUEDAS).size > 512 * 1024) {
+      const resto = fsSync.readFileSync(LOG_QUEDAS, "utf8").slice(-256 * 1024);
+      fsSync.writeFileSync(LOG_QUEDAS, resto.slice(resto.indexOf("\n") + 1), { mode: 0o600 });
+    }
+    fsSync.appendFileSync(LOG_QUEDAS, linha + "\n", { mode: 0o600 });
+  } catch {
+    /* sem log em disco o servico segue igual */
+  }
+}
+
+/**
+ * Versao do WhatsApp Web: busca uma vez (com prazo) e reaproveita. Antes ia no GitHub a cada
+ * reconexao, sem prazo; com a rede ruim a reconexao ficava parada esperando.
+ */
+let versaoWa: [number, number, number] | undefined;
+let versaoWaEm = 0;
+async function versaoWhatsApp() {
+  if (versaoWa && Date.now() - versaoWaEm < 6 * 60 * 60_000) return versaoWa;
+  const r = await comPrazo(fetchLatestBaileysVersion(), 8_000, "versao").catch(() => null);
+  if (r?.version) {
+    versaoWa = r.version as [number, number, number];
+    versaoWaEm = Date.now();
+  }
+  return versaoWa;
+}
+
 const MOTIVOS: Record<number, string> = {
   [DisconnectReason.connectionClosed]: "conexao fechada pelo WhatsApp",
   [DisconnectReason.connectionLost]: "conexao perdida (rede ou computador dormiu)",
@@ -495,12 +541,13 @@ const MOTIVOS: Record<number, string> = {
 function agendarReconexao(inst: InstanciaWa, motivo: string, esperaMinMs = 0) {
   if (inst.reconexao) clearTimeout(inst.reconexao);
   inst.tentativas++;
+  inst.reconectandoDesde ||= Date.now();
   const espera = Math.max(esperaMinMs, Math.min(60_000, 2_000 * 2 ** Math.min(inst.tentativas - 1, 5)));
-  console.log(`[whatsapp:${inst.id}] ${agora()} caiu: ${motivo}. Reconectando em ${Math.round(espera / 1000)}s (tentativa ${inst.tentativas}).`);
+  registrar(inst, `caiu: ${motivo}. Reconectando em ${Math.round(espera / 1000)}s (tentativa ${inst.tentativas}).`);
   inst.reconexao = setTimeout(() => {
     inst.reconexao = null;
     conectarInstancia(inst.id).catch((e) => {
-      console.log(`[whatsapp:${inst.id}] falha ao reconectar: ${e instanceof Error ? e.message : e}`);
+      registrar(inst, `falha ao reconectar: ${e instanceof Error ? e.message : e}`);
       agendarReconexao(inst, "falha ao abrir a conexao");
     });
   }, espera);
@@ -527,7 +574,7 @@ function vigiar(inst: InstanciaWa, s: WASocket) {
     ultimoTique = t;
     // O relogio pulou: o computador dormiu. A conexao antiga quase nunca sobrevive.
     if (pulo > 90_000) {
-      console.log(`[whatsapp:${inst.id}] ${agora()} o computador ficou parado ${Math.round(pulo / 60_000)} min; renovando a conexao.`);
+      registrar(inst, `o computador ficou parado ${Math.round(pulo / 60_000)} min; renovando a conexao.`);
       s.end(new Error("computador dormiu")).catch(() => {});
       return;
     }
@@ -540,7 +587,7 @@ function vigiar(inst: InstanciaWa, s: WASocket) {
     } catch {
       falhas++;
       if (falhas >= 2 && inst.sock === s) {
-        console.log(`[whatsapp:${inst.id}] ${agora()} o WhatsApp parou de responder; renovando a conexao.`);
+        registrar(inst, "o WhatsApp parou de responder; renovando a conexao.");
         s.end(new Error("sem resposta do WhatsApp")).catch(() => {});
       }
     } finally {
@@ -578,7 +625,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
   try {
     await fs.mkdir(inst.sessaoDir, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(inst.sessaoDir);
-    const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+    const version = await versaoWhatsApp();
 
     const s = makeWASocket({
       ...(version ? { version } : {}),
@@ -592,6 +639,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
     });
     inst.sock = s;
     inst.estado = "reconectando";
+    inst.reconectandoDesde ||= Date.now();
 
     s.ev.on("creds.update", saveCreds);
 
@@ -617,9 +665,11 @@ async function conectarInstancia(id = "principal", nome?: string) {
       }
       if (u.connection === "open") {
         inst.estado = "conectado";
-        if (inst.tentativas > 0) console.log(`[whatsapp:${inst.id}] ${agora()} voltou depois de ${inst.tentativas} tentativa(s).`);
+        if (inst.tentativas > 0) registrar(inst, `voltou depois de ${inst.tentativas} tentativa(s).`);
         inst.tentativas = 0;
         inst.sessaoRuim = 0;
+        inst.saidas = 0;
+        inst.reconectandoDesde = 0;
         inst.ultimaQueda = "";
         vigiar(inst, s);
         inst.qrDataUrl = null;
@@ -637,10 +687,14 @@ async function conectarInstancia(id = "principal", nome?: string) {
         inst.ultimaQueda = `${agora()}: ${motivo}`;
         if (inst.vigia) clearInterval(inst.vigia);
         inst.vigia = null;
-        // Sessao ruim costuma ser passageira: so apaga (e pede QR) se repetir varias vezes seguidas
+        // "Sessao com erro" (500) e o codigo que a biblioteca da para QUALQUER erro desconhecido do
+        // servidor do WhatsApp: nunca apaga a sessao por isso, so reconecta. Apagar exigia ler o QR
+        // de novo e era o "desconectou sozinho depois de horas".
         if (code === DisconnectReason.badSession) inst.sessaoRuim++;
-        if (code === DisconnectReason.loggedOut || inst.sessaoRuim >= 5) {
-          console.log(`[whatsapp:${inst.id}] ${agora()} ${motivo}: sessao apagada, leia o QR de novo em Conexoes.`);
+        // Saiu pelo celular: confirma com mais uma tentativa antes de apagar (o 401 as vezes e passageiro)
+        if (code === DisconnectReason.loggedOut) inst.saidas++;
+        if (code === DisconnectReason.loggedOut && inst.saidas >= 2) {
+          registrar(inst, `${motivo}: sessao apagada, leia o QR de novo em Conexoes.`);
           await fs.rm(inst.sessaoDir, { recursive: true, force: true });
           inst.estado = "desconectado";
           inst.qrDataUrl = null;
@@ -648,6 +702,8 @@ async function conectarInstancia(id = "principal", nome?: string) {
           inst.gruposCache = [];
           inst.tentativas = 0;
           inst.sessaoRuim = 0;
+          inst.saidas = 0;
+          inst.reconectandoDesde = 0;
           return;
         }
         inst.estado = "reconectando";
@@ -657,11 +713,14 @@ async function conectarInstancia(id = "principal", nome?: string) {
           if (code === DisconnectReason.restartRequired) {
             inst.tentativas = 0;
             setTimeout(() => conectarInstancia(inst.id).catch(() => agendarReconexao(inst, "falha ao reiniciar")), 500);
+          } else if (code === DisconnectReason.loggedOut) {
+            agendarReconexao(inst, `${motivo} (conferindo antes de apagar a sessao)`, 10_000);
           } else {
             agendarReconexao(inst, motivo, code === DisconnectReason.connectionReplaced ? 5 * 60_000 : 0);
           }
         } else {
           inst.estado = "desconectado";
+          inst.reconectandoDesde = 0;
         }
       }
     });
@@ -753,7 +812,7 @@ async function enviarComPrazo(inst: InstanciaWa, jid: string, conteudo: Paramete
     return await comPrazo(s.sendMessage(jid, conteudo), 60_000, "O WhatsApp nao respondeu ao envio em 60s.");
   } catch (e) {
     if (e instanceof Error && e.message.includes("60s") && inst.sock === s) {
-      console.log(`[whatsapp:${inst.id}] ${agora()} envio travou; renovando a conexao.`);
+      registrar(inst, "envio travou; renovando a conexao.");
       s.end(new Error("envio travado")).catch(() => {});
     }
     throw e;
@@ -904,6 +963,8 @@ const server = http.createServer(async (req, res) => {
         inst.numero = null;
         inst.gruposCache = [];
         inst.gruposCacheEm = 0;
+        inst.saidas = 0;
+        inst.reconectandoDesde = 0;
         if (id !== "principal") {
           instancias.delete(id);
           await salvarInstancias();
@@ -1036,11 +1097,43 @@ const server = http.createServer(async (req, res) => {
 // A biblioteca do WhatsApp as vezes solta um erro fora de qualquer try (ex.: consulta que estava
 // no ar quando a conexao caiu). Sem isso o Node derruba o servico inteiro e o WhatsApp "cai".
 process.on("unhandledRejection", (e) => {
-  console.log(`[whatsapp] ${agora()} erro solto ignorado: ${e instanceof Error ? e.message : String(e)}`);
+  registrar(null, `erro solto ignorado: ${e instanceof Error ? e.message : String(e)}`);
 });
 process.on("uncaughtException", (e) => {
-  console.log(`[whatsapp] ${agora()} erro inesperado ignorado: ${e instanceof Error ? e.stack || e.message : String(e)}`);
+  registrar(null, `erro inesperado ignorado: ${e instanceof Error ? e.stack || e.message : String(e)}`);
 });
+
+/**
+ * Supervisor (a cada 1 min): nenhuma conexao com sessao salva fica parada. Pega o que a
+ * reconexao normal nao pega: socket que fechou sem avisar e tentativa que travou no meio.
+ */
+setInterval(() => {
+  for (const inst of instancias.values()) {
+    if (inst.iniciando || inst.reconexao || inst.estado === "aguardando_qr") continue;
+    if (!fsSync.existsSync(path.join(inst.sessaoDir, "creds.json"))) continue;
+    const s = inst.sock;
+    const ws = (s as unknown as { ws?: { isClosed?: boolean } } | null)?.ws;
+    if (inst.estado === "conectado" && s && ws?.isClosed) {
+      registrar(inst, "a conexao fechou sem avisar; renovando.");
+      s.end(new Error("socket fechado sem aviso")).catch(() => {});
+      continue;
+    }
+    if (inst.estado === "reconectando" && inst.reconectandoDesde && Date.now() - inst.reconectandoDesde > 2 * 60_000) {
+      registrar(inst, "reconexao travada ha mais de 2 min; tentando de novo.");
+      inst.reconectandoDesde = Date.now();
+      if (s) {
+        inst.sock = null;
+        s.end(new Error("reconexao travada")).catch(() => {});
+      }
+      agendarReconexao(inst, "reconexao travada");
+      continue;
+    }
+    // Ficou "desconectado" com a sessao salva (ex.: falha antes de abrir o socket): volta sozinho
+    if (inst.estado === "desconectado" && !s) {
+      agendarReconexao(inst, "sessao salva sem conexao");
+    }
+  }
+}, 60_000);
 
 carregarInstanciasSalvas();
 

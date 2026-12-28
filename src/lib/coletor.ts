@@ -754,7 +754,7 @@ async function coletarTelegramPublico(fonte: Fonte, marca: Marca, canal: string)
     `);
 
     for (const post of novos) {
-      const oferta = await parsearTextoOferta(post.texto, marca);
+      const oferta = await parsearTextoOferta(post.texto, marca, true);
       // Recado, enquete, sorteio: sem preco e sem cupom nao e oferta
       if (oferta.preco <= 0 && !oferta.cupom) {
         res.filtradas++;

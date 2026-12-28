@@ -172,7 +172,9 @@ export async function gerarLinkCurtoShopee(
 export async function buscarImagemShopee(urlProduto: string): Promise<string> {
   if (!/^https?:\/\//i.test(urlProduto) || detectarLoja(urlProduto) !== "shopee") return "";
   const caminho = new URL(urlProduto).pathname;
-  const itemId = caminho.match(/(?:\/(?:product|opaanlp)\/\d+\/|-i\.\d+\.)(\d+)\/?$/)?.[1];
+  const itemId =
+    caminho.match(/(?:\/(?:product|opaanlp)\/\d+\/|-i\.\d+\.)(\d+)\/?$/)?.[1] ||
+    caminho.match(/^\/[^/]+\/\d{3,15}\/(\d{3,20})\/?$/)?.[1];
   if (!itemId) return "";
   const r = await consultaShopee<{ productOfferV2?: { nodes?: Array<{ itemId: number | string; imageUrl: string }> } }>(
     `{productOfferV2(itemId:${itemId},limit:1){nodes{itemId imageUrl}}}`,
