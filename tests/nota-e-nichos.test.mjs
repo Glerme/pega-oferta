@@ -1,7 +1,7 @@
 // Rode com: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notaOferta, descontoDaOferta } from "../src/lib/nota-oferta.ts";
+import { notaOferta, descontoDaOferta, SEM_FATOS } from "../src/lib/nota-oferta.ts";
 import { classificarNichos } from "../src/lib/nichos.ts";
 
 const base = {
@@ -14,15 +14,23 @@ const base = {
   imagem_url: "https://m.media-amazon.com/foto.jpg",
 };
 
-test("oferta completa com 60% de desconto tira 100", () => {
-  assert.equal(notaOferta(base).nota, 100);
+test("oferta confirmada na loja com 60% de desconto, cupom, avaliacao, ganho e procura tira nota alta", () => {
+  const r = notaOferta(base, {
+    ...SEM_FATOS,
+    veredito: "boa",
+    comissao: 15,
+    ficha: { avaliacoes: 500, estrelas: 4.8, compras_mes: 2000 },
+    pedidos: 2,
+  });
+  assert.ok(r.nota >= 85, `esperava nota alta, veio ${r.nota}`);
+  assert.ok(r.ganho > 14);
 });
 
-test("desconto pesa metade da nota e para de crescer em 60%", () => {
-  assert.equal(notaOferta({ ...base, desconto_pct: 90 }).nota, 100);
-  const sem = notaOferta({ ...base, desconto_pct: 0, preco_antigo: null });
-  assert.equal(sem.partes.find((p) => p.nome === "Desconto").pontos, 0);
-  assert.equal(sem.nota, 40);
+test("desconto pesa no bloco Preco e para de crescer em 60%", () => {
+  assert.equal(notaOferta({ ...base, desconto_pct: 90 }).nota, notaOferta(base).nota);
+  const sem = notaOferta({ ...base, desconto_pct: 0, preco_antigo: null, cupom: "" });
+  assert.equal(sem.partes.find((p) => p.nome === "Preço").pontos, 4);
+  assert.ok(sem.nota < notaOferta(base).nota);
 });
 
 test("sem desconto informado, usa o preco antigo", () => {
@@ -30,13 +38,14 @@ test("sem desconto informado, usa o preco antigo", () => {
   assert.equal(descontoDaOferta({ preco: 50, preco_antigo: 40, desconto_pct: null }), 0);
 });
 
-test("oferta fraca fica abaixo do nivel Boas (60)", () => {
-  const fraca = { titulo: "Kit", loja: "outra", preco: 10, preco_antigo: null, desconto_pct: 10, cupom: "", imagem_url: "" };
-  assert.ok(notaOferta(fraca).nota < 60);
+test("oferta marcada como lixo fica limitada ao teto de 15", () => {
+  const r = notaOferta(base, { ...SEM_FATOS, veredito: "lixo" });
+  assert.ok(r.nota <= 15);
 });
 
-test("Shopee e AliExpress valem metade da loja", () => {
-  assert.equal(notaOferta({ ...base, loja: "shopee" }).nota, 95);
+test("oferta fraca sem desconto nem fatos fica abaixo de 50", () => {
+  const fraca = { titulo: "Kit", loja: "outra", preco: 10, preco_antigo: null, desconto_pct: 0, cupom: "", imagem_url: "" };
+  assert.ok(notaOferta(fraca).nota < 50);
 });
 
 test("nicho Brinquedos pega brinquedo e continua em Bebes", () => {

@@ -1,4 +1,6 @@
+import type { DatabaseSync } from "node:sqlite";
 import { gerarId } from "./db";
+import { getDbV3 } from "./db-v3";
 
 function lerCfg(chave: string, padrao: string): string {
   const db = getDbV3();
@@ -10,7 +12,6 @@ function gravarCfg(chave: string, valor: string) {
   const db = getDbV3();
   db.prepare("INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(chave, valor);
 }
-import { getDbV3 } from "./db-v3";
 
 export interface MonitorPreco {
   id: string;
@@ -44,18 +45,18 @@ export interface ConfigAutomacao {
   aprovar_espelho: boolean;
   coletar_rss: boolean;
   checar_monitores: boolean;
-  /** Ultimos grupos escolhidos para postar na mao pela Esteira (JIDs). */
+  /** Ultimos grupos escolhidos para postar na mao (JIDs). */
   destinos: string[];
   /** Qual numero de WhatsApp envia. */
   instancia: string;
   ultimo_ciclo: string;
 }
 
-let inicializadoV4 = false;
+let inicializadoV4: DatabaseSync | null = null;
 
 export function getDbV4() {
   const db = getDbV3();
-  if (inicializadoV4) return db;
+  if (inicializadoV4 === db) return db;
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS monitores_preco (
@@ -96,7 +97,7 @@ export function getDbV4() {
   }
   db.exec("UPDATE ofertas SET origem_label = 'Exemplo' WHERE exemplo = 1 AND origem_label = ''");
   seedV4(db);
-  inicializadoV4 = true;
+  inicializadoV4 = db;
   return db;
 }
 
@@ -133,7 +134,7 @@ export function salvarConfigAutomacao(parcial: Partial<ConfigAutomacao>): Config
   getDbV4();
   if (parcial.ativo !== undefined) gravarCfg("auto_ativo", String(Boolean(parcial.ativo)));
   if (parcial.intervalo_minutos !== undefined) {
-    gravarCfg("auto_intervalo_min", String(Math.max(1, Math.min(240, Number(parcial.intervalo_minutos) || 5))));
+    gravarCfg("auto_intervalo_min", String(Math.max(1, Math.min(720, Math.round(Number(parcial.intervalo_minutos)) || 5))));
   }
   if (parcial.disparar_aprovadas !== undefined) {
     gravarCfg("auto_disparar_aprovadas", String(Boolean(parcial.disparar_aprovadas)));
@@ -174,3 +175,14 @@ export function registrarLogAutomacao(dados: Omit<AutomacaoLog, "id" | "criado_e
   );
   gravarCfg("auto_ultimo_ciclo", agora);
 }
+
+/** De quantos em quantos minutos os sites sao lidos (preserva o intervalo configurado). */
+export const lerBuscaMin = () => {
+  getDbV4();
+  return Math.max(1, Number(lerCfg("auto_intervalo_min", "5")) || 5);
+};
+
+export const salvarBuscaMin = (minutos: number) => {
+  getDbV4();
+  gravarCfg("auto_intervalo_min", String(Math.min(720, Math.max(1, Math.round(minutos) || 5))));
+};

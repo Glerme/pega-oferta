@@ -31,10 +31,10 @@ export function AceitarTermos({ versao }: { versao: string }) {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm font-semibold text-tinta">
+      <p className="text-[15px] font-semibold text-tinta">
         Para continuar usando o painel, leia e aceite os termos (versão {versao}).
       </p>
-      <label className="flex cursor-pointer items-start gap-3 text-sm text-tinta-2">
+      <label className="flex cursor-pointer items-start gap-3 text-[15px] text-tinta-2">
         <input
           type="checkbox"
           checked={ciente}
@@ -45,7 +45,7 @@ export function AceitarTermos({ versao }: { versao: string }) {
           Li e aceito os termos. Sou responsável pelos meus grupos e canais, pelo que eu divulgo e pelas fontes que eu ligar.
         </span>
       </label>
-      {erro && <p className="text-sm font-semibold text-vermelho">{erro}</p>}
+      {erro && <p className="text-[15px] font-semibold text-erro">{erro}</p>}
       <button type="button" onClick={aceitar} disabled={!ciente || enviando} className="btn-primario disabled:opacity-50">
         {enviando ? "Registrando..." : "Aceitar e continuar"}
       </button>

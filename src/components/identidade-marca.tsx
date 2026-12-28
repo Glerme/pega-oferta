@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, ImagePlus, Save, Trash2 } from "lucide-react";
+import { ImagePlus } from "lucide-react";
 
-export function IdentidadeMarcaCard() {
+export function IdentidadeMarca() {
   const [arroba, setArroba] = useState("@pegaoferta");
   const [logoUrl, setLogoUrl] = useState("");
   const [salvando, setSalvando] = useState(false);
-  const [salvo, setSalvo] = useState(false);
+  const [recado, setRecado] = useState("");
 
   useEffect(() => {
     fetch("/api/config")
@@ -23,7 +23,7 @@ export function IdentidadeMarcaCard() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 800_000) {
-      alert("Escolha uma logo menor que 800KB (PNG, JPG ou SVG).");
+      setRecado("Escolha uma imagem com menos de 800 KB.");
       return;
     }
     const reader = new FileReader();
@@ -35,88 +35,49 @@ export function IdentidadeMarcaCard() {
 
   async function salvar() {
     setSalvando(true);
-    setSalvo(false);
+    setRecado("");
     try {
       const res = await fetch("/api/config", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ arroba_marca: arroba.trim() || "@pegaoferta", logo_data_url: logoUrl }),
       });
-      if (res.ok) {
-        setSalvo(true);
-        setTimeout(() => setSalvo(false), 2500);
-      }
+      setRecado(res.ok ? "Salvo." : "Não consegui salvar.");
     } finally {
       setSalvando(false);
     }
   }
 
   return (
-    <section className="caixa hachura mb-6 p-6">
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-4">
-          {logoUrl ? (
-            <img
-              src={logoUrl}
-              alt="Logo da marca"
-              className="h-16 w-16 shrink-0 rounded-[14px] border border-linha bg-superficie object-cover"
-            />
-          ) : (
-            <div className="grid h-16 w-16 shrink-0 place-items-center rounded-[14px] border border-dashed border-linha-forte bg-rebaixo text-tinta-3">
-              <ImagePlus className="h-6 w-6" />
-            </div>
+    <div className="formu">
+      <div className="produto">
+        <span className="foto">{logoUrl && <img src={logoUrl} alt="Sua logo" />}</span>
+        <div className="botoes">
+          <label className="fn-bot cursor-pointer">
+            <span className="flex items-center gap-2">
+              <ImagePlus className="h-4 w-4" /> {logoUrl ? "Trocar logo" : "Escolher logo"}
+            </span>
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={aoEscolherArquivo} className="sr-only" />
+          </label>
+          {logoUrl && (
+            <button type="button" onClick={() => setLogoUrl("")} className="fn-bot is-perigo">
+              Tirar
+            </button>
           )}
-          <div>
-            <p className="text-[15px] font-semibold text-tinta">
-              Sua Logo e seu @ (Vitrine + Cards 9:16 + Painel)
-            </p>
-            <p className="text-xs text-tinta-3">
-              Suba sua logo (PNG, JPG ou SVG) e informe o seu @ para sair automaticamente nos criativos e na vitrine.
-            </p>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-linha-forte bg-superficie px-3 text-xs font-semibold text-tinta hover:border-tinta-3">
-                <ImagePlus className="h-3.5 w-3.5" />
-                <span>Subir logo</span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                  onChange={aoEscolherArquivo}
-                  className="hidden"
-                />
-              </label>
-              {logoUrl && (
-                <button
-                  type="button"
-                  onClick={() => setLogoUrl("")}
-                  className="inline-flex h-9 items-center gap-1 rounded-[10px] border border-linha-forte px-2.5 text-xs font-semibold text-tinta-3 hover:text-erro"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Remover</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-2 sm:w-72">
-          <input
-            type="text"
-            value={arroba}
-            onChange={(e) => setArroba(e.target.value)}
-            placeholder="@seugrupo"
-            className="campo font-mono text-sm"
-          />
-          <button
-            type="button"
-            onClick={salvar}
-            disabled={salvando}
-            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
-          >
-            {salvo ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
-            <span>{salvo ? "Identidade salva!" : salvando ? "Salvando..." : "Salvar logo e @"}</span>
-          </button>
         </div>
       </div>
-    </section>
+      <label>
+        Seu @
+        <input value={arroba} onChange={(e) => setArroba(e.target.value)} placeholder="@seugrupo" className="campo" />
+      </label>
+      <button type="button" onClick={salvar} disabled={salvando} className="fn-bot is-forte">
+        {salvando ? "Salvando" : "Salvar"}
+      </button>
+      {recado && (
+        <p role="status" className="dica">
+          {recado}
+        </p>
+      )}
+    </div>
   );
 }

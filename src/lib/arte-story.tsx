@@ -97,6 +97,16 @@ export function lerModeloArte(): ModeloArte {
   }
 }
 
+function arrobaDaMarca(nome: string): string {
+  const limpo = nome
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9._]+/g, "")
+    .slice(0, 30);
+  return limpo ? `@${limpo}` : "";
+}
+
 /**
  * Modelo para as artes baixadas em Ofertas: sem logo ou @ no modelo, usa os de Configuracoes
  * (o card antigo de Ofertas usava esses, entao quem so preencheu la continua com logo e @).
@@ -105,7 +115,12 @@ export function modeloComIdentidade(): ModeloArte {
   const modelo = lerModeloArte();
   const config = getConfigOperacao();
   const logo = modelo.logo || (RE_LOGO.test(config.logo_data_url || "") ? config.logo_data_url : "");
-  const arroba = modelo.arroba || (config.arroba_marca?.trim() ? `@${config.arroba_marca.trim().replace(/^@*/, "")}` : "");
+  const arrobaCfg = config.arroba_marca?.trim() ? `@${config.arroba_marca.trim().replace(/^@*/, "")}` : "";
+  const nomeMarca = (config.nome_vitrine || "").trim();
+  const arrobaDerivada = nomeMarca && nomeMarca.toLowerCase() !== "pega oferta" ? arrobaDaMarca(nomeMarca) : "";
+  const arroba =
+    modelo.arroba ||
+    (arrobaCfg && arrobaCfg.toLowerCase() !== "@pegaoferta" ? arrobaCfg : arrobaDerivada || arrobaCfg);
   return { ...modelo, logo, arroba };
 }
 

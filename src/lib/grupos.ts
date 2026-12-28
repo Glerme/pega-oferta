@@ -1,10 +1,16 @@
+import type { DatabaseSync } from "node:sqlite";
 import { gerarId, getConfigOperacao, expirarOfertasAntigas } from "./db";
 import { getDbV4, salvarConfigAutomacao } from "./db-v4";
+import { canalDoDestino, PREFIXO_CONEXAO, PREFIXO_TELEGRAM, type Canal } from "./canais";
+import { conferirAntesDeSair } from "./quebra";
+import { prepararQuebra } from "./quebra-banco";
+import { oQueEstaSeguro } from "./pausas";
+import { guardarBotAntigo, prepararTelegram } from "./telegram";
 import {
   FONTES_GERAIS, NICHOS, NICHOS_POR_ID, classificarNichos, compararPalavrasNicho, compilarPalavrasNicho,
   excluiCarroMoto, lerListaNichos, lerPalavrasNicho,
 } from "./nichos";
-import { bloqueioGlobal, dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, motivoListaSocial, MOTIVO_SEM_FOTO, MSG_OFERTA_SEM_IMAGEM, temFoto } from "./disparador";
+import { bloqueioGlobal, dentroDaJanela, dispararOfertaEmGrupos, inicioDoDiaISO, motivoListaSocial, MOTIVO_SEM_FOTO, MSG_OFERTA_SEM_IMAGEM, NAO_CONFIRMOU, temFoto } from "./disparador";
 import { MOTIVOS_DE_LINK, MSG_LINK_AGREGADOR, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG, MSG_SEM_SUA_TAG, marcadores } from "./motivos-link";
 import { notaOferta, type DadosNota } from "./nota-oferta";
 import {
@@ -75,7 +81,10 @@ interface LinhaGrupo {
 /** Status de uma oferta na esteira de UM grupo. */
 export type StatusNaEsteira = "fila" | "enviada" | "descartada";
 
-let pronto = false;
+let pronto: DatabaseSync | null = null;
+
+/** So entra na fila o que a Sala de quebra liberou. Com a sala desligada ou oferta sem linha nela, segue normalmente. */
+export const PASSOU_NA_QUEBRA = "NOT EXISTS (SELECT 1 FROM quebra q WHERE q.oferta_id = o.id AND q.passa IS NOT 1)";
 
 export interface CategoriaGrupo {
   id: string;
@@ -85,7 +94,9 @@ export interface CategoriaGrupo {
 
 export function getDbGrupos() {
   const db = getDbV4();
-  if (pronto) return db;
+  prepararQuebra(db);
+  prepararTelegram();
+  if (pronto === db) return db;
   db.exec(`
     CREATE TABLE IF NOT EXISTS grupos_auto (
       jid TEXT PRIMARY KEY,
@@ -142,6 +153,11 @@ export function getDbGrupos() {
       PRIMARY KEY (jid, oferta_id)
     );
     CREATE INDEX IF NOT EXISTS idx_grupo_esteira_status ON grupo_esteira(jid, status);
+    CREATE INDEX IF NOT EXISTS idx_grupo_esteira_recente ON grupo_esteira(jid, status, atualizado_em);
+    CREATE INDEX IF NOT EXISTS idx_grupo_esteira_oferta ON grupo_esteira(oferta_id, status, jid);
+    CREATE TRIGGER IF NOT EXISTS oferta_apagada_sai_da_esteira AFTER DELETE ON ofertas
+      BEGIN DELETE FROM grupo_esteira WHERE oferta_id = OLD.id; END;
+    CREATE INDEX IF NOT EXISTS idx_ofertas_sem_nicho ON ofertas(id) WHERE nichos IS NULL;
     CREATE TABLE IF NOT EXISTS buscas_termos (
       jid TEXT PRIMARY KEY,
       fonte_id TEXT NOT NULL,
@@ -179,10 +195,61 @@ export function getDbGrupos() {
   db.exec("UPDATE grupos_auto SET modo = 'auto' WHERE modo IN ('seguro', 'total')");
   migrarDestinosAntigos(db);
   corrigirNichosCarroMotoUmaVez(db);
-  pronto = true;
+  pronto = db;
+  conexoesViramDestinos(db);
   ligarFontesDeNichoUmaVez(db);
   reclassificarNichosNovosUmaVez(db);
   return db;
+}
+
+/**
+ * Migracao de conexoes antigas (Telegram, Wuzapi, Evolution, Z-API, webhook) para destinos da 2.0.
+ * D5: conexoes nao-Telegram (como Wuzapi) permanecem na tabela conexoes e nascem SEMPRE como 'manual'
+ * na migracao para nunca disparar sozinhas sem o dono ligar. Telegram migra para telegram_bots e
+ * grupos_auto preservando o historico de envios.
+ */
+function conexoesViramDestinos(db: DatabaseSync) {
+  if (db.prepare("SELECT 1 FROM configuracoes WHERE chave = 'conexoes_destinos_v1'").get()) return;
+  const ler = (chave: string) =>
+    (db.prepare("SELECT valor FROM configuracoes WHERE chave = ?").get(chave) as { valor: string } | undefined)?.valor;
+  const modoTelegram: ModoGrupo =
+    ler("auto_aprovar") === "true" && ler("auto_disparar_aprovadas") === "true" ? "auto" : "manual";
+  const desconto = Number(ler("auto_aprovar_desconto_min")) || 0;
+  const lista = db
+    .prepare("SELECT id, tipo, nome, destino, token, ativa FROM conexoes")
+    .all() as Array<{ id: string; tipo: string; nome: string; destino: string; token: string; ativa: number }>;
+  const agora = new Date().toISOString();
+  const rodar = () => {
+    for (const c of lista) {
+      const telegram = c.tipo === "telegram";
+      if (telegram && (!c.token || !c.destino)) continue;
+      const jid = telegram ? `${PREFIXO_TELEGRAM}${c.destino}` : `${PREFIXO_CONEXAO}${c.id}`;
+      const bot = telegram ? guardarBotAntigo(c.token, c.nome) : "";
+      const modo: ModoGrupo = telegram ? modoTelegram : "manual";
+      db.prepare(
+        "INSERT OR IGNORE INTO grupos_auto (jid, nome, instancia, nichos, modo, desconto_min, ativo, criado_em) VALUES (?, ?, ?, '', ?, ?, ?, ?)"
+      ).run(jid, c.nome, bot, modo, desconto, c.ativa, agora);
+      db.prepare(
+        `INSERT OR IGNORE INTO grupo_esteira (jid, oferta_id, status, motivo, manual, criado_em, atualizado_em)
+         SELECT ?, oferta_id, 'enviada', '', 0, ?, MAX(criado_em)
+         FROM envios WHERE conexao_id = ? AND status IN ('enviado', 'simulado') GROUP BY oferta_id`
+      ).run(jid, agora, c.id);
+      if (telegram) db.prepare("DELETE FROM conexoes WHERE id = ?").run(c.id);
+    }
+    db.prepare("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES ('conexoes_destinos_v1', 'true')").run();
+  };
+  if (db.isTransaction) {
+    rodar();
+  } else {
+    db.exec("BEGIN");
+    try {
+      rodar();
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
 }
 
 function corrigirNichosCarroMotoUmaVez(db: ReturnType<typeof getDbV4>) {
@@ -340,9 +407,10 @@ function limparTriagemAutomatica(db: ReturnType<typeof getDbV4>, jid: string) {
   db.prepare("DELETE FROM grupo_esteira WHERE jid = ? AND status IN ('fila', 'descartada') AND manual = 0").run(jid);
 }
 
-export function listarGrupos(): GrupoAuto[] {
+export function listarGrupos(canal?: Canal): GrupoAuto[] {
   const db = getDbGrupos();
-  return (db.prepare("SELECT * FROM grupos_auto ORDER BY criado_em ASC").all() as unknown as LinhaGrupo[]).map(paraGrupo);
+  const todos = (db.prepare("SELECT * FROM grupos_auto ORDER BY criado_em ASC").all() as unknown as LinhaGrupo[]).map(paraGrupo);
+  return canal ? todos.filter((g) => canalDoDestino(g.jid) === canal) : todos;
 }
 
 export function grupoPorJid(jid: string): GrupoAuto | null {
@@ -517,6 +585,7 @@ export function classificarOfertasPendentes(): number {
 
 interface OfertaTriagem {
   id: string;
+  marca_id?: string;
   titulo: string;
   loja: string;
   preco_antigo: number | null;
@@ -597,11 +666,11 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
   classificarOfertasPendentes();
   const novas = db
     .prepare(
-      `SELECT o.id, o.titulo, o.loja, o.preco, o.preco_antigo, o.imagem_url, o.desconto_pct, o.cupom, o.url_afiliado, o.nichos,
+      `SELECT o.id, o.marca_id, o.titulo, o.loja, o.preco, o.preco_antigo, o.imagem_url, o.desconto_pct, o.cupom, o.url_afiliado, o.nichos,
               (SELECT m.mercadolivre_tag FROM marcas m WHERE m.id = o.marca_id) AS ml_tag
        FROM ofertas o
        LEFT JOIN fontes f ON f.id = o.fonte_id
-       WHERE o.exemplo = 0 AND o.status != 'descartada'
+       WHERE o.exemplo = 0 AND o.status != 'descartada' AND ${PASSOU_NA_QUEBRA}
          AND NOT EXISTS (SELECT 1 FROM grupo_esteira x WHERE x.jid = ? AND x.oferta_id = o.id)
          AND (
            f.tipo IS NULL OR f.tipo != 'busca'
@@ -610,6 +679,10 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
          )`
     )
     .all(jid, jid, jid) as unknown as OfertaTriagem[];
+  // D5: conexao antiga (ex.: Wuzapi) recebe apenas ofertas da propria marca
+  const marcaConexao = jid.startsWith(PREFIXO_CONEXAO)
+    ? (db.prepare("SELECT marca_id FROM conexoes WHERE id = ?").get(jid.slice(PREFIXO_CONEXAO.length)) as { marca_id: string } | undefined)?.marca_id
+    : undefined;
   const jaEnviada = db.prepare(
     // Feed e story sao independentes: post de feed nao conta como ja enviada
     "SELECT 1 FROM envios WHERE oferta_id = ? AND destino = ? AND status IN ('enviado', 'simulado') AND conexao_id IS NOT 'feed' LIMIT 1"
@@ -633,7 +706,7 @@ export function triarGrupo(jid: string): { fila: number; descartadas: number } {
       ins.run(jid, o.id, "enviada", "", agora, agora);
       continue;
     }
-    let motivo = motivoDescarte(g, o, regras, filtro);
+    let motivo = marcaConexao && o.marca_id && o.marca_id !== marcaConexao ? "Oferta de outra marca" : motivoDescarte(g, o, regras, filtro);
     if (!motivo && desdeRepetir && repetido.get(jid, desdeRepetir, o.titulo, o.id)) {
       motivo = `Já saiu neste canal nos últimos ${regras!.nao_repetir_dias} dias`;
     }
@@ -840,7 +913,7 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
 }
 
 /** Voce mexeu na mao: descartar ou devolver pra fila. Isso fica, mesmo se mudar o filtro. */
-export function moverNaEsteira(jid: string, ofertaId: string, para: "fila" | "descartada") {
+export function moverNaEsteira(jid: string, ofertaId: string, para: "fila" | "descartada", quem = "você") {
   getDbGrupos()
     .prepare(
       `INSERT INTO grupo_esteira (jid, oferta_id, status, motivo, manual, criado_em, atualizado_em)
@@ -848,13 +921,14 @@ export function moverNaEsteira(jid: string, ofertaId: string, para: "fila" | "de
        ON CONFLICT(jid, oferta_id) DO UPDATE SET status = excluded.status, motivo = excluded.motivo,
          manual = 1, atualizado_em = excluded.atualizado_em`
     )
-    .run(jid, ofertaId, para, para === "descartada" ? "Descartada por você" : "", new Date().toISOString(), new Date().toISOString());
+    .run(jid, ofertaId, para, para === "descartada" ? `Descartada por ${quem}` : "", new Date().toISOString(), new Date().toISOString());
 }
 
 async function enviarUma(
   g: GrupoAuto,
   ofertaId: string,
-  lembrete = false
+  lembrete = false,
+  sozinho = false
 ): Promise<{ ok: boolean; parar: boolean; detalhe: string }> {
   const db = getDbGrupos();
   const agora = new Date().toISOString();
@@ -867,6 +941,11 @@ async function enviarUma(
            atualizado_em = excluded.atualizado_em`
       )
       .run(g.jid, ofertaId, status, motivo, agora, agora);
+
+  if (sozinho) {
+    const segurar = await conferirAntesDeSair(ofertaId);
+    if (segurar) return { ok: false, parar: false, detalhe: segurar };
+  }
 
   // Mesmo caminho no modo teste e no de verdade: confere link e tag, aplica as travas e,
   // no modo teste, so registra como simulado.
@@ -896,6 +975,10 @@ async function enviarUma(
   if (r.status === "bloqueado" && r.detalhe === MSG_OFERTA_SEM_IMAGEM) {
     marcar("descartada", MOTIVO_SEM_FOTO);
     return { ok: false, parar: false, detalhe: r.detalhe };
+  }
+  if (NAO_CONFIRMOU.test(r.detalhe || "")) {
+    marcar("descartada", "Pode ter saído: faltou a confirmação");
+    return { ok: false, parar: true, detalhe: r.detalhe };
   }
   // Horario, limite do dia, intervalo ou WhatsApp fora: a oferta fica na fila e tenta depois
   return { ok: false, parar: true, detalhe: r.detalhe || "Falha no envio" };
@@ -938,7 +1021,7 @@ const TENTATIVAS_EXTRAS_POR_RODADA = 10;
 export async function enviarDoGrupo(
   jid: string,
   /** lembrete: story do Instagram com adesivo de link, avisado no celular (so no envio manual). */
-  opcoes: { ofertaId?: string; quantidade?: number; lembrete?: boolean } = {}
+  opcoes: { ofertaId?: string; quantidade?: number; lembrete?: boolean; sozinho?: boolean } = {}
 ): Promise<{ enviadas: number; detalhe: string }> {
   const db = getDbGrupos();
   const g = grupoPorJid(jid);
@@ -992,7 +1075,7 @@ export async function enviarDoGrupo(
       detalhe = "A oferta está fora da fila do grupo.";
       continue;
     }
-    const r = await enviarUma(atual, id, opcoes.lembrete);
+    const r = await enviarUma(atual, id, opcoes.lembrete, Boolean(opcoes.sozinho));
     if (r.ok) enviadas++;
     detalhe = r.detalhe;
     if (r.parar) {
@@ -1028,16 +1111,19 @@ export async function rodadaDeEnvios(): Promise<{ postadas: number; notas: strin
     if (getConfigOperacao().revezar_grupos) grupos.sort((a, b) => a.ultimo_envio.localeCompare(b.ultimo_envio));
     for (const g of grupos) {
       if (!g.ativo || g.modo !== "auto") continue;
+      const canal = canalDoDestino(g.jid);
+      const seguro = oQueEstaSeguro();
+      if (seguro.tudo || seguro.grupos.has(g.jid) || seguro.canais.has(canal)) continue;
       const ultimo = g.ultimo_envio ? Date.parse(g.ultimo_envio) : 0;
       if (Date.now() - ultimo < g.intervalo_envio_min * 60_000) continue;
       if (ehDestinoRede(g.jid) && !redeLiberada(g.jid)) continue;
-      // Travas globais valem para todos os grupos. O relógio espera sem repetir bloqueios no histórico.
+      // D4: travas globais (limite diario unico, horario unico e intervalo sorteado) valem para todos os canais juntos.
       const bloqueio = bloqueioGlobal();
       if (bloqueio) {
         notas.push(bloqueio.detalhe);
         break;
       }
-      const r = await enviarDoGrupo(g.jid);
+      const r = await enviarDoGrupo(g.jid, { sozinho: true });
       postadas += r.enviadas;
       if (r.enviadas || r.detalhe) notas.push(`${g.nome || "grupo"}: ${r.enviadas}${r.enviadas ? "" : ` (${r.detalhe})`}`);
     }
@@ -1054,11 +1140,11 @@ export interface ResumoGrupo {
   descartadas: number;
 }
 
-export function resumoDosGrupos(): ResumoGrupo[] {
+export function resumoDosGrupos(canal?: Canal): ResumoGrupo[] {
   const db = getDbGrupos();
   triarTodos();
   const inicioHoje = inicioDoDiaISO();
-  return listarGrupos().map((g) => ({
+  return listarGrupos(canal).map((g) => ({
     jid: g.jid,
     postadas_hoje: (
       db

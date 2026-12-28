@@ -31,6 +31,7 @@ import { fetchSeguro } from "./rede-segura";
 import { finalizarLinkAfiliado } from "./shopee-api";
 import { ehFonteDeTerceiro, fontesTerceirosLiberadas } from "./termos";
 import { canalTelegramDaFonte, lerPostsDaPrevia, urlPreviaTelegram } from "./telegram-publico";
+import { anotarRepetida } from "./quebra";
 
 export interface ResultadoColeta {
   fonte_id: string;
@@ -40,6 +41,7 @@ export interface ResultadoColeta {
   duplicadas: number;
   filtradas: number;
   cupons?: number;
+  bloqueou?: boolean;
   erro?: string;
 }
 
@@ -116,24 +118,29 @@ function normalizarTituloDedup(titulo: string): string {
 export function jaExisteRecente(
   hashDedup: string,
   titulo?: string,
-  urlOriginal?: string
+  urlOriginal?: string,
+  veio?: { origem: string; preco: number; cupom?: string }
 ): boolean {
   if (hashesEmVoo.has(hashDedup)) return true;
+  const repetida = (id: string, mesmoProduto: boolean) => {
+    if (veio) anotarRepetida(id, { ...veio, mesmoProduto });
+    return true;
+  };
 
   const db = getDb();
 
   // 1. Mesmo hash_dedup nunca duplica (evita reimportar itens antigos de RSS/Promobit)
   const porHash = db
-    .prepare("SELECT id FROM ofertas WHERE hash_dedup = ? LIMIT 1")
+    .prepare("SELECT id FROM ofertas WHERE hash_dedup = ? ORDER BY criado_em DESC LIMIT 1")
     .get(hashDedup) as { id: string } | undefined;
-  if (porHash) return true;
+  if (porHash) return repetida(porHash.id, true);
 
   // 2. Mesma URL original exata nunca duplica
   if (urlOriginal && urlOriginal.length > 15 && urlOriginal !== "https://www.promobit.com.br/") {
     const porUrl = db
-      .prepare("SELECT id FROM ofertas WHERE url_original = ? LIMIT 1")
+      .prepare("SELECT id FROM ofertas WHERE url_original = ? ORDER BY criado_em DESC LIMIT 1")
       .get(urlOriginal) as { id: string } | undefined;
-    if (porUrl) return true;
+    if (porUrl) return repetida(porUrl.id, true);
   }
 
   // 3. Mesmo titulo entre fontes diferentes dentro da janela de deduplicacao
@@ -147,9 +154,9 @@ export function jaExisteRecente(
         Date.now() - Math.max(24, cfg.janela_dedup_horas) * 3600 * 1000
       ).toISOString();
       const porTitulo = db
-        .prepare("SELECT id FROM ofertas WHERE LOWER(TRIM(titulo)) = ? AND criado_em >= ? LIMIT 1")
+        .prepare("SELECT id FROM ofertas WHERE LOWER(TRIM(titulo)) = ? AND criado_em >= ? ORDER BY criado_em DESC LIMIT 1")
         .get(titulo.trim().toLowerCase(), limiteIso) as { id: string } | undefined;
-      if (porTitulo) return true;
+      if (porTitulo) return repetida(porTitulo.id, false);
     }
   }
 

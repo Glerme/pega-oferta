@@ -45,6 +45,13 @@ export function hashtagsFeed(titulos: string[], fixas: string): string {
   return [...new Set(["#publi", ...doNicho.slice(0, 5), ...lerHashtags(fixas)])].join(" ");
 }
 
+function hashtagsComplementares(titulos: string[], fixas: string): string {
+  return hashtagsFeed(titulos, fixas)
+    .split(/\s+/)
+    .filter((h) => h.toLowerCase() !== "#publi")
+    .join(" ");
+}
+
 /** Titulo curto: sem emoji nem marcacao, cortado no fim da palavra. */
 export function tituloCurto(titulo: string, max = 70): string {
   const t = limparTituloOferta(titulo);
@@ -55,16 +62,18 @@ export function tituloCurto(titulo: string, max = 70): string {
 
 const preco = (v: number) => formatarMoeda(v).replace(/\u00a0/g, " ");
 
-/** Post de 1 produto. */
+/** Post de 1 produto: #publi abre a legenda (CONAR) e as demais hashtags ficam no fim sem repetir. */
 export function legendaPost(o: OfertaLegenda, fixas: string): string {
   const linhaPreco = [`💰 ${preco(o.preco)}${(o.desconto_pct || 0) > 0 ? ` (−${o.desconto_pct}%)` : ""}`, o.cupom ? `🏷️ cupom ${o.cupom}` : ""]
     .filter(Boolean)
     .join(" · ");
-  return [`🔥 ${tituloCurto(o.titulo)}`, linhaPreco, "👉 Link na bio · Grupo grátis na bio", "", hashtagsFeed([o.titulo], fixas)].join("\n");
+  const resto = hashtagsComplementares([o.titulo], fixas);
+  return ["#publi", `🔥 ${tituloCurto(o.titulo)}`, linhaPreco, "👉 Link na bio · Grupo grátis na bio", ...(resto ? ["", resto] : [])].join("\n");
 }
 
-/** Carrossel: titulo do lote, uma linha por oferta (cupom so se houver) e o CTA de arrastar. */
+/** Carrossel: #publi no inicio, titulo do lote, uma linha por oferta (cupom so se houver) e o CTA de arrastar. */
 export function legendaCarrossel(titulo: string, ofertas: OfertaLegenda[], fixas: string): string {
   const linhas = ofertas.map((o, i) => [`${i + 1}. ${tituloCurto(o.titulo, 60)}`, preco(o.preco), o.cupom ? `cupom ${o.cupom}` : ""].filter(Boolean).join(" · "));
-  return [titulo.trim(), "", ...linhas, "", "👉 Arrasta pro lado · links de todos na bio", "", hashtagsFeed(ofertas.map((o) => o.titulo), fixas)].join("\n");
+  const resto = hashtagsComplementares(ofertas.map((o) => o.titulo), fixas);
+  return ["#publi", "", titulo.trim(), "", ...linhas, "", "👉 Arrasta pro lado · links de todos na bio", ...(resto ? ["", resto] : [])].join("\n");
 }

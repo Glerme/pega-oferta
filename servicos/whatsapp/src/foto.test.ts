@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createCipheriv, hkdfSync } from "node:crypto";
+import { createCipheriv, createHmac, hkdfSync } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import pino from "pino";
 import { fotoDaMensagem } from "./foto.js";
@@ -25,11 +25,16 @@ const mediaKey = Buffer.alloc(32, 7);
 const miniatura = Buffer.from([0xff, 0xd8, 1]);
 const grande = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("foto grande da previa")]);
 
-/** Cifra como o WhatsApp faz, para o Baileys de verdade decifrar no teste. */
+/** Cifra como o WhatsApp faz (AES-256-CBC + HMAC-SHA256 nos 10 bytes finais), para o Baileys 7.2.4 validar e decifrar. */
 function cifrar(dados: Buffer, tipo: "Link Thumbnail" | "Image") {
   const chaves = Buffer.from(hkdfSync("sha256", mediaKey, Buffer.alloc(0), `WhatsApp ${tipo} Keys`, 112));
-  const aes = createCipheriv("aes-256-cbc", chaves.subarray(16, 48), chaves.subarray(0, 16));
-  return Buffer.concat([aes.update(dados), aes.final(), Buffer.alloc(10)]);
+  const iv = chaves.subarray(0, 16);
+  const cipherKey = chaves.subarray(16, 48);
+  const macKey = chaves.subarray(48, 80);
+  const aes = createCipheriv("aes-256-cbc", cipherKey, iv);
+  const cifrado = Buffer.concat([aes.update(dados), aes.final()]);
+  const mac = createHmac("sha256", macKey).update(iv).update(cifrado).digest().subarray(0, 10);
+  return Buffer.concat([cifrado, mac]);
 }
 
 function simularFetch(t: TestContext, resposta: () => Promise<Response>) {

@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
+import { lerCorpo } from "@/lib/corpo";
 import { getDb, gerarId, type Conexao } from "@/lib/db";
+import { PREFIXO_CONEXAO } from "@/lib/canais";
+import { getDbGrupos, removerGrupo, triarGrupo } from "@/lib/grupos";
 import { ehMascara, mascararSegredo } from "@/lib/segredo-interno";
+
+/** Telegram tem tela e API proprias (/api/telegram). Wuzapi preservado (D5). */
+const TIPOS = new Set(["whatsapp_evolution", "whatsapp_wuzapi", "whatsapp_zapi", "whatsapp_baileys", "webhook"]);
 
 /** O token salvo nunca volta inteiro para o navegador. */
 function semSegredo(c: Conexao | undefined) {
@@ -17,9 +23,10 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const db = getDb();
-  const body = (await req.json()) as Partial<Conexao>;
-  if (!body.nome?.trim() || !body.tipo) {
-    return NextResponse.json({ erro: "Nome e tipo obrigatorios." }, { status: 400 });
+  const body = await lerCorpo<Partial<Conexao>>(req, "id", "nome", "tipo", "marca_id", "destino", "endpoint", "token", "instancia");
+  const tipo = body.tipo;
+  if (!body.nome?.trim() || !tipo || !TIPOS.has(tipo)) {
+    return NextResponse.json({ erro: "Informe o nome e o tipo da ligação." }, { status: 400 });
   }
 
   const marcaPadrao = db
@@ -41,7 +48,7 @@ export async function POST(req: Request) {
       WHERE id = ?
     `).run(
       body.nome.trim(),
-      body.tipo,
+      tipo,
       body.marca_id || marcaPadrao?.id || "mrc_principal",
       (body.destino || "").trim(),
       (body.endpoint || "").trim(),
@@ -56,7 +63,7 @@ export async function POST(req: Request) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'configurada', ?)
     `).run(
       id,
-      body.tipo,
+      tipo,
       body.nome.trim(),
       body.marca_id || marcaPadrao?.id || "mrc_principal",
       (body.destino || "").trim(),
@@ -68,6 +75,17 @@ export async function POST(req: Request) {
   }
 
   const conexao = db.prepare("SELECT * FROM conexoes WHERE id = ?").get(id) as Conexao | undefined;
+  if (conexao) {
+    const jid = `${PREFIXO_CONEXAO}${conexao.id}`;
+    getDbGrupos()
+      .prepare(
+        `INSERT INTO grupos_auto (jid, nome, instancia, nichos, modo, desconto_min, ativo, criado_em)
+         VALUES (?, ?, '', '', 'manual', 0, ?, ?)
+         ON CONFLICT(jid) DO UPDATE SET nome = excluded.nome, ativo = excluded.ativo`
+      )
+      .run(jid, conexao.nome.slice(0, 120), conexao.ativa, new Date().toISOString());
+    triarGrupo(jid);
+  }
   return NextResponse.json({ conexao: semSegredo(conexao) }, { status: existe ? 200 : 201 });
 }
 
@@ -77,5 +95,6 @@ export async function DELETE(req: Request) {
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ erro: "ID obrigatorio." }, { status: 400 });
   db.prepare("DELETE FROM conexoes WHERE id = ?").run(id);
+  removerGrupo(`${PREFIXO_CONEXAO}${id}`);
   return NextResponse.json({ ok: true });
 }

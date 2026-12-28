@@ -25,10 +25,13 @@ const PADRAO: ConfigLinkProprio = { modo: "nenhum", url: "", lojas: ["shopee", "
 export const CODIGO_BIO = "@bio";
 export const JID_BIO = "bio";
 
-let pronto = false;
+let pronto: unknown = null;
+export function prepararLinks() {
+  return db();
+}
 function db() {
   const d = getDb();
-  if (!pronto) {
+  if (pronto !== d) {
     d.exec(`
       CREATE TABLE IF NOT EXISTS links_curtos (
         codigo TEXT PRIMARY KEY,
@@ -54,7 +57,7 @@ function db() {
       CREATE INDEX IF NOT EXISTS idx_cliques_data ON cliques(criado_em);
       CREATE INDEX IF NOT EXISTS idx_cliques_codigo ON cliques(codigo, visitante);
     `);
-    pronto = true;
+    pronto = d;
   }
   return d;
 }
@@ -250,4 +253,40 @@ export function cliquesDesde(desde: string): CliqueComCanal[] {
        WHERE c.criado_em >= ? ORDER BY c.criado_em DESC LIMIT 200000`
     )
     .all(desde) as unknown as CliqueComCanal[];
+}
+
+/** Quarto de hora em UTC ("2026-12-26T08:3"): pequeno o bastante para qualquer fuso, grande para nao ler clique a clique. */
+export const QUARTO = (coluna: string) => `substr(${coluna}, 1, 14) || (CAST(substr(${coluna}, 15, 2) AS INTEGER) / 15)`;
+
+/** Conta os cliques de uma oferta desde uma data (de um canal so, se vier o jid). */
+export function contadorDeCliques(desde: string, jid?: string): (ofertaId: string) => number {
+  const contar = db().prepare(
+    `SELECT COUNT(*) AS n FROM links_curtos l JOIN cliques c ON c.codigo = l.codigo WHERE l.oferta_id = ? AND c.criado_em >= ?${jid ? " AND l.jid = ?" : ""}`
+  );
+  return (ofertaId) => (contar.get(...(jid ? [ofertaId, desde, jid] : [ofertaId, desde])) as { n: number }).n;
+}
+
+/** Tudo de clique que a tela de Vendas mostra, ja somado pelo banco. O + em codigo obriga a comecar pela data. */
+export function resumoDeCliques(desde: string) {
+  const d = db();
+  const porOfertaECanal = d
+    .prepare(
+      `SELECT COALESCE(l.jid, '') AS jid, COALESCE(l.oferta_id, '') AS oferta_id, SUM(c.n) AS total, SUM(c.u) AS unicos, SUM(c.cel) AS celular, MAX(c.ultimo) AS ultimo
+       FROM (SELECT codigo, COUNT(*) AS n, SUM(unico) AS u, SUM(aparelho = 'celular') AS cel, MAX(criado_em) AS ultimo
+             FROM cliques WHERE criado_em >= ? AND codigo != '${CODIGO_BIO}' GROUP BY +codigo) c
+       LEFT JOIN links_curtos l ON l.codigo = c.codigo GROUP BY 1, 2 ORDER BY ultimo DESC`
+    )
+    .all(desde) as Array<{ jid: string; oferta_id: string; total: number; unicos: number; celular: number; ultimo: string }>;
+  const bio = (d.prepare(`SELECT COUNT(*) AS n FROM cliques WHERE codigo = '${CODIGO_BIO}' AND criado_em >= ?`).get(desde) as { n: number }).n;
+  const porQuarto = d
+    .prepare(`SELECT ${QUARTO("criado_em")} AS quarto, COUNT(*) AS n FROM cliques WHERE criado_em >= ? AND codigo != '${CODIGO_BIO}' GROUP BY 1`)
+    .all(desde) as Array<{ quarto: string; n: number }>;
+  const ultimaHora = d
+    .prepare(`SELECT criado_em FROM cliques WHERE criado_em >= ? AND codigo != '${CODIGO_BIO}' ORDER BY criado_em DESC`)
+    .all(new Date(Date.now() - 3_600_000).toISOString()) as Array<{ criado_em: string }>;
+  const ultimo =
+    (d.prepare(`SELECT criado_em FROM cliques WHERE criado_em >= ? AND codigo != '${CODIGO_BIO}' ORDER BY criado_em DESC LIMIT 1`).get(desde) as
+      | { criado_em: string }
+      | undefined)?.criado_em || "";
+  return { porOfertaECanal, bio, porQuarto, ultimaHora, ultimo };
 }

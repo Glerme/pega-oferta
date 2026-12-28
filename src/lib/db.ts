@@ -65,7 +65,7 @@ export interface Conexao {
   nome: string;
   marca_id: string;
   destino: string; // chat_id, group_jid, ou URL
-  endpoint: string; // URL base da Evolution/Z-API ou vazio no Telegram
+  endpoint: string; // URL base da Evolution/Z-API/Wuzapi ou vazio no Telegram
   token: string;
   instancia: string;
   ativa: number;
@@ -83,6 +83,10 @@ export interface Envio {
   detalhe: string;
   mensagem: string;
   criado_em: string;
+  msg_id?: string;
+  instancia?: string;
+  avisado_em?: string;
+  publicar_em?: string;
 }
 
 export interface ConfigOperacao {
@@ -134,19 +138,64 @@ const DEFAULT_CONFIG: ConfigOperacao = {
   hashtags_feed: "",
 };
 
-let dbInstance: DatabaseSync | null = null;
+/** Uma conexao so por processo: o Next carrega este arquivo mais de uma vez (telas, API e relogios). */
+const processo = globalThis as typeof globalThis & { __pegaDb?: DatabaseSync; __pegaDbPath?: string };
+
+/** Mesma pasta que o segredo interno e o servico do WhatsApp usam (systemd/pm2 rodam com outro cwd). */
+export const pastaDados = () => process.env.PEGA_DADOS_DIR?.trim() || path.join(process.cwd(), "dados");
+
+/** Banco estragado nao derruba o painel: ele vai para o lado, inteiro, e entra a copia mais nova que abre. */
+function abrirBanco(dbPath: string): DatabaseSync {
+  const abre = (caminho: string) => {
+    const db = new DatabaseSync(caminho);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      db.prepare("SELECT COUNT(*) FROM sqlite_master").get();
+      return db;
+    } catch (e) {
+      db.close();
+      throw e;
+    }
+  };
+  try {
+    return abre(dbPath);
+  } catch (e) {
+    // Ocupado ou sem permissao nao e estrago: so troca quando o proprio arquivo nao presta
+    if (!/malformed|not a database/i.test(e instanceof Error ? e.message : "")) throw e;
+    const pasta = path.join(path.dirname(dbPath), "copias");
+    const copias = fs.existsSync(pasta) ? fs.readdirSync(pasta).filter((f) => f.endsWith(".db")).sort().reverse() : [];
+    for (const nome of copias) {
+      const copia = path.join(pasta, nome);
+      try {
+        const teste = new DatabaseSync(copia, { readOnly: true });
+        const { quick_check } = teste.prepare("PRAGMA quick_check(1)").get() as { quick_check: string };
+        teste.close();
+        if (quick_check !== "ok") continue;
+      } catch {
+        continue;
+      }
+      const lado = `${dbPath}.estragado-${Date.now()}`;
+      for (const fim of ["", "-wal", "-shm"]) if (fs.existsSync(dbPath + fim)) fs.renameSync(dbPath + fim, lado + fim);
+      fs.copyFileSync(copia, dbPath);
+      console.error(`[banco] O banco estava estragado. Voltei a copia ${nome}; o antigo ficou em ${lado}.`);
+      return abre(dbPath);
+    }
+    throw e;
+  }
+}
 
 export function getDb(): DatabaseSync {
-  if (dbInstance) return dbInstance;
+  const dadosDir = pastaDados();
+  const dbPath = path.join(dadosDir, "pega-oferta.db");
+  if (processo.__pegaDb && processo.__pegaDb.isOpen && processo.__pegaDbPath === dbPath) {
+    return processo.__pegaDb;
+  }
 
-  // Mesma pasta que o segredo interno e o servico do WhatsApp usam (systemd/pm2 rodam com outro cwd)
-  const dadosDir = process.env.PEGA_DADOS_DIR?.trim() || path.join(process.cwd(), "dados");
   if (!fs.existsSync(dadosDir)) {
     fs.mkdirSync(dadosDir, { recursive: true });
   }
 
-  const dbPath = path.join(dadosDir, "pega-oferta.db");
-  const db = new DatabaseSync(dbPath);
+  const db = abrirBanco(dbPath);
   // O banco guarda o segredo do login e as chaves das lojas: so o dono do sistema le
   for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     try {
@@ -155,8 +204,10 @@ export function getDb(): DatabaseSync {
       /* sem permissao para mudar: segue */
     }
   }
+  // Painel, relogios e coletor usam o banco ao mesmo tempo: quem chega ocupado espera, nao da erro
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA cache_size = -32000; PRAGMA temp_store = MEMORY;");
   db.exec("PRAGMA foreign_keys = ON;");
 
   db.exec(`
@@ -216,6 +267,10 @@ export function getDb(): DatabaseSync {
 
     CREATE INDEX IF NOT EXISTS idx_ofertas_hash ON ofertas(hash_dedup);
     CREATE INDEX IF NOT EXISTS idx_ofertas_status ON ofertas(status);
+    CREATE INDEX IF NOT EXISTS idx_ofertas_data ON ofertas(criado_em);
+    CREATE INDEX IF NOT EXISTS idx_ofertas_url ON ofertas(url_original);
+    CREATE INDEX IF NOT EXISTS idx_ofertas_titulo ON ofertas(LOWER(TRIM(titulo)), criado_em);
+    CREATE INDEX IF NOT EXISTS idx_ofertas_vivas ON ofertas(id) WHERE exemplo = 0 AND status != 'descartada';
 
     CREATE TABLE IF NOT EXISTS conexoes (
       id TEXT PRIMARY KEY,
@@ -240,8 +295,15 @@ export function getDb(): DatabaseSync {
       status TEXT NOT NULL,
       detalhe TEXT NOT NULL DEFAULT '',
       mensagem TEXT NOT NULL DEFAULT '',
-      criado_em TEXT NOT NULL
+      criado_em TEXT NOT NULL,
+      msg_id TEXT NOT NULL DEFAULT '',
+      instancia TEXT NOT NULL DEFAULT '',
+      avisado_em TEXT NOT NULL DEFAULT ''
     );
+    CREATE INDEX IF NOT EXISTS idx_envios_oferta ON envios(oferta_id, destino, status);
+    CREATE INDEX IF NOT EXISTS idx_envios_destino ON envios(destino, criado_em, status);
+    CREATE INDEX IF NOT EXISTS idx_envios_canal ON envios(status, criado_em, canal, oferta_id);
+    CREATE INDEX IF NOT EXISTS idx_envios_data ON envios(criado_em, status, destino);
 
     CREATE TABLE IF NOT EXISTS configuracoes (
       chave TEXT PRIMARY KEY,
@@ -249,17 +311,24 @@ export function getDb(): DatabaseSync {
     );
   `);
 
-  // Quando o post de feed sai no Instagram (fila ou agendado): a /bio so mostra depois disso
   const colunas = db.prepare("PRAGMA table_info(envios)").all() as { name: string }[];
+  // Quando o post de feed sai no Instagram (fila ou agendado): a /bio so mostra depois disso
   if (!colunas.some((c) => c.name === "publicar_em")) {
     db.exec("ALTER TABLE envios ADD COLUMN publicar_em TEXT NOT NULL DEFAULT ''");
     // Posts de feed de antes da coluna: a hora do envio e a melhor que temos
     db.exec("UPDATE envios SET publicar_em = criado_em WHERE conexao_id = 'feed' AND publicar_em = ''");
   }
+  for (const coluna of ["msg_id", "instancia", "avisado_em"]) {
+    if (!colunas.some((c) => c.name === coluna)) {
+      db.exec(`ALTER TABLE envios ADD COLUMN ${coluna} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
+
   seedInitialData(db);
   limparDemosEDuplicadas(db);
   migrarOfertasLegado(db);
-  dbInstance = db;
+  processo.__pegaDb = db;
+  processo.__pegaDbPath = dbPath;
   return db;
 }
 
@@ -324,6 +393,11 @@ export function getConfigOperacao(): ConfigOperacao {
     link_grupo: map.get("link_grupo") ?? DEFAULT_CONFIG.link_grupo,
     hashtags_feed: map.get("hashtags_feed") ?? DEFAULT_CONFIG.hashtags_feed,
   };
+}
+
+/** Endereco da logo com a versao dela: embutida, ia inteira dentro de cada tela aberta. */
+export function enderecoDaLogo(logo: string): string {
+  return logo.startsWith("data:") ? `/logo?v=${crypto.createHash("sha1").update(logo).digest("hex").slice(0, 12)}` : logo;
 }
 
 /** Numero valido dentro da faixa; lixo (texto, NaN, negativo) mantem o valor atual. */
@@ -395,7 +469,12 @@ export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOp
   return proximo;
 }
 
+let ultimaExpiracao = 0;
+
 export function expirarOfertasAntigas(): number {
+  // As telas chamam a cada poucos segundos: uma vez por minuto basta
+  if (Date.now() - ultimaExpiracao < 60_000) return 0;
+  ultimaExpiracao = Date.now();
   const cfg = getConfigOperacao();
   const horas = Number(cfg.expirar_ofertas_horas) || 0;
   if (horas <= 0) return 0;
@@ -408,7 +487,7 @@ export function expirarOfertasAntigas(): number {
     .run(limiteIso);
   // Remove definitivamente descartadas com mais de 7 dias para manter o banco leve
   const seteDias = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
-  db.prepare("DELETE FROM ofertas WHERE status = 'descartada' AND criado_em < ?").run(seteDias);
+  db.prepare("DELETE FROM ofertas WHERE id IN (SELECT id FROM ofertas WHERE status = 'descartada' AND criado_em < ? LIMIT 300)").run(seteDias);
   return Number(r.changes || 0);
 }
 
@@ -562,4 +641,13 @@ function seedInitialData(db: DatabaseSync) {
   for (const [k, v] of Object.entries(DEFAULT_CONFIG)) {
     cfgStmt.run(k, String(v));
   }
+}
+
+/** Um valor solto da tabela de configuracoes. */
+export function lerChave(chave: string): string | undefined {
+  return (getDb().prepare("SELECT valor FROM configuracoes WHERE chave = ?").get(chave) as { valor: string } | undefined)?.valor;
+}
+
+export function gravarChave(chave: string, valor: string) {
+  getDb().prepare("INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(chave, valor);
 }

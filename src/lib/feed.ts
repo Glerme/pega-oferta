@@ -200,7 +200,7 @@ export function rascunhoDoDia(): RascunhoCarrossel | null {
   }
   const candidatas = db
     .prepare(
-      "SELECT * FROM ofertas WHERE criado_em >= ? AND status != 'descartada' AND imagem_url LIKE 'https://%' AND preco > 0 ORDER BY criado_em DESC LIMIT 200"
+      "SELECT * FROM ofertas WHERE criado_em >= ? AND status != 'descartada' AND (imagem_url LIKE 'https://%' OR imagem_url LIKE '/fotos/%') AND preco > 0 ORDER BY criado_em DESC LIMIT 200"
     )
     .all(inicioDoDiaISO()) as unknown as Oferta[];
   // Oferta com destino bloqueado não entra no rascunho: o automático segue para a próxima.

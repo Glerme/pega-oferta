@@ -43,11 +43,18 @@ function cookie(usuarioId) {
 test("sem conta criada, as telas levam para a primeira configuração", async () => {
   assert.equal(estaInstalado(), false);
   for (const tela of telas) assert.equal(destino(abrir(tela)), "/instalar", tela);
-  await assert.rejects(InicioPage(), (e) => /NEXT_REDIRECT.*\/instalar/.test(e.digest));
+  await assert.rejects(InicioPage({ searchParams: Promise.resolve({}) }), (e) => /NEXT_REDIRECT.*\/instalar/.test(e.digest));
 });
 
 test("com conta criada, as telas pedem login e abrem para quem entrou", () => {
-  assert.ok(telas.includes("/") && telas.includes("/fila/redes"));
+  assert.ok(
+    telas.includes("/") &&
+      telas.includes("/ofertas") &&
+      telas.includes("/whatsapp") &&
+      telas.includes("/telegram") &&
+      telas.includes("/redes") &&
+      telas.includes("/redes/contas")
+  );
   const { id } = criarContaInicial({ nome: "Teste", operacao: "Teste", email: "teste@pega.test", senha: "senha-falsa" });
   abrir("/", { cookie: "po_sessao=a.b" }); // cria o segredo das sessoes
   const sessao = cookie(id);
@@ -78,12 +85,19 @@ test("tela do painel que roda no servidor começa por exigirLogin", () => {
 });
 
 test("depois de entrar ou criar a conta, a próxima tela carrega a página inteira", () => {
-  for (const [arquivo, destino] of [["entrar", "/"], ["instalar", "/instalar/whatsapp"]]) {
-    const fonte = fs.readFileSync(path.join(raiz, "..", arquivo, "page.tsx"), "utf8");
-    assert.ok(fonte.includes(`window.location.assign("${destino}")`), arquivo);
-    assert.ok(fonte.includes(`if (d.usuario) window.location.replace("${destino}")`), arquivo);
+  const pares = [
+    ["entrar", "/", "src/components/comeco/entrar.tsx"],
+    ["instalar", "/instalar/whatsapp", "src/components/comeco/conta.tsx"],
+  ];
+  for (const [arquivo, destino, componente] of pares) {
+    const pagina = fs.readFileSync(path.join(raiz, "..", arquivo, "page.tsx"), "utf8");
+    const cliente = fs.readFileSync(path.join(process.cwd(), componente), "utf8");
+    assert.ok(cliente.includes(`window.location.assign("${destino}")`), arquivo);
+    assert.ok(pagina.includes(`redirect(`) && pagina.includes(`"${destino}"`), arquivo);
     // Pelo router só vai quem ainda não tem acesso
-    for (const [, para] of fonte.matchAll(/router\.(?:push|replace)\((.*?)\);/g)) assert.match(para, /^"\/(entrar|instalar)"$/, arquivo);
+    for (const [, para] of `${pagina}\n${cliente}`.matchAll(/router\.(?:push|replace)\((.*?)\);/g)) {
+      assert.match(para, /^"\/(entrar|instalar)"$/, arquivo);
+    }
   }
 });
 

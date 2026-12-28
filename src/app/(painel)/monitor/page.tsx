@@ -1,19 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PageHeader } from "@/components/ui/page-header";
-import { Gaveta } from "@/components/ui/gaveta";
-import {
-  Check,
-  Chrome,
-  Copy,
-  Crosshair,
-  ExternalLink,
-  Plus,
-  RefreshCw,
-  Trash2,
-  TrendingDown,
-} from "lucide-react";
+import { nomeLoja, reais } from "@/components/funil/comum";
+import { useAssunto } from "@/components/galpao/balcao";
+import { Folha } from "@/components/galpao/folha";
+import { Precos } from "@/components/quebra/raio-x";
+import { Aviso } from "@/components/ui/aviso";
+import { ExternalLink, Plus, RefreshCw, X } from "lucide-react";
 
 interface MonitorPreco {
   id: string;
@@ -27,29 +20,16 @@ interface MonitorPreco {
   ativo: number;
   status: "monitorando" | "alvo_atingido" | "erro";
   ultimo_check: string;
-}
-
-const LOJAS: Record<string, string> = {
-  amazon: "Amazon",
-  mercadolivre: "Mercado Livre",
-  shopee: "Shopee",
-  aliexpress: "AliExpress",
-  awin: "Awin",
-  outra: "Loja",
-};
-
-function fmt(v: number) {
-  if (!v || v <= 0) return "--";
-  return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  precos: Array<{ em: string; preco: number }>;
 }
 
 export default function MonitorPage() {
   const [monitores, setMonitores] = useState<MonitorPreco[]>([]);
-  const [gavetaAberta, setGavetaAberta] = useState(false);
+  const [carregou, setCarregou] = useState(false);
+  const [escolhido, abrir] = useAssunto();
   const [checagemGlobal, setChecagemGlobal] = useState(false);
   const [checandoId, setChecandoId] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [copiadoBook, setCopiadoBook] = useState(false);
 
   const [url, setUrl] = useState("");
   const [titulo, setTitulo] = useState("");
@@ -60,6 +40,7 @@ export default function MonitorPage() {
     const res = await fetch("/api/monitor");
     const data = (await res.json()) as { monitores: MonitorPreco[] };
     setMonitores(data.monitores || []);
+    setCarregou(true);
   }, []);
 
   useEffect(() => {
@@ -85,8 +66,8 @@ export default function MonitorPage() {
         setUrl("");
         setTitulo("");
         setPrecoAlvo("");
-        setGavetaAberta(false);
-        setAviso("Produto adicionado ao Radar de Preco.");
+        abrir("");
+        setAviso("Pronto, estou de olho.");
         await carregar();
       } else {
         const d = (await res.json().catch(() => ({}))) as { erro?: string };
@@ -111,11 +92,11 @@ export default function MonitorPage() {
       if (id) {
         setAviso(
           data.resultado?.alvo_atingido
-            ? "Alvo atingido! Oferta criada automaticamente no catalogo."
-            : "Preco verificado e historico atualizado."
+            ? "Bateu o preço! A oferta já está no funil."
+            : "Preço conferido."
         );
       } else {
-        setAviso(`${data.checados ?? 0} monitores verificados agora.`);
+        setAviso(`${data.checados ?? 0} preços conferidos.`);
       }
       await carregar();
     } finally {
@@ -126,298 +107,97 @@ export default function MonitorPage() {
 
   async function remover(id: string) {
     await fetch(`/api/monitor?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    abrir("");
     await carregar();
   }
 
-  function copiarBookmarklet() {
-    // Abre o painel (ja logado) com titulo + link prontos para revisar. Nao envia nada sozinho.
-    const painel = window.location.origin;
-    const code = `javascript:(function(){window.open('${painel}/ofertas?colar='+encodeURIComponent(document.title+'\\n'+location.href),'_blank');})();`;
-    navigator.clipboard.writeText(code).catch(() => {});
-    setCopiadoBook(true);
-    setTimeout(() => setCopiadoBook(false), 2500);
-  }
-
-  const atingidos = monitores.filter((m) => m.status === "alvo_atingido").length;
+  // Quem bateu o preco vem primeiro
+  const ordenados = [...monitores].sort((a, b) => Number(b.status === "alvo_atingido") - Number(a.status === "alvo_atingido"));
 
   return (
-    <div>
-      <PageHeader
-        sobrelinha="CAPTAÇÃO · CAÇA-BUG"
-        titulo="Monitor de Preço"
-        subtitulo="Vigia links de lojas automaticamente. Quando bate seu preço-alvo, cria a oferta com foto e sua tag na hora."
-        acoes={
-          <>
-            <button
-              type="button"
-              onClick={() => checar()}
-              disabled={checagemGlobal}
-              className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-linha-forte bg-superficie px-4 text-sm font-semibold text-tinta transition hover:border-fogo disabled:opacity-50"
-            >
-              <RefreshCw className={`h-4 w-4 ${checagemGlobal ? "animate-spin" : ""}`} />
-              <span>{checagemGlobal ? "Verificando..." : "Checar todos"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setGavetaAberta(true)}
-              className="glow-fogo inline-flex h-10 items-center gap-2 rounded-[10px] bg-fogo px-4 text-sm font-semibold text-white transition hover:bg-fogo-2"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Monitorar produto</span>
-            </button>
-          </>
-        }
-      />
-
-      {aviso && (
-        <div className="mb-5 flex items-center gap-2 rounded-[12px] border border-ok/30 bg-ok-fundo px-4 py-3 text-sm font-medium text-ok">
-          <Check className="h-4 w-4 shrink-0" />
-          <span>{aviso}</span>
-        </div>
-      )}
-
-      <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="cartao p-5 lg:col-span-3">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-tinta-3">
-            Produtos vigiados
-          </div>
-          <div className="num mt-2 text-3xl font-extrabold text-tinta">{monitores.length}</div>
-          <div className="mt-1 text-xs text-tinta-3">Checados no Piloto Automático</div>
-        </div>
-        <div className="cartao p-5 lg:col-span-3">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-tinta-3">
-            Alvo atingido
-          </div>
-          <div className="num mt-2 text-3xl font-extrabold text-fogo">{atingidos}</div>
-          <div className="mt-1 text-xs text-tinta-3">Prontos para disparar nos grupos</div>
-        </div>
-        <div className="cartao hachura flex flex-col justify-between gap-3 p-5 lg:col-span-6 sm:flex-row sm:items-center">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-fogo">
-              <Chrome className="h-3.5 w-3.5" />
-              <span>Extensão Chrome + Bookmarklet (1 clique)</span>
-            </div>
-            <p className="mt-1 text-sm text-tinta-2">
-              Carregue a pasta <code className="rounded bg-rebaixo px-1.5 py-0.5 font-mono text-xs">extensao-chrome/</code> em{" "}
-              <code className="rounded bg-rebaixo px-1.5 py-0.5 font-mono text-xs">chrome://extensions</code> para capturar ofertas direto da loja.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={copiarBookmarklet}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[9px] border border-linha-forte bg-superficie px-3 text-xs font-semibold text-tinta transition hover:border-fogo"
-          >
-            {copiadoBook ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>{copiadoBook ? "Copiado!" : "Copiar Bookmarklet"}</span>
+    <>
+      <Aviso texto={aviso} aoFechar={() => setAviso(null)} />
+      <div className="tela">
+        <div className="tela-topo">
+          <button type="button" onClick={() => abrir("novo")} className="fn-bot is-forte">
+            <Plus className="h-4 w-4" /> Vigiar produto
           </button>
+          {monitores.length > 1 && (
+            <button type="button" onClick={() => checar()} disabled={checagemGlobal} className="fn-bot">
+              <RefreshCw className={`h-4 w-4 ${checagemGlobal ? "animate-spin" : ""}`} /> {checagemGlobal ? "Olhando" : "Olhar todos"}
+            </button>
+          )}
         </div>
-      </div>
-
-      {monitores.length === 0 && (
-        <div className="caixa hachura p-12 text-center">
-          <Crosshair className="mx-auto h-8 w-8 text-fogo" />
-          <p className="mt-3 text-[15px] font-semibold text-tinta">Nenhum produto vigiado ainda</p>
-          <p className="mx-auto mt-1 max-w-md text-sm text-tinta-3">
-            Cole o link de um produto e o preço que você quer pagar. Quando bater, a oferta entra pronta com foto e sua tag.
-          </p>
-          <button
-            type="button"
-            onClick={() => setGavetaAberta(true)}
-            className="mt-5 inline-flex h-10 items-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Monitorar o primeiro produto</span>
-          </button>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-        {monitores.map((m) => {
-          const atingiu = m.status === "alvo_atingido";
-          const diferenca = m.preco_atual > 0 && m.preco_alvo > 0 ? m.preco_atual - m.preco_alvo : 0;
-          const pctProgresso =
-            m.preco_atual > 0 && m.preco_alvo > 0
-              ? Math.min(100, Math.max(12, Math.round((m.preco_alvo / m.preco_atual) * 100)))
-              : 20;
-
-          return (
-            <article
-              key={m.id}
-              className="cartao group flex flex-col overflow-hidden transition hover:border-fogo/50"
-            >
-              <div className="relative aspect-[16/10] w-full overflow-hidden bg-rebaixo">
-                {m.imagem_url ? (
-                  <img
-                    src={m.imagem_url}
-                    alt={m.titulo}
-                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                  />
-                ) : (
-                  <div className="grid h-full w-full place-items-center text-tinta-3">
-                    <Crosshair className="h-8 w-8 opacity-40" />
-                  </div>
-                )}
-                <div className="absolute left-3 top-3">
-                  <span className="rounded-md bg-black/70 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
-                    {LOJAS[m.loja] || m.loja}
-                  </span>
-                </div>
-                <div className="absolute right-3 top-3">
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      atingiu
-                        ? "bg-fogo text-white shadow-md"
-                        : "bg-superficie/95 text-tinta-2"
-                    }`}
-                  >
-                    {atingiu ? "Alvo atingido" : "Vigiando"}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex flex-1 flex-col justify-between p-5">
-                <div>
-                  <h3 className="line-clamp-2 font-display text-base font-bold leading-snug text-tinta">
-                    {m.titulo}
-                  </h3>
-
-                  <div className="mt-4 grid grid-cols-2 gap-3 rounded-[12px] bg-rebaixo/60 p-3">
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-tinta-3">
-                        Preço atual
+        {carregou && ordenados.length === 0 && <p className="vazio">Cole o link de um produto e diga quanto quer pagar. Quando chegar no preço, ele cai no funil.</p>}
+        <ul className="pr">
+          {ordenados.map((m) => {
+            const bateu = m.status === "alvo_atingido";
+            const tem = m.preco_atual > 0;
+            // Da esquerda (o que voce quer pagar) para a direita (o preco de agora)
+            const teto = Math.max(m.preco_atual, m.preco_alvo) * 1.08;
+            const base = Math.min(...[m.preco_alvo, m.preco_atual, m.menor_preco].filter((v) => v > 0)) * 0.85;
+            const em = (v: number) => `${((v - base) / (teto - base)) * 100}%`;
+            return (
+              <li key={m.id} className={`chapa ${bateu ? "is-bateu" : ""}`}>
+                <a href={m.url} target="_blank" rel="noreferrer" aria-label={`Abrir ${m.titulo} na loja`} className="foto">
+                  {m.imagem_url && <img src={m.imagem_url} alt="" />}
+                </a>
+                <div className="pr-diz">
+                  <small>{nomeLoja(m.loja)}</small>
+                  <h2>{m.titulo}</h2>
+                  <p className="num">
+                    <strong>{tem ? reais(m.preco_atual) : "Esperando a loja"}</strong>
+                    <span>{bateu ? "Bateu o seu preço" : tem ? `Faltam ${reais(Math.max(0, m.preco_atual - m.preco_alvo))}` : ""}</span>
+                  </p>
+                  {m.precos.length > 1 ? (
+                    <Precos precos={m.precos} anunciado={m.preco_atual} />
+                  ) : (
+                    tem && (
+                      <div className="pr-regua num" role="img" aria-label={`Você quer pagar ${reais(m.preco_alvo)}. Agora está ${reais(m.preco_atual)}.`}>
+                        <i className="is-faixa" style={{ width: em(m.preco_alvo) }} />
+                        <i className="is-agora" style={{ left: em(m.preco_atual) }} />
+                        <span style={{ left: em(m.preco_alvo) }}>{`Você quer ${reais(m.preco_alvo)}`}</span>
                       </div>
-                      <div className={`num mt-0.5 text-lg font-extrabold ${atingiu ? "text-ok" : "text-tinta"}`}>
-                        {fmt(m.preco_atual)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-tinta-3">
-                        Seu alvo
-                      </div>
-                      <div className="num mt-0.5 text-lg font-extrabold text-fogo">{fmt(m.preco_alvo)}</div>
-                    </div>
-                  </div>
-
-                  <div className="mt-3">
-                    <div className="mb-1 flex items-center justify-between text-[11px] text-tinta-3">
-                      <span className="inline-flex items-center gap-1">
-                        <TrendingDown className="h-3 w-3" />
-                        Menor visto: <strong className="num text-tinta-2">{fmt(m.menor_preco)}</strong>
-                      </span>
-                      <span className="num">
-                        {atingiu
-                          ? "Bateu!"
-                          : diferenca > 0
-                          ? `Faltam ${fmt(diferenca)}`
-                          : "Aguardando"}
-                      </span>
-                    </div>
-                    <div className="h-3 w-full overflow-hidden rounded-full bg-rebaixo">
-                      <div
-                        className={`h-full rounded-full transition-all ${atingiu ? "bg-ok" : "bg-fogo"}`}
-                        style={{ width: `${atingiu ? 100 : pctProgresso}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-linha pt-3">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => checar(m.id)}
-                      disabled={checandoId === m.id}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-2.5 text-xs font-semibold text-tinta transition hover:border-fogo disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${checandoId === m.id ? "animate-spin" : ""}`} />
-                      <span>Checar</span>
+                    )
+                  )}
+                  <div className="pr-acoes">
+                    <button type="button" onClick={() => checar(m.id)} disabled={checandoId === m.id} className="fn-bot">
+                      <RefreshCw className={`h-4 w-4 ${checandoId === m.id ? "animate-spin" : ""}`} /> {checandoId === m.id ? "Olhando" : "Olhar agora"}
                     </button>
-                    <a
-                      href={m.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-linha bg-superficie text-tinta-2 transition hover:text-tinta"
-                      title="Abrir na loja"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
+                    <a href={m.url} target="_blank" rel="noreferrer" className="fn-bot">
+                      <ExternalLink className="h-4 w-4" /> Loja
                     </a>
+                    <button type="button" onClick={() => remover(m.id)} aria-label={`Parar de vigiar ${m.titulo}`} title="Parar de vigiar" className="fn-bot is-icone is-perigo">
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => remover(m.id)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-tinta-3 transition hover:bg-erro-fundo hover:text-erro"
-                    title="Remover monitor"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
                 </div>
-              </div>
-            </article>
-          );
-        })}
+              </li>
+            );
+          })}
+        </ul>
       </div>
-
-      <Gaveta
-        aberta={gavetaAberta}
-        aoFechar={() => setGavetaAberta(false)}
-        sobrelinha="CACA-BUG AUTOMATICO"
-        titulo="Adicionar produto ao Monitor"
-      >
-        <form onSubmit={adicionar} className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-tinta-2">
-              Link do produto na loja *
+      {escolhido === "novo" && (
+        <Folha titulo="Vigiar produto" fechar={() => abrir("")}>
+          <form onSubmit={adicionar} className="formu">
+            <label>
+              Link do produto
+              <input type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.amazon.com.br/dp/..." className="campo" />
             </label>
-            <input
-              type="url"
-              required
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://www.amazon.com.br/dp/..."
-              className="w-full rounded-[10px] border border-linha-forte bg-superficie px-3 py-2.5 text-sm text-tinta outline-none focus:border-fogo"
-            />
-            <p className="mt-1 text-xs text-tinta-3">
-              Puxamos foto, titulo e preco atual automaticamente.
-            </p>
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-tinta-2">
-              Preco-alvo para disparar alerta (R$) *
+            <label>
+              Quanto você quer pagar
+              <input inputMode="decimal" required value={precoAlvo} onChange={(e) => setPrecoAlvo(e.target.value)} placeholder="249,90" className="num campo" />
             </label>
-            <input
-              type="text"
-              required
-              value={precoAlvo}
-              onChange={(e) => setPrecoAlvo(e.target.value)}
-              placeholder="Ex: 249,90"
-              className="num w-full rounded-[10px] border border-linha-forte bg-superficie px-3 py-2.5 text-sm text-tinta outline-none focus:border-fogo"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-tinta-2">
-              Apelido / Titulo (opcional)
+            <label>
+              Nome, se quiser trocar o da loja
+              <input value={titulo} onChange={(e) => setTitulo(e.target.value)} className="campo" />
             </label>
-            <input
-              type="text"
-              value={titulo}
-              onChange={(e) => setTitulo(e.target.value)}
-              placeholder="Deixe vazio para puxar da loja"
-              className="w-full rounded-[10px] border border-linha-forte bg-superficie px-3 py-2.5 text-sm text-tinta outline-none focus:border-fogo"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={salvando}
-            className="glow-fogo inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-fogo px-4 text-sm font-semibold text-white transition hover:bg-fogo-2 disabled:opacity-50"
-          >
-            <Crosshair className="h-4 w-4" />
-            <span>{salvando ? "Lendo loja e salvando..." : "Comecar a vigiar"}</span>
-          </button>
-        </form>
-      </Gaveta>
-    </div>
+            <button type="submit" disabled={salvando} className="fn-bot is-forte">
+              {salvando ? "Lendo a loja" : "Começar a vigiar"}
+            </button>
+          </form>
+        </Folha>
+      )}
+    </>
   );
 }

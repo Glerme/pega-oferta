@@ -5,9 +5,8 @@ color 0E
 
 echo.
 echo  =========================================================
-echo     PEGA-OFERTA  ^|  Ofertas no Piloto Automatico
+echo     PEGA-OFERTA  ^|  Ofertas com controle total
 echo     Projeto aberto (MIT) - Gratis para sempre
-echo     Pedagio: seguir @mongarde_ e @joaoedicao no X
 echo  =========================================================
 echo.
 
@@ -54,7 +53,11 @@ call npm install
 popd
 
 echo.
-echo  [3/3] Subindo Pega Oferta (Painel + WhatsApp + Coletor 20s)...
+echo  [3/4] Preparando o painel...
+call npm run build
+
+echo.
+echo  [4/4] Subindo Pega Oferta (Painel + WhatsApp)...
 echo  Abrindo http://localhost:3000/instalar no navegador...
 echo.
 start "" cmd /c "timeout /t 4 /nobreak >nul && start http://localhost:3000/instalar"

@@ -1,708 +1,328 @@
 "use client";
 
-import type React from "react";
-
 import Link from "next/link";
-import { aplicarTema, useTema } from "./tema";
-import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, Menu as MenuIcon, Moon, PanelLeftClose, Pin, Sun } from "lucide-react";
 import { AvatarLogo } from "@/components/ui/avatar-logo";
-import {
-  LayoutDashboard,
-  Tag,
-  Radio,
-  Layers,
-  Plug,
-  Activity,
-  Store,
-  HeartHandshake,
-  Sun,
-  Moon,
-  ChevronDown,
-  ChevronLeft,
-  SlidersHorizontal,
-  TrendingUp,
-  Menu as MenuIcon,
-  Users,
-  GitBranch,
-  Ticket,
-  Crosshair,
-  MessageCircle,
-  Send,
-  Share2,
-  UserCog,
-  Globe2,
-  Megaphone,
-  X,
-} from "lucide-react";
-
-export interface StatusSaude {
-  telegram: boolean;
-  whatsapp: boolean;
-  fontes: boolean;
-  vitrine: boolean;
-}
+import { RoboMenu } from "./robo-menu";
+import { aplicarTema, useTema } from "./tema";
+import { CANAIS, type Canal } from "@/lib/canais";
+import { MENU, RODAPE, telaDe, type Tela } from "./telas";
 
 interface SidebarProps {
-  ofertasPendentes: number;
-  status: StatusSaude;
+  operacao: string;
+  logoUrl: string;
+  whatsapp: { conectado: boolean; numero: string };
+  canais: Record<Canal, boolean>;
+  pedidos: number;
+  precos: number;
+  duvidosas: number;
+  conversas: number;
+  quebraLigada: boolean;
+  conversasLigadas: boolean;
+  iaLigada: boolean;
   modoTeste: boolean;
-  temTagReal?: boolean;
-  waNumero?: string | null;
-  nomeOperacao?: string;
-  desejosMatch?: number;
-  monitoresAtingidos?: number;
-  arrobaMarca?: string;
-  logoUrl?: string;
+  versao: string;
 }
 
-
-function formatarNumeroWa(num?: string | null): string {
-  if (!num) return "";
+function formatarNumero(num: string): string {
   const d = num.replace(/\D/g, "");
-  if (d.startsWith("55") && d.length >= 12) {
-    const ddd = d.slice(2, 4);
-    const resto = d.slice(4);
-    return `+55 (${ddd}) ${resto.slice(0, -4)}-${resto.slice(-4)}`;
-  }
-  return `+${d}`;
+  if (d.startsWith("55") && d.length >= 12) return `(${d.slice(2, 4)}) ${d.slice(4, -4)}-${d.slice(-4)}`;
+  return d ? `+${d}` : "WhatsApp ligado";
 }
 
-function useRecolhido() {
-  const [recolhido, setRecolhido] = useState(false);
-
-  useEffect(() => {
-    try {
-      const salvo = localStorage.getItem("pega-oferta:menu");
-      const isRecolhido = salvo === "recolhido";
-      document.documentElement.dataset.menu = isRecolhido ? "recolhido" : "aberto";
-      setRecolhido(isRecolhido);
-    } catch {
-      /* sem storage */
-    }
-  }, []);
-
-  const alternar = useCallback(() => {
-    setRecolhido((atual) => {
-      const proximo = !atual;
-      document.documentElement.dataset.menu = proximo ? "recolhido" : "aberto";
-      try {
-        localStorage.setItem("pega-oferta:menu", proximo ? "recolhido" : "aberto");
-      } catch {
-        /* sem storage */
-      }
-      return proximo;
-    });
-  }, []);
-
-  return [recolhido, alternar] as const;
-}
-
-function BotaoTemaLua() {
-  const tema = useTema();
-  const escuro = tema === "escuro";
+function BotaoTema({ className }: { className: string }) {
+  const escuro = useTema() === "escuro";
   return (
     <button
       type="button"
       onClick={() => aplicarTema(escuro ? "claro" : "escuro")}
       aria-label={escuro ? "Mudar para tema claro" : "Mudar para tema escuro"}
       title={escuro ? "Tema claro" : "Tema escuro"}
-      className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-tinta-2 transition hover:bg-rebaixo hover:text-tinta"
+      className={className}
     >
       {escuro ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
     </button>
   );
 }
 
-/** Cancela do pedagio pulando (igual ao garimpo). Some quando os 4 itens forem pagos. */
-function Cancela() {
-  return (
-    <span
-      className="pulso-pedagio relative grid h-6 w-7 shrink-0 place-items-center rounded-full bg-[#e3ad35]/15"
-      title="Pedágio pendente"
-      aria-label="Pedágio pendente"
-    >
-      <svg viewBox="0 0 24 20" className="cancela-pula h-[15px] w-[18px] overflow-visible" aria-hidden>
-        <rect x="3" y="7" width="4" height="12" rx="1.5" fill="#3d4450" />
-        <rect x="1.5" y="17.5" width="7" height="2.5" rx="1" fill="#3d4450" />
-        <g className="cancela-braco">
-          <rect x="4" y="8" width="19" height="4" rx="2" fill="#fff" stroke="#c0262d" strokeWidth="0.8" />
-          <path d="M8 8h3l-2 4H6zM14 8h3l-2 4h-3zM20 8h2.5v1.5L21 12h-3z" fill="#c0262d" />
-        </g>
-        <circle cx="5" cy="10" r="1.6" fill="#e3ad35" />
-      </svg>
-    </span>
-  );
-}
-
-/** Ainda falta pagar o pedagio? (guardado no navegador pela pagina Pedagio) */
-function usePedagioPendente(total = 4) {
-  const [pendente, setPendente] = useState(false);
-  useEffect(() => {
-    const ler = () => {
-      try {
-        const pagos = JSON.parse(localStorage.getItem("pega-oferta:pedagio") || "[]") as string[];
-        setPendente(!Array.isArray(pagos) || pagos.length < total);
-      } catch {
-        setPendente(true);
-      }
-    };
-    ler();
-    window.addEventListener("storage", ler);
-    window.addEventListener("pega-oferta:pedagio", ler);
-    return () => {
-      window.removeEventListener("storage", ler);
-      window.removeEventListener("pega-oferta:pedagio", ler);
-    };
-  }, [total]);
-  return pendente;
-}
-
-interface MenuItem {
-  href: string;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  corBg: string;
-  corFg: string;
-  conta?: number;
-  pendencia?: boolean;
-  externo?: boolean;
-  /** Submenu: aparece embaixo do item, com uma linha guia. */
-  filhos?: Array<{ href: string; label: string; icon?: React.ComponentType<{ className?: string }>; novo?: boolean }>;
-}
-
-/** Um item do menu. Com filhos, vira um grupo que abre e fecha, com os filhos numa arvore. */
-function ItemMenu({
-  item,
-  mini,
-  pathname,
-  ativo,
-  pedagioPendente,
+function Aba({
+  tela,
+  href = tela.href,
+  atual,
+  conta,
+  desligado = false,
+  modulo = false,
+  aoEscolher,
 }: {
-  item: MenuItem;
-  mini: boolean;
-  pathname: string;
-  ativo: boolean;
-  pedagioPendente: boolean;
+  tela: Tela;
+  href?: string;
+  atual: boolean;
+  conta: number;
+  desligado?: boolean;
+  modulo?: boolean;
+  aoEscolher: () => void;
 }) {
-  const Icon = item.icon;
-  const temFilhos = Boolean(item.filhos?.length) && !mini;
-  const [aberto, setAberto] = useState(ativo);
-  // Entrou numa pagina do grupo: abre sozinho
-  useEffect(() => {
-    if (ativo) setAberto(true);
-  }, [ativo]);
-  // Com filhos, quem acende e o filho; o pai so fica em destaque
-  const cartao = ativo && !temFilhos;
-
-  const link = (
-    <Link
-      href={item.href}
-      target={item.externo ? "_blank" : undefined}
-      title={mini ? item.label : undefined}
-      aria-current={cartao ? "page" : undefined}
-      className={`group relative flex min-h-[40px] flex-1 items-center gap-2.5 rounded-[12px] px-2 py-1.5 text-[13.5px] transition ${
-        mini ? "justify-center px-0" : ""
-      } ${
-        cartao
-          ? "bg-superficie font-bold text-tinta shadow-[var(--sombra)]"
-          : ativo
-            ? "font-bold text-tinta hover:bg-rebaixo/70"
-            : "font-medium text-tinta-2 hover:bg-rebaixo/70 hover:text-tinta"
-      }`}
-    >
-      {cartao && !mini && (
-        <span aria-hidden className="absolute left-0 top-1/2 h-5 w-[3.5px] -translate-y-1/2 rounded-r-full bg-fogo" />
-      )}
-      <span
-        className={`grid h-7 w-7 shrink-0 place-items-center rounded-[8px] transition group-hover:scale-105 ${
-          ativo && temFilhos ? "ring-2 ring-[color:var(--fogo)]/25" : ""
-        }`}
-        style={{ backgroundColor: item.corBg, color: item.corFg }}
-      >
-        <Icon className="h-[15px] w-[15px]" />
-      </span>
-
-      {!mini && <span className="flex-1 truncate">{item.label}</span>}
-
-      {!mini && item.href === "/pedagio" && pedagioPendente && <Cancela />}
-      {mini && item.href === "/pedagio" && pedagioPendente && (
-        <span className="pulso-pedagio absolute right-1 top-1 h-2 w-2 rounded-full bg-[#e3ad35]" />
-      )}
-
-      {!mini && item.conta !== undefined && item.conta > 0 && (
-        <span className="num grid min-w-[20px] place-items-center rounded-full bg-rebaixo px-1.5 py-0.5 text-[11px] font-bold leading-none text-tinta-2">
-          {item.conta}
-        </span>
-      )}
+  const Icone = tela.icone;
+  return (
+    <Link href={href} aria-current={atual ? "page" : undefined} className={`mn-aba ${modulo ? "is-grupo" : ""}`} onClick={aoEscolher}>
+      <i>
+        <Icone className="h-[19px] w-[19px]" />
+        {conta > 0 && <em aria-hidden />}
+      </i>
+      <span className="mn-nome">{tela.nome}</span>
+      {desligado && !atual ? <span className="mn-desligado mn-nome">Desligado</span> : conta > 0 ? <b className="mn-nome">{conta}</b> : null}
     </Link>
   );
+}
 
-  if (!temFilhos) return link;
+/** O menu nao recarrega ao trocar de tela: pergunta sozinho, so com a janela na frente. */
+function useAoVivo(
+  inicio: Pick<SidebarProps, "whatsapp" | "canais" | "conversas" | "quebraLigada" | "conversasLigadas" | "iaLigada" | "modoTeste">,
+  caminho: string
+) {
+  const [vivo, setVivo] = useState(inicio);
+  useEffect(() => {
+    let fora = false;
+    const ler = async () => {
+      if (document.hidden) return;
+      const r = await fetch("/api/menu").catch(() => null);
+      const novo = r?.ok ? await r.json().catch(() => null) : null;
+      if (!fora && novo?.whatsapp) setVivo(novo);
+    };
+    ler();
+    const relogio = setInterval(ler, 10_000);
+    document.addEventListener("visibilitychange", ler);
+    return () => {
+      fora = true;
+      clearInterval(relogio);
+      document.removeEventListener("visibilitychange", ler);
+    };
+  }, [caminho]);
+  return vivo;
+}
 
-  const filhos = item.filhos || [];
+/** Mesmo miolo no computador e no celular. `alternar` so existe onde da para recolher. */
+function Miolo({
+  operacao,
+  logoUrl,
+  whatsapp,
+  canais,
+  pedidos,
+  precos,
+  duvidosas,
+  conversas,
+  quebraLigada,
+  conversasLigadas,
+  iaLigada,
+  modoTeste,
+  versao,
+  caminho,
+  solto = false,
+  aVista = true,
+  alternar,
+  abrirMenu,
+  aoEscolher,
+}: SidebarProps & { caminho: string; solto?: boolean; aVista?: boolean; alternar?: () => void; abrirMenu?: () => void; aoEscolher: () => void }) {
+  const router = useRouter();
+  const aqui = telaDe(caminho)?.href;
+  const doAtivo = MENU.find((g) => g.telas?.some((t) => t.href === aqui))?.nome;
+  const [aberto, setAberto] = useState(doAtivo ?? "Ofertas");
+  const contas: Record<string, number> = { "/crm": pedidos, "/monitor": precos, "/quebra": duvidosas, "/conversas": conversas };
+  const desligados: Record<string, boolean> = {
+    "/quebra": !quebraLigada,
+    "/conversas": !conversasLigadas,
+    "/ia": !iaLigada,
+  };
+
+  // Entrou numa tela: o grupo dela abre
+  useEffect(() => {
+    if (doAtivo) setAberto(doAtivo);
+  }, [caminho, doAtivo]);
+
   return (
-    <div>
-      <div className="flex items-center gap-0.5">
-        {link}
-        <button
-          type="button"
-          onClick={() => setAberto((a) => !a)}
-          aria-expanded={aberto}
-          aria-label={aberto ? `Fechar ${item.label}` : `Abrir ${item.label}`}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-tinta-3 transition hover:bg-rebaixo/70 hover:text-tinta"
-        >
-          <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${aberto ? "" : "-rotate-90"}`} />
-        </button>
+    <nav className="mn-in" aria-label="Menu principal">
+      <div className="mn-marca">
+        <Link href="/" onClick={aoEscolher} title={`versão ${versao}`}>
+          <span className="mn-logo">{logoUrl ? <img src={logoUrl} alt="" /> : <AvatarLogo size={36} />}</span>
+          <strong className="mn-nome">{operacao || "pega-oferta"}</strong>
+        </Link>
+        {alternar && (
+          <button type="button" className="mn-bot mn-nome" onClick={alternar} aria-label={solto ? "Deixar o menu sempre aberto" : "Recolher o menu"} title={solto ? "Deixar sempre aberto (⌘B)" : "Recolher (⌘B)"}>
+            {solto ? <Pin className="h-[17px] w-[17px]" /> : <PanelLeftClose className="h-[18px] w-[18px]" />}
+          </button>
+        )}
       </div>
-      {/* Altura animada: a grade vai de 0fr a 1fr */}
-      <div className={`grid transition-[grid-template-rows] duration-200 ease-out ${aberto ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
-        <ul className="min-h-0 overflow-hidden" aria-label={item.label}>
-          {filhos.map((f, i) => {
-            const filhoAtivo = pathname === f.href;
-            const ultimo = i === filhos.length - 1;
-            const IconeFilho = f.icon;
+
+      <div className="mn-rola">
+        <div className="mn-lista">
+          <RoboMenu chave={`${caminho}|${aberto}`} />
+          {MENU.map((g) => {
+            const ligar = g.canal && !canais[g.canal] ? CANAIS.find((c) => c.id === g.canal)!.ligar : "";
+            if (!g.telas || ligar) {
+              return (
+                <div key={g.nome} className="mn-grupo">
+                  <Aba tela={g} href={ligar || g.href} atual={ligar ? doAtivo === g.nome : aqui === g.href} conta={0} desligado={Boolean(desligados[g.href])} modulo aoEscolher={aoEscolher} />
+                </div>
+              );
+            }
+            const on = aberto === g.nome;
+            const pendentes = on ? 0 : g.telas.reduce((n, t) => n + (contas[t.href] || 0), 0);
+            const Icone = g.icone;
             return (
-              <li key={f.href} className="relative ml-[22px] pl-[16px] pt-1">
-                {/* Arvore: cotovelo arredondado ate o filho; a linha segue se tiver mais filhos */}
-                <span
-                  aria-hidden
-                  className={`absolute left-0 top-0 h-[calc(50%+2px)] w-[12px] rounded-bl-[9px] border-b-[1.5px] border-l-[1.5px] transition-colors ${
-                    filhoAtivo ? "border-fogo" : "border-linha-forte"
-                  }`}
-                />
-                {!ultimo && <span aria-hidden className="absolute bottom-0 left-0 top-0 border-l-[1.5px] border-linha-forte" />}
-                <Link
-                  href={f.href}
-                  tabIndex={aberto ? undefined : -1}
-                  aria-current={filhoAtivo ? "page" : undefined}
-                  className={`group flex h-9 items-center gap-2 rounded-[10px] px-2.5 text-[13px] transition ${
-                    filhoAtivo
-                      ? "bg-superficie font-bold text-tinta shadow-[var(--sombra)] ring-1 ring-linha"
-                      : "font-medium text-tinta-3 hover:bg-rebaixo/70 hover:text-tinta"
-                  }`}
+              <div key={g.nome} className="mn-grupo">
+                <button
+                  type="button"
+                  className="mn-aba is-grupo"
+                  aria-expanded={on}
+                  onClick={() => {
+                    abrirMenu?.();
+                    // Na faixa de icones o primeiro toque so abre o menu
+                    if (on) return aVista ? setAberto("") : undefined;
+                    setAberto(g.nome);
+                    // Abrir uma parte ja mostra a primeira tela dela, menos quando voce ja esta la dentro
+                    if (doAtivo !== g.nome) router.push(g.href);
+                  }}
                 >
-                  {IconeFilho && (
-                    <IconeFilho
-                      className={`h-[14px] w-[14px] shrink-0 transition-colors ${filhoAtivo ? "text-fogo" : "text-tinta-3 group-hover:text-tinta-2"}`}
-                    />
-                  )}
-                  <span className="truncate">{f.label}</span>
-                  {f.novo && !filhoAtivo && (
-                    <span className="ml-auto rounded-full bg-fogo-suave px-1.5 py-px text-[10px] font-bold text-fogo">novo</span>
-                  )}
-                </Link>
-              </li>
+                  <i>
+                    <Icone className="h-[20px] w-[20px]" />
+                    {pendentes > 0 && <em aria-hidden />}
+                  </i>
+                  <span className="mn-nome">{g.nome}</span>
+                  {pendentes > 0 && <b className="mn-nome">{pendentes}</b>}
+                  <ChevronDown className="mn-seta mn-nome h-4 w-4" aria-hidden />
+                </button>
+                <div className={`mn-ramo ${on ? "is-on" : ""}`} inert={!on}>
+                  <div>
+                    {g.telas.map((t) => (
+                      <Aba key={t.href} tela={t} atual={aqui === t.href} conta={contas[t.href] || 0} desligado={Boolean(desligados[t.href])} aoEscolher={aoEscolher} />
+                    ))}
+                  </div>
+                </div>
+              </div>
             );
           })}
-        </ul>
+        </div>
       </div>
-    </div>
+
+      <div className="mn-pe">
+        <div className="mn-linha">
+          <Link href="/conexoes" onClick={aoEscolher} className={`mn-zap ${whatsapp.conectado ? "is-on" : ""}`} title={whatsapp.conectado ? "WhatsApp ligado" : "WhatsApp desligado"}>
+            <s aria-hidden />
+            <span className="num mn-nome">{whatsapp.conectado ? formatarNumero(whatsapp.numero) : "WhatsApp desligado"}</span>
+          </Link>
+          {modoTeste && <span className="mn-simulacao mn-nome">Simulação</span>}
+          <BotaoTema className="mn-bot mn-nome" />
+        </div>
+        <div className="mn-pes">
+          {RODAPE.map((t) => {
+            const Icone = t.icone;
+            return (
+              <Link key={t.href} href={t.href} target={t.href === "/vitrine" ? "_blank" : undefined} aria-current={aqui === t.href ? "page" : undefined} onClick={aoEscolher}>
+                <Icone className="h-[17px] w-[17px] shrink-0" />
+                <span className="mn-nome">{t.nome}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+    </nav>
   );
 }
 
-export function Sidebar({
-  ofertasPendentes,
-  status,
-  modoTeste,
-  temTagReal = true,
-  waNumero = null,
-  nomeOperacao = "Pega Oferta",
-  desejosMatch = 0,
-  monitoresAtingidos = 0,
-  arrobaMarca = "@pegaoferta",
-  logoUrl = "",
-}: SidebarProps) {
-  const pathname = usePathname();
-  const [abertoMobile, setAbertoMobile] = useState(false);
-  const [recolhido, alternar] = useRecolhido();
-  const pedagioPendente = usePedagioPendente();
+/** Preso, fica aberto ao lado da tela. Solto, vira uma faixa de icones e abre por cima quando o mouse passa. */
+export function Sidebar(daPagina: SidebarProps) {
+  const caminho = usePathname();
+  const props = { ...daPagina, ...useAoVivo(daPagina, caminho) };
+  const [gaveta, setGaveta] = useState(false);
+  const [solto, setSolto] = useState(false);
+  const [sobre, setSobre] = useState(false);
+  const espera = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Clicou numa tela com o menu solto: ele sai da frente ate o mouse sair e voltar. */
+  const travado = useRef(false);
 
   useEffect(() => {
-    setAbertoMobile(false);
-  }, [pathname]);
+    setSolto(document.documentElement.dataset.menu === "recolhido");
+    return () => clearTimeout(espera.current);
+  }, []);
+  useEffect(() => setGaveta(false), [caminho]);
 
+  const alternar = useCallback(() => {
+    const novo = document.documentElement.dataset.menu !== "recolhido";
+    document.documentElement.dataset.menu = novo ? "recolhido" : "aberto";
+    setSolto(novo);
+    setSobre(false);
+    try {
+      localStorage.setItem("pega-oferta:menu", novo ? "recolhido" : "aberto");
+    } catch {
+      /* sem storage */
+    }
+  }, []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const tecla = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         alternar();
       }
+      if (e.key === "Escape") setGaveta(false);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", tecla);
+    return () => window.removeEventListener("keydown", tecla);
   }, [alternar]);
 
-  const grupos: Array<{ nome: string; itens: MenuItem[] }> = [
-    {
-      nome: "Operação",
-      itens: [
-        {
-          href: "/",
-          label: "Visão geral",
-          icon: LayoutDashboard,
-          corBg: "var(--sec-inicio-bg)",
-          corFg: "var(--sec-inicio-fg)",
-        },
-        {
-          href: "/fontes",
-          label: "Fontes & Espelho",
-          icon: Radio,
-          corBg: "var(--sec-fontes-bg)",
-          corFg: "var(--sec-fontes-fg)",
-        },
-        {
-          href: "/ofertas",
-          label: "Ofertas",
-          icon: Tag,
-          corBg: "var(--sec-ofertas-bg)",
-          corFg: "var(--sec-ofertas-fg)",
-          conta: ofertasPendentes,
-          pendencia: true,
-        },
-        {
-          href: "/fila",
-          label: "Esteira & Fila",
-          icon: Activity,
-          corBg: "var(--sec-esteira-bg)",
-          corFg: "var(--sec-esteira-fg)",
-          filhos: [
-            { href: "/fila", label: "Esteira dos grupos", icon: MessageCircle },
-            { href: "/fila/redes", label: "Regras das redes", icon: SlidersHorizontal },
-          ],
-        },
-      ],
-    },
-    {
-      nome: "Grupos & Radar",
-      itens: [
-        {
-          href: "/cascata",
-          label: "Meus Grupos",
-          icon: GitBranch,
-          corBg: "var(--sec-grupos-bg)",
-          corFg: "var(--sec-grupos-fg)",
-        },
-        {
-          href: "/redes",
-          label: "Outras Redes",
-          icon: Share2,
-          corBg: "var(--sec-redes-bg)",
-          corFg: "var(--sec-redes-fg)",
-        },
-        {
-          href: "/rastreamento",
-          label: "Rastreamento",
-          icon: TrendingUp,
-          corBg: "var(--sec-rastreio-bg)",
-          corFg: "var(--sec-rastreio-fg)",
-        },
-        {
-          href: "/cupons",
-          label: "Radar de Cupons",
-          icon: Ticket,
-          corBg: "var(--sec-cupons-bg)",
-          corFg: "var(--sec-cupons-fg)",
-        },
-        {
-          href: "/crm",
-          label: "Pedidos VIP",
-          icon: Users,
-          corBg: "var(--sec-vip-bg)",
-          corFg: "var(--sec-vip-fg)",
-          conta: desejosMatch,
-          pendencia: true,
-        },
-        {
-          href: "/monitor",
-          label: "Monitor de Preço",
-          icon: Crosshair,
-          corBg: "var(--sec-monitor-bg)",
-          corFg: "var(--sec-monitor-fg)",
-          conta: monitoresAtingidos,
-          pendencia: true,
-        },
-      ],
-    },
-    {
-      nome: "Configurações",
-      itens: [
-        {
-          href: "/conexoes",
-          label: "Conexões",
-          icon: Plug,
-          corBg: "var(--sec-ajustes-bg)",
-          corFg: "var(--sec-ajustes-fg)",
-        },
-        {
-          href: "/marcas",
-          label: "Contas de Afiliado",
-          icon: Layers,
-          corBg: "var(--sec-ajustes-bg)",
-          corFg: "var(--sec-ajustes-fg)",
-        },
-        {
-          href: "/vitrine",
-          label: "Vitrine Pública",
-          icon: Store,
-          corBg: "var(--sec-ajustes-bg)",
-          corFg: "var(--sec-ajustes-fg)",
-          externo: true,
-        },
-        {
-          href: "/landing",
-          label: "Landing Page",
-          icon: Megaphone,
-          corBg: "var(--sec-ajustes-bg)",
-          corFg: "var(--sec-ajustes-fg)",
-        },
-        {
-          href: "/pedagio",
-          label: "Pedágio",
-          icon: Ticket,
-          corBg: "var(--sec-ajustes-bg)",
-          corFg: "var(--sec-ajustes-fg)",
-        },
-        {
-          href: "/configuracoes/dominios",
-          label: "Domínios",
-          icon: Globe2,
-          corBg: "var(--sec-ajustes-bg)",
-          corFg: "var(--sec-ajustes-fg)",
-        },
-        {
-          href: "/conta",
-          label: "Conta",
-          icon: UserCog,
-          corBg: "var(--sec-ajustes-bg)",
-          corFg: "var(--sec-ajustes-fg)",
-        },
-      ],
-    },
-  ];
-
-  const isAtivo = (href: string) =>
-    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
-
-  const canalConectado = status.whatsapp || status.telegram;
-  const pendencias = (temTagReal ? 0 : 1) + (canalConectado ? 0 : 1);
-  const hrefPendencia = !temTagReal ? "/marcas" : "/conexoes";
-
-  const miniCanais = [
-    { id: "wa", title: "WhatsApp", ok: status.whatsapp, icon: MessageCircle, bg: "#dcfce7", fg: "#15803d" },
-    { id: "tg", title: "Telegram", ok: status.telegram, icon: Send, bg: "#dbeafe", fg: "#1d4ed8" },
-    { id: "ft", title: "Fontes", ok: status.fontes, icon: Radio, bg: "#ffedd5", fg: "#c2410c" },
-    { id: "vt", title: "Vitrine", ok: status.vitrine, icon: Store, bg: "#f3e8ff", fg: "#7e22ce" },
-  ];
-
-  const conteudo = (mini: boolean) => (
-    <>
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 bg-superficie/92 backdrop-blur-md"
-      />
-
-      {/* Topo: robô + pega-oferta + subtítulo + botão de lua */}
-      <div
-        className={`flex h-[70px] shrink-0 items-center ${
-          mini ? "justify-center px-0" : "justify-between px-4"
-        }`}
-      >
-        <Link href="/" className="flex min-w-0 items-center gap-2.5">
-          {logoUrl ? (
-            <img
-              src={logoUrl}
-              alt="Logo"
-              className="h-9 w-9 shrink-0 rounded-[11px] object-cover"
-            />
-          ) : (
-            <AvatarLogo size={36} className="shrink-0" />
-          )}
-          {!mini && (
-            <span className="min-w-0">
-              <span className="display block truncate text-[18px] font-extrabold leading-none tracking-[-0.03em] text-tinta">
-                pega-oferta
-              </span>
-              <span className="mt-1 block truncate text-[11px] font-medium text-tinta-3">
-                ofertas no automático
-              </span>
-            </span>
-          )}
-        </Link>
-      </div>
-
-      {/* Card da conta / operação */}
-      {!mini && (
-        <div className="mx-3 mb-4 rounded-[15px] bg-fundo/85 p-3 shadow-[0_1px_2px_rgba(24,22,20,0.04)]">
-          <div className="min-w-0">
-            <p className="truncate text-[13.5px] font-bold leading-tight text-tinta">
-              {nomeOperacao || "Pega Oferta"}
-            </p>
-            <p className="mt-0.5 truncate text-[11.5px] text-tinta-3">
-              {status.whatsapp && waNumero
-                ? formatarNumeroWa(waNumero)
-                : arrobaMarca || "Sua operação"}
-            </p>
-          </div>
-
-          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-linha pt-2.5">
-            <div className="flex items-center gap-1">
-              {miniCanais.map((c) => {
-                const Icon = c.icon;
-                return (
-                  <span
-                    key={c.id}
-                    title={`${c.title}: ${c.ok ? "ativo" : "inativo"}`}
-                    className="grid h-6 w-6 place-items-center rounded-[7px]"
-                    style={
-                      c.ok
-                        ? { backgroundColor: c.bg, color: c.fg }
-                        : { backgroundColor: "var(--rebaixo)", color: "var(--tinta-3)", opacity: 0.55 }
-                    }
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                  </span>
-                );
-              })}
-            </div>
-
-            {pendencias > 0 ? (
-              <Link
-                href={hrefPendencia}
-                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-fogo hover:underline"
-              >
-                <span className="h-2 w-2 rounded-full bg-fogo" />
-                <span>
-                  {pendencias === 1 ? "1 pendência" : `${pendencias} pendências`}
-                </span>
-              </Link>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-tinta-2">
-                <span
-                  className={`h-2 w-2 rounded-full ${modoTeste ? "bg-alerta" : "bg-ok"}`}
-                />
-                <span>{modoTeste ? "Simulação" : "Produção"}</span>
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Navegação com quadradinhos coloridos e item ativo branco + barrinha laranja */}
-      <nav
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-1"
-        aria-label="Menu principal"
-      >
-        {grupos.map((grupo) => (
-          <div key={grupo.nome}>
-            {!mini && (
-              <p className="mb-1.5 px-2 text-[10.5px] font-bold uppercase tracking-[0.09em] text-tinta-3">
-                {grupo.nome}
-              </p>
-            )}
-            <div className="space-y-1">
-              {grupo.itens.map((item) => (
-                <ItemMenu
-                  key={item.href}
-                  item={item}
-                  mini={mini}
-                  pathname={pathname}
-                  ativo={!item.externo && isAtivo(item.href)}
-                  pedagioPendente={pedagioPendente}
-                />
-              ))}
-            </div>
-          </div>
-        ))}
-      </nav>
-
-      {/* Rodapé discreto (sem seletor Auto/Claro/Escuro) */}
-      <div
-        className={`border-t border-linha px-4 py-3 ${
-          mini ? "flex justify-center px-2" : "flex items-center justify-between"
-        }`}
-      >
-        {mini ? null : (
-          <>
-            <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-tinta-3">
-              Projeto aberto
-            </span>
-            <span className="num text-[11px] text-tinta-3">v4.0 · MIT</span>
-          </>
-        )}
-      </div>
-    </>
-  );
+  const abrir = (v: boolean, ms: number) => {
+    clearTimeout(espera.current);
+    espera.current = setTimeout(() => setSobre(v), ms);
+  };
 
   return (
     <>
       <aside
-        className="menu-lateral fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-linha lg:flex"
-        style={{ width: "var(--menu)" }}
+        className={`mn ${sobre ? "is-sobre" : ""}`}
         aria-label="Menu lateral"
+        onPointerEnter={(e) => solto && e.pointerType !== "touch" && !travado.current && abrir(true, 90)}
+        onPointerLeave={() => {
+          travado.current = false;
+          abrir(false, 220);
+        }}
+        onFocus={(e) => solto && e.target.matches(":focus-visible") && abrir(true, 0)}
+        onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover") && abrir(false, 80)}
       >
-        <div
-          className={`relative isolate flex min-h-0 flex-1 flex-col ${
-            recolhido ? "" : "overflow-hidden"
-          }`}
-        >
-          {conteudo(recolhido)}
-        </div>
-        <button
-          type="button"
-          onClick={alternar}
-          aria-label={recolhido ? "Abrir o menu" : "Recolher o menu"}
-          title={`${recolhido ? "Abrir" : "Recolher"} o menu (Ctrl+B)`}
-          className="absolute -right-[13px] top-1/2 z-10 grid h-[26px] w-[26px] -translate-y-1/2 place-items-center rounded-full border border-linha-forte bg-superficie text-tinta-2 shadow-[var(--sombra-alta)] transition hover:scale-110 hover:bg-tinta hover:text-fundo"
-        >
-          <ChevronLeft
-            className={`h-3.5 w-3.5 transition-transform duration-300 ${
-              recolhido ? "rotate-180" : ""
-            }`}
-            strokeWidth={2.5}
-          />
-        </button>
+        <Miolo
+          {...props}
+          caminho={caminho}
+          solto={solto}
+          aVista={!solto || sobre}
+          alternar={alternar}
+          abrirMenu={() => solto && abrir(true, 0)}
+          aoEscolher={() => {
+            if (!solto) return;
+            travado.current = true;
+            abrir(false, 0);
+          }}
+        />
       </aside>
 
-      {/* Barra mobile */}
-      <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-linha bg-superficie/95 px-4 backdrop-blur lg:hidden">
-        <Link href="/" className="flex items-center gap-2.5">
-          <AvatarLogo size={30} />
-          <span className="display text-[17px] font-extrabold tracking-[-0.03em] text-tinta">
-            pega-oferta
-          </span>
+      <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-linha bg-superficie px-4 lg:hidden">
+        <Link href="/" className="flex min-w-0 items-center gap-2.5">
+          <AvatarLogo size={30} className="shrink-0" />
+          <span className="display truncate text-[17px] font-extrabold text-tinta">{props.operacao || "pega-oferta"}</span>
         </Link>
-        <div className="flex items-center gap-1.5">
-          <BotaoTemaLua />
-          <button
-            type="button"
-            onClick={() => setAbertoMobile(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-rebaixo px-3 text-xs font-semibold text-tinta"
-          >
-            <MenuIcon className="h-4 w-4" />
-            <span>Menu</span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {props.modoTeste && <span className="mn-simulacao">Simulação</span>}
+          <BotaoTema className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-tinta-2" />
+          <button type="button" onClick={() => setGaveta(true)} aria-label="Abrir menu" aria-expanded={gaveta} className="grid h-10 w-10 place-items-center rounded-[11px] bg-rebaixo text-tinta">
+            <MenuIcon className="h-5 w-5" />
           </button>
         </div>
       </div>
 
-      {abertoMobile && (
+      {gaveta && (
         <div className="fixed inset-0 z-40 lg:hidden">
-          <button
-            type="button"
-            aria-label="Fechar menu"
-            onClick={() => setAbertoMobile(false)}
-            className="absolute inset-0 bg-black/35"
-          />
-          <aside className="relative isolate flex h-full w-[min(86vw,300px)] flex-col overflow-hidden border-r border-linha bg-superficie shadow-2xl">
-            <button
-              type="button"
-              onClick={() => setAbertoMobile(false)}
-              aria-label="Fechar"
-              className="absolute right-3 top-4 z-20 grid h-8 w-8 place-items-center rounded-lg border border-linha bg-superficie text-tinta-2"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            {conteudo(false)}
+          <button type="button" aria-label="Fechar menu" onClick={() => setGaveta(false)} className="absolute inset-0 bg-black/45" />
+          <aside aria-label="Menu" className="mn mn-gaveta">
+            <Miolo {...props} caminho={caminho} aoEscolher={() => setGaveta(false)} />
           </aside>
         </div>
       )}
