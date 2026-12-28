@@ -9,24 +9,24 @@ import { temFoto } from "@/lib/disparador";
 import { destinoAfiliadoValido } from "@/lib/destino-link";
 
 const urlHttp = (campo: string, genero = "inválido") => z.string({
-  invalid_type_error: `${campo} deve ser um texto.`,
+  error: `${campo} deve ser um texto.`,
 }).url(`${campo} ${genero}.`).refine((valor) => /^https?:\/\//i.test(valor), `${campo} deve usar http ou https.`);
 
 const atualizacaoOferta = z.object({
-  status: z.enum(["nova", "aprovada", "enviada", "descartada"], { errorMap: () => ({ message: "Status inválido." }) }).optional(),
-  titulo: z.string({ invalid_type_error: "Título deve ser um texto." }).trim().min(1, "Título não pode ficar vazio.").optional(),
-  preco: z.number({ invalid_type_error: "Preço deve ser um número." }).finite("Preço deve ser um número finito.").min(0, "Preço deve ser maior ou igual a zero.").optional(),
-  cupom: z.string({ invalid_type_error: "Cupom deve ser um texto." }).optional(),
+  status: z.enum(["nova", "aprovada", "enviada", "descartada"], "Status inválido.").optional(),
+  titulo: z.string({ error: "Título deve ser um texto." }).trim().min(1, "Título não pode ficar vazio.").optional(),
+  preco: z.number({ error: "Preço deve ser um número." }).min(0, "Preço deve ser maior ou igual a zero.").optional(),
+  cupom: z.string({ error: "Cupom deve ser um texto." }).optional(),
   loja: z.enum(Object.keys(NOMES_LOJAS) as [LojaDetectada, ...LojaDetectada[]], {
-    errorMap: (issue) => ({ message: issue.code === "invalid_type" ? "Loja deve ser um texto." : "Loja inválida." }),
+    error: (issue) => (typeof issue.input === "string" ? "Loja inválida." : "Loja deve ser um texto."),
   }).optional(),
-  preco_antigo: z.number({ invalid_type_error: "Preço antigo deve ser um número." }).finite("Preço antigo deve ser um número finito.").min(0, "Preço antigo deve ser maior ou igual a zero.").nullable().optional(),
-  desconto_pct: z.number({ invalid_type_error: "Desconto deve ser um número inteiro de 0 a 100." }).int("Desconto deve ser um número inteiro de 0 a 100.").min(0, "Desconto deve ser um número inteiro de 0 a 100.").max(100, "Desconto deve ser um número inteiro de 0 a 100.").nullable().optional(),
+  preco_antigo: z.number({ error: "Preço antigo deve ser um número." }).min(0, "Preço antigo deve ser maior ou igual a zero.").nullable().optional(),
+  desconto_pct: z.number({ error: "Desconto deve ser um número inteiro de 0 a 100." }).int("Desconto deve ser um número inteiro de 0 a 100.").min(0, "Desconto deve ser um número inteiro de 0 a 100.").max(100, "Desconto deve ser um número inteiro de 0 a 100.").nullable().optional(),
   url_afiliado: urlHttp("Link de afiliado").optional(),
   imagem_url: z.union([z.literal(""), urlHttp("Imagem", "inválida")], {
-    errorMap: () => ({ message: "Imagem deve ser uma URL http ou https válida." }),
+    error: "Imagem deve ser uma URL http ou https válida.",
   }).optional(),
-}, { invalid_type_error: "JSON inválido: envie um objeto." });
+}, { error: "JSON inválido: envie um objeto." });
 
 export async function PATCH(
   req: Request,

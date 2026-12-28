@@ -15,6 +15,7 @@ import {
   Radio,
   Tag,
 } from "lucide-react";
+import { exigirLogin } from "@/lib/exigir-login";
 import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +60,7 @@ function tempoRelativo(iso: string): string {
 }
 
 export default async function InicioPage() {
+  await exigirLogin();
   const db = getDb();
   const dbV3 = getDbV3();
   const dbV4 = getDbV4();
