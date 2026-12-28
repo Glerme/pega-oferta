@@ -13,21 +13,15 @@
     "test": "tsx --test src/*.test.ts"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^7.0.1",
-    "link-preview-js": "^6.0.2",
+    "@whiskeysockets/baileys": "7.2.4",
     "pino": "^9.7.0",
     "qrcode": "^1.5.4",
-    "zod": "^4.6.7"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/qrcode": "^1.5.5",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3"
-  },
-  "overrides": {
-    "@whiskeysockets/baileys": {
-      "link-preview-js": "$link-preview-js"
-    }
   }
 }
