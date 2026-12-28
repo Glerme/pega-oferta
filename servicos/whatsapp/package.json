@@ -4,6 +4,9 @@
   "private": true,
   "description": "Servico local de WhatsApp por QR Code (Baileys) com disparo e espelhamento de grupos para o pega-oferta",
   "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
   "scripts": {
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
