@@ -510,6 +510,42 @@ export const CENAS: Record<string, { esq: ReactNode; dir: ReactNode }> = {
       </Peca>
     ),
   },
+  // Landing Page: quadro da página de captura com o robô, e as duas portas (WhatsApp e Telegram)
+  "/landing": {
+    esq: (
+      <>
+        <Peca>
+          <path d="M40 160 56 62M128 160 112 62" className="gp-traco" />
+          <rect x="28" y="44" width="110" height="80" rx="10" fill="#fff6ea" stroke="var(--gp-aco)" strokeWidth="4.5" />
+          <rect x="40" y="56" width="86" height="15" rx="5" fill="#ee6a2c" />
+          <rect x="40" y="78" width="54" height="8" rx="4" fill="var(--gp-papelao)" />
+          <rect x="40" y="94" width="39" height="17" rx="5" fill="#1f9d55" />
+          <rect x="86" y="94" width="39" height="17" rx="5" fill="#2088c4" />
+        </Peca>
+        <Robo x={208}>
+          <Braco d="M-18-46-48-60" mao={[-50, -61]} />
+          <Braco d="M18-44 27-28" mao={[27, -26]} />
+        </Robo>
+      </>
+    ),
+    dir: (
+      <Peca>
+        {[
+          ["#1f9d55", "M-11 9a14 14 0 1 1 5 5l-8 2Z"],
+          ["#2088c4", "M-14 0 14-12 9 12-1 5l-4 7-1-9 12-10L-6 3Z"],
+        ].map(([cor, d], i) => (
+          <g key={cor} transform={`translate(${218 + i * 92} 0)`}>
+            <path className="gp-ferro" d="M0 74a34 34 0 0 1 68 0v86H0Z" />
+            <path d="M8 78a26 26 0 0 1 52 0v82H8Z" fill={cor} />
+            <g transform="translate(34 84)">
+              <path d={d} fill="#fff" stroke="#fff" strokeWidth={1} strokeLinejoin="round" />
+            </g>
+            <path d="M8 138h52" stroke="#1b1816" strokeOpacity=".22" strokeWidth="5" />
+          </g>
+        ))}
+      </Peca>
+    ),
+  },
   // Conta: o armario e o cracha
   "/conta": {
     esq: (
