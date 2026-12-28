@@ -17,7 +17,7 @@ export default function EntrarPage() {
       .then((r) => r.json())
       .then((d: { instalado?: boolean; usuario?: unknown }) => {
         if (!d.instalado) router.replace("/instalar");
-        else if (d.usuario) router.replace("/");
+        else if (d.usuario) window.location.replace("/");
       })
       .catch(() => {});
   }, [router]);
@@ -37,8 +37,8 @@ export default function EntrarPage() {
         setErro(d.erro || "E-mail ou senha incorretos.");
         return;
       }
-      router.push("/");
-      router.refresh();
+      // Página inteira: o Next pode ter buscado "/" antes do login e reaproveitar a resposta velha
+      window.location.assign("/");
     } finally {
       setEnviando(false);
     }

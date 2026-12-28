@@ -76,3 +76,13 @@ test("tela do painel que roda no servidor começa por exigirLogin", () => {
     assert.match(fonte, /export default async function \w+\([\s\S]*?\) \{\n  await exigirLogin\(\);\n/, arquivo);
   }
 });
+
+test("depois de entrar ou criar a conta, a próxima tela carrega a página inteira", () => {
+  for (const [arquivo, destino] of [["entrar", "/"], ["instalar", "/instalar/whatsapp"]]) {
+    const fonte = fs.readFileSync(path.join(raiz, "..", arquivo, "page.tsx"), "utf8");
+    assert.ok(fonte.includes(`window.location.assign("${destino}")`), arquivo);
+    assert.ok(fonte.includes(`if (d.usuario) window.location.replace("${destino}")`), arquivo);
+    // Pelo router só vai quem ainda não tem acesso
+    for (const [, para] of fonte.matchAll(/router\.(?:push|replace)\((.*?)\);/g)) assert.match(para, /^"\/(entrar|instalar)"$/, arquivo);
+  }
+});
