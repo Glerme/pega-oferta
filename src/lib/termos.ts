@@ -1,32 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getDb } from "./db";
+import { getDb, gravarChave, lerChave } from "./db";
 
 /** Mude quando o TERMOS.md mudar: todo mundo e convidado a aceitar de novo. */
-export const TERMOS_VERSAO = "2026-11-29";
-
-function ler(chave: string): string | undefined {
-  const row = getDb().prepare("SELECT valor FROM configuracoes WHERE chave = ?").get(chave) as
-    | { valor: string }
-    | undefined;
-  return row?.valor;
-}
-
-function gravar(chave: string, valor: string) {
-  getDb()
-    .prepare(
-      "INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"
-    )
-    .run(chave, valor);
-}
+export const TERMOS_VERSAO = "2026-12-26";
 
 export function termosAceitos(): boolean {
-  return ler("termos_versao_aceita") === TERMOS_VERSAO;
+  return lerChave("termos_versao_aceita") === TERMOS_VERSAO;
 }
 
 export function registrarAceiteTermos() {
-  gravar("termos_versao_aceita", TERMOS_VERSAO);
-  gravar("termos_aceitos_em", new Date().toISOString());
+  gravarChave("termos_versao_aceita", TERMOS_VERSAO);
+  gravarChave("termos_aceitos_em", new Date().toISOString());
 }
 
 export function lerTermosMarkdown(): string {
@@ -55,18 +40,18 @@ export function ehFonteDeTerceiro(url: string | null | undefined): boolean {
  * (e aceita os termos novos ao abrir o painel).
  */
 export function fontesTerceirosLiberadas(): boolean {
-  const valor = ler("fontes_terceiros_liberadas");
+  const valor = lerChave("fontes_terceiros_liberadas");
   if (valor !== undefined) return valor === "true";
   const jaUsava = getDb()
     .prepare(
       "SELECT 1 FROM fontes WHERE (url LIKE '%promobit.com.br%' OR url LIKE '%pechinchou.com.br%') AND ultima_coleta IS NOT NULL LIMIT 1"
     )
     .get();
-  gravar("fontes_terceiros_liberadas", jaUsava ? "true" : "false");
+  gravarChave("fontes_terceiros_liberadas", jaUsava ? "true" : "false");
   return Boolean(jaUsava);
 }
 
 export function definirFontesTerceiros(liberar: boolean) {
-  gravar("fontes_terceiros_liberadas", liberar ? "true" : "false");
-  gravar("fontes_terceiros_decidido_em", new Date().toISOString());
+  gravarChave("fontes_terceiros_liberadas", liberar ? "true" : "false");
+  gravarChave("fontes_terceiros_decidido_em", new Date().toISOString());
 }

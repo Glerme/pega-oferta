@@ -19,11 +19,12 @@ export const config = {
 
 const ROTAS_PUBLICAS: Array<{ metodos: string[]; rota: RegExp }> = [
   { metodos: ["GET", "POST"], rota: /^\/api\/auth\/?$/ },
+  { metodos: ["GET"], rota: /^\/api\/vivo\/?$/ },
   { metodos: ["POST"], rota: /^\/api\/cupons\/[^/]+\/reportar\/?$/ },
 ];
 
-/** O que qualquer pessoa abre fora da /api: vitrine, paginas e links dos grupos, entrar, instalar, termos e arquivos. */
-const TELAS_PUBLICAS = /^\/(vitrine|bio|lp|l|ir|fotos|entrar|instalar|termos|logos|icon\.svg|_next\/static|_next\/image)(\/|$)/;
+/** O que qualquer pessoa abre fora da /api: vitrine, paginas e links dos grupos, logo, entrar, instalar, termos e arquivos. */
+const TELAS_PUBLICAS = /^\/(vitrine|bio|lp|l|ir|fotos|logo|entrar|instalar|termos|logos|icon\.svg|_next\/static|_next\/image)(\/|$)/;
 
 const METODOS_SEGUROS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -82,9 +83,9 @@ export function middleware(req: NextRequest) {
     return NextResponse.redirect(new URL(estaInstalado() ? "/entrar" : "/instalar", req.url));
   }
 
-  // 3. /api/v1 com token de API (extensao, n8n, IA). Token nao e enviado sozinho pelo navegador,
+  // 3. /api/v1 e /api/mcp com token de API (extensao, n8n, IA). Token nao e enviado sozinho pelo navegador,
   //    entao nao precisa da checagem de origem.
-  if (pathname.startsWith("/api/v1/") && validarTokenApi(tokenDoPedido(req.headers))) {
+  if ((pathname.startsWith("/api/v1/") || pathname === "/api/mcp") && validarTokenApi(tokenDoPedido(req.headers))) {
     return NextResponse.next();
   }
 
@@ -107,7 +108,7 @@ export function middleware(req: NextRequest) {
 
   if (usuarioPorCookie(req.cookies.get(COOKIE_NOME)?.value)) return NextResponse.next();
 
-  return erro(401, pathname.startsWith("/api/v1/")
+  return erro(401, pathname.startsWith("/api/v1/") || pathname === "/api/mcp"
     ? "Token de API invalido ou ausente. Envie Authorization: Bearer po_live_..."
     : "Faca login no painel.");
 }
