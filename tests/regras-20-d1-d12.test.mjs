@@ -180,8 +180,7 @@ test("D3 e D9: sem playwright-core/mercado-livre e sem chamadas externas ao proj
       }
     }
   }
-  caminhar(path.join(process.cwd(), "src/lib"));
-  caminhar(path.join(process.cwd(), "src/app/api"));
+  caminhar(path.join(process.cwd(), "src"));
 });
 
 test("D12 e retencao: #publi inicia legenda, @ usa marca configurada e motivoPedeNovoLink separa bloqueios de link", async () => {

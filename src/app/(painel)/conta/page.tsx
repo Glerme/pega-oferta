@@ -1,18 +1,10 @@
 "use client";
 
+import Link from "next/link";
+import { Aviso } from "@/components/ui/aviso";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PageHeader } from "@/components/ui/page-header";
-import {
-  AlertTriangle,
-  Check,
-  KeyRound,
-  LogOut,
-  RotateCcw,
-  Save,
-  Trash2,
-  UserCheck,
-} from "lucide-react";
+import { LogOut } from "lucide-react";
 
 interface Usuario {
   id: string;
@@ -25,13 +17,11 @@ interface Usuario {
 export default function ContaPage() {
   const router = useRouter();
   const [carregando, setCarregando] = useState(true);
-  const [instalado, setInstalado] = useState(false);
   const [usuario, setUsuario] = useState<Usuario | null>(null);
 
   const [nome, setNome] = useState("");
   const [operacao, setOperacao] = useState("");
   const [email, setEmail] = useState("");
-  const [senhaNovaConta, setSenhaNovaConta] = useState("");
 
   const [senhaAtual, setSenhaAtual] = useState("");
   const [novaSenha, setNovaSenha] = useState("");
@@ -50,18 +40,13 @@ export default function ContaPage() {
     try {
       const res = await fetch("/api/auth");
       const data = (await res.json()) as {
-        instalado?: boolean;
         usuario?: Usuario | null;
-        operacao?: string;
       };
-      setInstalado(Boolean(data.instalado));
       setUsuario(data.usuario || null);
       if (data.usuario) {
         setNome(data.usuario.nome);
         setOperacao(data.usuario.operacao);
         setEmail(data.usuario.email);
-      } else {
-        setOperacao(data.operacao || "Pega Oferta");
       }
     } finally {
       setCarregando(false);
@@ -77,30 +62,6 @@ export default function ContaPage() {
     setFeedback(null);
     setSalvandoPerfil(true);
     try {
-      if (!instalado && email.trim() && senhaNovaConta) {
-        const res = await fetch("/api/auth", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            acao: "instalar",
-            nome: nome.trim() || "Dono",
-            operacao: operacao.trim() || "Pega Oferta",
-            email: email.trim(),
-            senha: senhaNovaConta,
-          }),
-        });
-        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string };
-        if (!res.ok || !d.ok) {
-          setFeedback({ tipo: "erro", texto: d.erro || "Não foi possível criar sua conta local." });
-          return;
-        }
-        setSenhaNovaConta("");
-        setFeedback({ tipo: "ok", texto: "Conta local criada e vinculada ao painel." });
-        await carregar();
-        router.refresh();
-        return;
-      }
-
       const res = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -231,294 +192,122 @@ export default function ContaPage() {
     }
   }
 
+  const senha = (rotulo: string, valor: string, mudar: (v: string) => void, nova: boolean) => (
+    <label>
+      {rotulo}
+      <input type="password" value={valor} onChange={(e) => mudar(e.target.value)} minLength={nova ? 6 : undefined} required autoComplete={nova ? "new-password" : "current-password"} className="campo" />
+    </label>
+  );
+
   return (
-    <div className="space-y-6">
-      <PageHeader
-        sobrelinha="Conta"
-        titulo="Sua conta local"
-        subtitulo="Edite o nome da operação, troque sua senha de acesso ou recomece a configuração quando precisar."
-        acoes={
-          usuario ? (
-            <button
-              type="button"
-              onClick={sair}
-              disabled={executandoAcao === "sair"}
-              className="btn-secundario"
-            >
-              <LogOut className="h-4 w-4" />
-              Sair da conta
+    <>
+      <Aviso texto={feedback?.texto ?? null} ok={feedback?.tipo === "ok"} aoFechar={() => setFeedback(null)} />
+      <div className="tela ct">
+        {!carregando && (
+          <>
+            <div className="ct-dupla">
+              <section>
+                <h2>Seus dados</h2>
+          <form onSubmit={salvarPerfil} className="formu">
+            <label>
+              Nome do canal
+              <input value={operacao} onChange={(e) => setOperacao(e.target.value)} placeholder="Achados do Dia" required className="campo" />
+            </label>
+            <label>
+              Seu nome
+              <input value={nome} onChange={(e) => setNome(e.target.value)} autoComplete="name" className="campo" />
+            </label>
+            <label>
+              E-mail para entrar
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" className="campo" />
+            </label>
+            <button type="submit" disabled={salvandoPerfil} className="fn-bot is-forte">
+              {salvandoPerfil ? "Salvando" : "Salvar"}
             </button>
-          ) : null
-        }
-      />
-
-      {feedback && (
-        <div
-          className={`flex items-center gap-2 rounded-[14px] border px-4 py-3 text-sm font-medium ${
-            feedback.tipo === "ok"
-              ? "border-verde/30 bg-verde/10 text-verde"
-              : "border-vermelho/30 bg-vermelho/10 text-vermelho"
-          }`}
-        >
-          {feedback.tipo === "ok" ? (
-            <Check className="h-4 w-4 shrink-0" />
-          ) : (
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-          )}
-          <span>{feedback.texto}</span>
-        </div>
-      )}
-
-      {carregando ? (
-        <div className="rounded-[18px] bg-superficie p-6 text-sm text-tinta-3 shadow-[var(--sombra-card)]">
-          Carregando dados da conta...
-        </div>
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
-          {/* Dados da conta / operação */}
-          <form
-            onSubmit={salvarPerfil}
-            className="space-y-4 rounded-[18px] bg-superficie p-6 shadow-[var(--sombra-card)]"
-          >
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-9 w-9 place-items-center rounded-[10px] bg-rebaixo text-tinta">
-                <UserCheck className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="font-display text-lg font-bold text-tinta">
-                  {usuario ? "Dados da conta" : "Proteger painel com login"}
-                </h2>
-                <p className="text-xs text-tinta-3">
-                  {usuario
-                    ? "Salvo localmente no SQLite da sua máquina."
-                    : "Você pulou o cadastro inicial. Pode criar um login local agora ou apenas renomear a operação."}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3 pt-1">
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-tinta-2">Nome da operação / canal</span>
-                <input
-                  value={operacao}
-                  onChange={(e) => setOperacao(e.target.value)}
-                  placeholder="Ex.: Achados do Dia"
-                  required
-                  className="w-full rounded-[12px] border border-linha bg-fundo px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-tinta-2">Seu nome</span>
-                <input
-                  value={nome}
-                  onChange={(e) => setNome(e.target.value)}
-                  placeholder="Ex.: Matheus"
-                  className="w-full rounded-[12px] border border-linha bg-fundo px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-tinta-2">E-mail de acesso</span>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="voce@exemplo.com"
-                  className="w-full rounded-[12px] border border-linha bg-fundo px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta"
-                />
-              </label>
-
-              {!instalado && (
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-tinta-2">
-                    Criar senha local (opcional, mín. 6 caracteres)
-                  </span>
-                  <input
-                    type="password"
-                    value={senhaNovaConta}
-                    onChange={(e) => setSenhaNovaConta(e.target.value)}
-                    minLength={6}
-                    placeholder="Deixe vazio se quiser só trocar o nome da operação"
-                    className="w-full rounded-[12px] border border-linha bg-fundo px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta"
-                  />
-                </label>
-              )}
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button type="submit" disabled={salvandoPerfil} className="btn-primario">
-                <Save className="h-4 w-4" />
-                {salvandoPerfil ? "Salvando..." : "Salvar alterações"}
-              </button>
-            </div>
           </form>
-
-          {/* Trocar senha */}
-          <form
-            onSubmit={trocarSenha}
-            className="space-y-4 rounded-[18px] bg-superficie p-6 shadow-[var(--sombra-card)]"
-          >
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-9 w-9 place-items-center rounded-[10px] bg-rebaixo text-tinta">
-                <KeyRound className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="font-display text-lg font-bold text-tinta">Trocar senha</h2>
-                <p className="text-xs text-tinta-3">
-                  {usuario
-                    ? "Altere a senha usada para entrar no painel."
-                    : "Crie uma conta ao lado primeiro para habilitar senha de acesso."}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3 pt-1">
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-tinta-2">Senha atual</span>
-                <input
-                  type="password"
-                  value={senhaAtual}
-                  onChange={(e) => setSenhaAtual(e.target.value)}
-                  disabled={!usuario}
-                  required
-                  className="w-full rounded-[12px] border border-linha bg-fundo px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta disabled:opacity-50"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-tinta-2">Nova senha</span>
-                <input
-                  type="password"
-                  value={novaSenha}
-                  onChange={(e) => setNovaSenha(e.target.value)}
-                  disabled={!usuario}
-                  minLength={6}
-                  required
-                  placeholder="Mínimo 6 caracteres"
-                  className="w-full rounded-[12px] border border-linha bg-fundo px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta disabled:opacity-50"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-tinta-2">Confirmar nova senha</span>
-                <input
-                  type="password"
-                  value={confirmarSenha}
-                  onChange={(e) => setConfirmarSenha(e.target.value)}
-                  disabled={!usuario}
-                  minLength={6}
-                  required
-                  className="w-full rounded-[12px] border border-linha bg-fundo px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta disabled:opacity-50"
-                />
-              </label>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                type="submit"
-                disabled={!usuario || salvandoSenha}
-                className="btn-primario disabled:opacity-50"
-              >
-                <KeyRound className="h-4 w-4" />
-                {salvandoSenha ? "Atualizando..." : "Atualizar senha"}
-              </button>
-            </div>
+              </section>
+              <section>
+                <h2>Trocar senha</h2>
+          <form onSubmit={trocarSenha} className="formu">
+            {senha("Senha de agora", senhaAtual, setSenhaAtual, false)}
+            {senha("Senha nova, com 6 letras ou mais", novaSenha, setNovaSenha, true)}
+            {senha("A nova outra vez", confirmarSenha, setConfirmarSenha, true)}
+            <button type="submit" disabled={salvandoSenha} className="fn-bot is-forte">
+              {salvandoSenha ? "Trocando" : "Trocar senha"}
+            </button>
           </form>
-        </div>
-      )}
-
-      {/* Resetar / Começar de novo */}
-      <section className="rounded-[18px] border border-linha bg-superficie p-6 shadow-[var(--sombra-card)]">
-        <div className="mb-4 flex items-center gap-2.5">
-          <span className="grid h-9 w-9 place-items-center rounded-[10px] bg-vermelho/10 text-vermelho">
-            <RotateCcw className="h-4 w-4" />
-          </span>
-          <div>
-            <h2 className="font-display text-lg font-bold text-tinta">Resetar e começar de novo</h2>
-            <p className="text-xs text-tinta-3">
-              Ações para limpar o catálogo ou recomeçar a instalação do zero.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-linha bg-fundo p-4">
-            <div>
-              <p className="text-sm font-bold text-tinta">Limpar ofertas e fila</p>
-              <p className="mt-0.5 text-xs text-tinta-3">
-                Apaga todas as ofertas coletadas e a fila de disparos. Mantém suas fontes, tags de afiliado e WhatsApp conectados.
-              </p>
+              </section>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={limparOfertas}
-                disabled={executandoAcao === "limpar"}
-                className={`btn-secundario text-xs ${
-                  confirmarLimparOfertas ? "!border-vermelho !text-vermelho" : ""
-                }`}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {confirmarLimparOfertas ? "Clique de novo para confirmar" : "Limpar ofertas e fila"}
-              </button>
-              {confirmarLimparOfertas && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmarLimparOfertas(false)}
-                  className="text-xs font-semibold text-tinta-3 hover:text-tinta"
-                >
-                  Cancelar
+            <section className="ct-fim">
+              <h2>Começar de novo</h2>
+          <div className="linhas">
+            <ul>
+              <li>
+                <span>
+                  <b>Esvaziar o funil</b>
+                  <small>Apaga as ofertas e a fila. Fontes, tags e WhatsApp ficam.</small>
+                </span>
+                <span className="linhas-fim">
+                  {confirmarLimparOfertas && (
+                    <button type="button" onClick={() => setConfirmarLimparOfertas(false)}>
+                      Cancelar
+                    </button>
+                  )}
+                  <button type="button" onClick={limparOfertas} disabled={executandoAcao === "limpar"} className="is-perigo">
+                    {confirmarLimparOfertas ? "Apagar mesmo" : "Esvaziar"}
+                  </button>
+                </span>
+              </li>
+              <li>
+                <span>
+                  <b>Refazer a instalação</b>
+                  <small>Apaga esta conta e abre a instalação para criar outra.</small>
+                </span>
+                <span className="linhas-fim">
+                  {confirmarResetConta && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmarResetConta(false);
+                        setSenhaReset("");
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                  <button type="button" onClick={resetarComecarDeNovo} disabled={executandoAcao === "resetar"} className="is-perigo">
+                    {confirmarResetConta ? "Apagar a conta" : "Refazer"}
+                  </button>
+                </span>
+                {confirmarResetConta && (
+                  <input type="password" value={senhaReset} onChange={(e) => setSenhaReset(e.target.value)} placeholder="Sua senha de agora" aria-label="Sua senha de agora" autoComplete="current-password" className="campo is-inteiro" />
+                )}
+              </li>
+            </ul>
+          </div>
+              <div className="botoes">
+                <button type="button" onClick={sair} disabled={executandoAcao === "sair"} className="fn-bot">
+                  <LogOut className="h-4 w-4" /> {usuario?.email ? `Sair de ${usuario.email}` : "Sair da conta"}
                 </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-linha bg-fundo p-4">
-            <div>
-              <p className="text-sm font-bold text-tinta">Resetar conta e começar do zero</p>
-              <p className="mt-0.5 text-xs text-tinta-3">
-                Remove o usuário atual e abre o assistente de configuração inicial para criar outra conta do zero.
-              </p>
-            </div>
-            {confirmarResetConta && (
-              <input
-                type="password"
-                value={senhaReset}
-                onChange={(e) => setSenhaReset(e.target.value)}
-                placeholder="Sua senha atual"
-                autoComplete="current-password"
-                className="w-full rounded-[12px] border border-linha bg-superficie px-3.5 py-2.5 text-sm text-tinta outline-none focus:border-tinta"
-              />
-            )}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={resetarComecarDeNovo}
-                disabled={executandoAcao === "resetar"}
-                className={`btn-secundario text-xs ${
-                  confirmarResetConta ? "!border-vermelho !bg-vermelho !text-white" : "!text-vermelho"
-                }`}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                {confirmarResetConta ? "Confirmar reset da conta" : "Começar de novo"}
-              </button>
-              {confirmarResetConta && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmarResetConta(false);
-                    setSenhaReset("");
-                  }}
-                  className="text-xs font-semibold text-tinta-3 hover:text-tinta"
-                >
-                  Cancelar
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
+              </div>
+              <div className="linhas mt-6">
+                <h3>Sobre o Pega Oferta</h3>
+                <ul>
+                  <li>
+                    <span>
+                      <b>Projeto de código aberto</b>
+                      <small>Criado por Matheus Mongarde &amp; Comunidade Pega Oferta · Licença MIT</small>
+                    </span>
+                    <span className="linhas-fim">
+                      <Link href="/termos">Termos de uso</Link>
+                    </span>
+                  </li>
+                </ul>
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+    </>
   );
 }

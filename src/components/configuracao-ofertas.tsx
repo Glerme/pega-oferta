@@ -178,13 +178,8 @@ function Formulario({ aoFechar }: { aoFechar: () => void }) {
 
 export function ConfiguracaoOfertas({ aberta, aoFechar }: { aberta: boolean; aoFechar: () => void }) {
   return (
-    <Gaveta
-      aberta={aberta}
-      aoFechar={aoFechar}
-      sobrelinha="ENVIO"
-      titulo="Configuração de ofertas"
-      subtitulo="Filtros aplicados às mensagens antes de sair para os grupos."
-    >
+    <Gaveta aberta={aberta} aoFechar={aoFechar} titulo="Configuração de ofertas">
+      <p className="mb-4 text-[13px] text-tinta-2">Filtros aplicados às mensagens antes de sair para os grupos.</p>
       <Formulario aoFechar={aoFechar} />
     </Gaveta>
   );

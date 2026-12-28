@@ -1,0 +1,72 @@
+/* Sua IA: os assuntos na lista, um aberto por vez. */
+.ia-ligar { max-width: 640px; margin: 0 auto; text-align: center; }
+.ia-opcoes { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+.ia-opcoes button, .ia-ideias button { min-height: 44px; padding: 0 18px; border-radius: 12px; background: var(--superficie); box-shadow: inset 0 0 0 1px var(--linha-forte); font-size: 15px; font-weight: 600; }
+.ia-opcoes button[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--tinta); }
+.ia-ligar form { display: grid; gap: 14px; max-width: 440px; margin: 22px auto 0; text-align: left; }
+.ia-ligar label { display: grid; gap: 7px; font-size: 15px; font-weight: 600; }
+.ia-ligar label > span { display: flex; justify-content: space-between; }
+.ia-ligar label a { color: var(--fogo); text-decoration: underline; text-underline-offset: 4px; }
+.ia-ligar form .fn-bot { justify-content: center; }
+
+.ia-falas { display: flex; flex-direction: column; gap: 14px; font-size: 16.5px; line-height: 1.55; }
+.ia-falas p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ia-falas .is-usuario { max-width: 85%; align-self: flex-end; padding: 10px 16px; border-radius: 16px; background: var(--rebaixo); }
+.ia-falas .is-pensa { color: var(--tinta-2); }
+.ia-ideias { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto 0; }
+.ia-ideias button { background: none; font-weight: 500; }
+.ia-ideias button:hover:not(:disabled) { background: var(--superficie); }
+
+.ia-resumo { margin-bottom: 18px; font-size: 16.5px; line-height: 1.55; }
+.ia-resumo p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ia-resumo time { display: block; margin-top: 6px; color: var(--tinta-2); font-size: 14px; }
+.ia-problemas li { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 16px 0; }
+.ia-problemas li + li { border-top: 1px solid var(--linha); }
+.ia-problemas .qb-porque { font-size: 16.5px; }
+.ia-problemas a, .ia-problemas button { flex: none; font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.ia-problemas a:hover, .ia-problemas button:hover { color: var(--fogo); }
+
+.qb-ia { font-size: 15.5px; line-height: 1.45; }
+.qb-ia b { font-weight: 600; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ia-falas .is-pensa { animation: ia-pensa 1.1s ease-in-out infinite alternate; }
+}
+@keyframes ia-pensa { from { opacity: 1; } to { opacity: 0.45; } }
+.ia-exemplos { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 14px 0 20px; font-size: 15.5px; }
+.ia-exemplos span { padding: 7px 13px; border-radius: 14px 14px 2px 14px; background: var(--wa-enviada); color: var(--wa-enviada-texto); }
+.ia-foi { margin-top: 14px; color: var(--ok); font-size: 15px; font-weight: 600; }
+.ia-exemplos b { flex: 1 0 100%; margin-bottom: 4px; }
+
+.ia-grupos { margin: 10px 0 16px; text-align: left; }
+.linhas .ia-grupos li { min-height: 58px; flex-wrap: nowrap; gap: 14px; padding: 6px 4px; }
+.ia-grupos b { width: 24px; flex: none; text-align: center; }
+.ia-grupos span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ia-grupos em { flex: none; color: var(--tinta-2); font-size: 15px; font-style: normal; }
+.ia-grupos em.is-cheio { color: var(--erro); font-weight: 600; }
+.ia-grupos .is-fora span { color: var(--tinta-2); }
+.ia-sobe { display: grid; width: 40px; height: 40px; flex: none; place-items: center; border-radius: 10px; }
+.ia-sobe:hover:not(:disabled) { background: var(--rebaixo); }
+.ia-sobe:disabled { opacity: 0.25; }
+@container (max-width: 520px) {
+  .linhas .ia-grupos li { display: grid; grid-template-columns: 24px minmax(0, 1fr) 40px 50px; gap: 0 12px; padding: 10px 4px; }
+  .ia-grupos b, .ia-grupos button { grid-row: 1 / span 2; }
+  .ia-grupos span { grid-area: 1 / 2; }
+  .ia-grupos em { grid-area: 2 / 2; }
+}
+
+.ia-desiste { display: block; min-height: 44px; margin: 14px auto 0; font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.ia-escrever { display: flex; flex: none; gap: 10px; padding: 14px max(16px, calc(50% - 340px)); border-top: 1px solid var(--linha); }
+.ia-escrever input { min-width: 0; height: 50px; flex: 1; padding: 0 20px; border-radius: 99px; background: var(--rebaixo); font-size: 16.5px; }
+.ia-escrever input::placeholder { color: var(--tinta-2); }
+.ia-escrever button { display: grid; width: 50px; height: 50px; flex: none; place-items: center; border-radius: 99px; background: #c2410c; color: #fff; }
+.ia-escrever button:disabled { opacity: 0.45; }
+@media (min-width: 1024px) and (max-width: 1239px) { .ia .cena-robo { left: calc(-66 * var(--u)); } }
+@media (prefers-reduced-motion: no-preference) { .ia-ideia { animation: ia-pensa 700ms ease-in-out infinite alternate; } }
+
+.cr-faz { max-width: 56ch; margin: 16px auto 4px; font-size: 16px; line-height: 1.5; text-wrap: balance; }
+.cr-oferta { display: flex; min-width: 0; align-items: center; gap: 14px; }
+.cr-oferta > span { min-width: 0; }
+.cr-oferta b { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; }
+.cr-oferta:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.cr-pct { display: flex; align-items: center; gap: 8px; font-weight: 600; }

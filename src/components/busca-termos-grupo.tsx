@@ -459,7 +459,7 @@ export function BuscaTermosGrupo({
               value={entrada}
               maxLength={LIMITES_BUSCA.tamanhoTermo}
               className="campo !h-11 min-w-0 flex-1 px-3 text-sm md:!h-10"
-              placeholder="Ex.: pikachu pelúcia"
+              placeholder="Ex.: cafeteira inox, fone bluetooth"
               onChange={(e) => {
                 setEntrada(e.target.value);
                 setAvisoTermo("");

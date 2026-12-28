@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
-import { PreviewWhatsApp } from "@/components/preview-whatsapp";
 import { extrasMensagemOferta, formatarMensagemOferta, NOMES_LOJAS } from "@/lib/mensagem-oferta";
 import { aplicarPalavrasBloqueadas } from "@/lib/filtro-oferta";
 
@@ -210,9 +209,20 @@ export function EditarOfertaModal({
 
           <div className="flex flex-col">
             <span className="mb-2 text-[11px] font-bold uppercase tracking-wider text-tinta-3">
-              Preview ao vivo no WhatsApp
+              Prévia ao vivo no WhatsApp
             </span>
-            <PreviewWhatsApp texto={texto} imagemUrl={f.imagem_url} />
+            <div className="rounded-[14px] border border-linha bg-[#ece5dd] p-3 dark:bg-[#0b141a]">
+              <div className="max-w-full rounded-[12px] bg-[#d9fdd3] p-3 text-[13px] leading-relaxed text-[#111b21] shadow-xs dark:bg-[#005c4b] dark:text-[#e9edef]">
+                {f.imagem_url && (
+                  <img
+                    src={f.imagem_url}
+                    alt=""
+                    className="mb-2 max-h-44 w-full rounded-lg bg-white object-contain"
+                  />
+                )}
+                <pre className="whitespace-pre-wrap break-words font-sans text-[13px]">{texto}</pre>
+              </div>
+            </div>
           </div>
         </div>
 

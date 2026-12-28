@@ -1,26 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PageHeader } from "@/components/ui/page-header";
-import { Gaveta } from "@/components/ui/gaveta";
-import Link from "next/link";
-import {
-  Check,
-  CheckCircle2,
-  Copy,
-  KeyRound,
-  Plug,
-  Plus,
-  QrCode,
-  RefreshCw,
-  Smartphone,
-  Terminal,
-  Trash2,
-} from "lucide-react";
+import { useAssunto } from "@/components/galpao/balcao";
+import { Chaves } from "@/components/conexoes/chaves";
+import { Folha } from "@/components/galpao/folha";
+import { Aviso } from "@/components/ui/aviso";
+import { Check, Plug, Plus, Terminal } from "lucide-react";
 
 interface Conexao {
   id: string;
-  tipo: "telegram" | "whatsapp_baileys" | "whatsapp_evolution" | "whatsapp_zapi" | "whatsapp_wuzapi" | "webhook";
+  tipo: "whatsapp_baileys" | "whatsapp_evolution" | "whatsapp_wuzapi" | "whatsapp_zapi" | "webhook";
   nome: string;
   destino: string;
   endpoint: string;
@@ -48,28 +37,17 @@ interface StatusBaileys {
   instancias?: InstanciaBaileys[];
 }
 
-interface ApiTokenItem {
-  id: string;
-  nome: string;
-  token_preview: string;
-  escopos: string;
-  ultimo_uso: string | null;
-  criado_em: string;
-}
-
 const LABELS_TIPO: Record<Conexao["tipo"], string> = {
-  telegram: "Telegram (Bot API)",
-  whatsapp_baileys: "WhatsApp QR (Baileys)",
-  whatsapp_evolution: "WhatsApp (Evolution API)",
-  whatsapp_zapi: "WhatsApp (Z-API)",
+  whatsapp_baileys: "WhatsApp por QR Code",
+  whatsapp_evolution: "WhatsApp, Evolution API",
   whatsapp_wuzapi: "WhatsApp (Wuzapi)",
-  webhook: "Webhook (n8n / Make)",
+  whatsapp_zapi: "WhatsApp, Z-API",
+  webhook: "Webhook, n8n ou Make",
 };
 
 export default function ConexoesPage() {
   const [conexoes, setConexoes] = useState<Conexao[]>([]);
-  const [gaveta, setGaveta] = useState(false);
-  const [gavetaNovoWa, setGavetaNovoWa] = useState(false);
+  const [escolhido, abrir] = useAssunto();
   const [nomeNovoWa, setNomeNovoWa] = useState("");
   const [baileys, setBaileys] = useState<StatusBaileys>({
     online: false,
@@ -78,7 +56,7 @@ export default function ConexoesPage() {
     numero: null,
     instancias: [],
   });
-  const [tipo, setTipo] = useState<Conexao["tipo"]>("telegram");
+  const [tipo, setTipo] = useState<Conexao["tipo"]>("whatsapp_evolution");
   const [nome, setNome] = useState("");
   const [destino, setDestino] = useState("");
   const [endpoint, setEndpoint] = useState("");
@@ -88,27 +66,16 @@ export default function ConexoesPage() {
   const [testandoId, setTestandoId] = useState<string | null>(null);
   const [acaoWaId, setAcaoWaId] = useState<string | null>(null);
 
-  // API Tokens para IAs / OpenBot
-  const [tokensApi, setTokensApi] = useState<ApiTokenItem[]>([]);
-  const [nomeNovoToken, setNomeNovoToken] = useState("");
-  const [criandoToken, setCriandoToken] = useState(false);
-  const [tokenRecemCriado, setTokenRecemCriado] = useState<string | null>(null);
-  const [copiado, setCopiado] = useState(false);
 
   const carregar = useCallback(async () => {
-    const [cnxRes, waRes, tokRes] = await Promise.all([
+    const [cnxRes, waRes] = await Promise.all([
       fetch("/api/conexoes"),
       fetch("/api/whatsapp/baileys").catch(() => null),
-      fetch("/api/tokens").catch(() => null),
     ]);
     const data = (await cnxRes.json()) as { conexoes: Conexao[] };
     setConexoes(data.conexoes || []);
     if (waRes && waRes.ok) {
       setBaileys((await waRes.json()) as StatusBaileys);
-    }
-    if (tokRes && tokRes.ok) {
-      const td = (await tokRes.json()) as { tokens?: ApiTokenItem[] };
-      setTokensApi(td.tokens || []);
     }
   }, []);
 
@@ -142,8 +109,8 @@ export default function ConexoesPage() {
       else
         setAviso(
           acao === "conectar"
-            ? "Gerando QR Code... aguarde 2 segundos e escaneie no WhatsApp."
-            : "Sessão desconectada."
+            ? "Gerando o QR Code."
+            : "WhatsApp desligado."
         );
       await carregar();
     } finally {
@@ -170,8 +137,7 @@ export default function ConexoesPage() {
         setAviso(data.erro);
       } else {
         setNomeNovoWa("");
-        setGavetaNovoWa(false);
-        setAviso("Novo WhatsApp criado! Escaneie o QR Code que apareceu no card abaixo.");
+        abrir("");
       }
       await carregar();
     } finally {
@@ -179,55 +145,22 @@ export default function ConexoesPage() {
     }
   }
 
-  async function gerarTokenApi(e: React.FormEvent) {
-    e.preventDefault();
-    setCriandoToken(true);
-    setTokenRecemCriado(null);
-    try {
-      const res = await fetch("/api/tokens", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome: nomeNovoToken.trim() || "OpenBot / IA" }),
-      });
-      const data = (await res.json()) as { token?: { token: string } };
-      if (data.token?.token) {
-        setTokenRecemCriado(data.token.token);
-        setNomeNovoToken("");
-        setAviso("Token criado! Copie agora — ele não será exibido por inteiro novamente.");
-        await carregar();
-      }
-    } finally {
-      setCriandoToken(false);
-    }
-  }
-
-  async function revogarToken(id: string) {
-    await fetch(`/api/tokens?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    setAviso("Token revogado.");
-    await carregar();
-  }
-
-  function copiarTexto(texto: string) {
-    navigator.clipboard.writeText(texto).catch(() => {});
-    setCopiado(true);
-    setTimeout(() => setCopiado(false), 2000);
-  }
-
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!nome.trim()) return;
-    await fetch("/api/conexoes", {
+    const res = await fetch("/api/conexoes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tipo, nome, destino, endpoint, token, instancia }),
     });
+    if (!res.ok) return setAviso(((await res.json().catch(() => ({}))) as { erro?: string }).erro || "Não consegui salvar.");
     setNome("");
     setDestino("");
     setEndpoint("");
     setToken("");
     setInstancia("");
-    setGaveta(false);
-    setAviso("Conexão salva.");
+    abrir("");
+    setAviso("Salvo. Ele já aparece em Grupos e canais.");
     await carregar();
   }
 
@@ -250,6 +183,7 @@ export default function ConexoesPage() {
 
   async function remover(id: string) {
     await fetch(`/api/conexoes?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    abrir("");
     await carregar();
   }
 
@@ -266,510 +200,189 @@ export default function ConexoesPage() {
           },
         ];
 
-  const totalWaConectados = instanciasWa.filter((i) => i.estado === "conectado").length;
+  const comoEsta = (i: InstanciaBaileys) =>
+    i.estado === "conectado" ? i.numero || "Ligado" : !baileys.online ? "O serviço do WhatsApp está parado" : i.estado === "reconectando" ? "Voltando sozinho" : i.qr ? "Esperando ler o QR Code" : "Desligado";
+  const canal = conexoes.find((c) => c.id === escolhido);
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        sobrelinha="AJUSTES · CANAIS & API"
-        titulo="Conexões & API."
-        subtitulo="Conecte quantos WhatsApps quiser por QR Code, gerencie Telegram/Webhooks e gere tokens para conectar OpenBot ou outras IAs."
-        acoes={
-          <>
-            <button
-              type="button"
-              onClick={() => setGavetaNovoWa(true)}
-              className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-linha-forte bg-superficie px-4 text-sm font-semibold text-tinta transition hover:bg-rebaixo"
-            >
-              <QrCode className="h-4 w-4" />
-              <span>+ Outro WhatsApp (QR)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setGaveta(true)}
-              className="btn-primario"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Adicionar canal</span>
-            </button>
-          </>
-        }
-      />
-
-      {aviso && (
-        <div className="flex items-center gap-2 rounded-[12px] border border-ok/30 bg-ok-suave px-4 py-3 text-sm font-medium text-ok">
-          <Check className="h-4 w-4 shrink-0" />
-          <span>{aviso}</span>
-        </div>
-      )}
-
-      {/* MULTI-WHATSAPP BAILEYS (QR CODE) */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="display text-base font-extrabold text-tinta">
-              WhatsApps conectados por QR Code ({totalWaConectados}/{instanciasWa.length})
-            </h2>
-            <p className="text-xs text-tinta-3">
-              Você pode conectar múltiplos números (ex.: um para espelhar e outro só para disparar) e escolher qual número cuida de cada grupo na Esteira.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={carregar}
-            className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-linha-forte bg-superficie px-3 text-xs font-semibold text-tinta hover:bg-rebaixo"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Atualizar</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {instanciasWa.map((inst, idx) => {
-            const conectado = inst.estado === "conectado";
-            const ocupado = acaoWaId === inst.id;
+    <>
+      <Aviso texto={aviso} aoFechar={() => setAviso(null)} />
+      <div className="tela cx">
+        <ul className="cx-celulares">
+          {instanciasWa.map((i) => {
+            const ligado = i.estado === "conectado";
             return (
-              <article
-                key={inst.id}
-                className={
-                  idx === 0
-                    ? "hero-pega p-6 text-white"
-                    : "caixa flex flex-col justify-between p-6"
-                }
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={
-                          idx === 0
-                            ? "inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-white"
-                            : "selo"
-                        }
-                      >
-                        <Smartphone className="h-3 w-3" />
-                        <span>{inst.nome}</span>
-                      </span>
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          idx === 0
-                            ? "bg-white text-[#181614]"
-                            : conectado
-                            ? "bg-ok-suave text-ok"
-                            : "bg-rebaixo text-tinta-2"
-                        }`}
-                      >
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            conectado ? "bg-[#15803d]" : "bg-[#b45309]"
-                          }`}
-                        />
-                        {conectado
-                          ? "Conectado ao vivo"
-                          : baileys.online
-                          ? inst.estado
-                          : "Serviço local parado"}
-                      </span>
-                    </div>
-
-                    <h3
-                      className={`display mt-3 text-xl font-extrabold ${
-                        idx === 0 ? "text-white" : "text-tinta"
-                      }`}
-                    >
-                      {conectado
-                        ? `Ativo (${inst.numero || "pareado"})`
-                        : "Aguardando conexão por QR"}
-                    </h3>
-                    <p
-                      className={`mt-1 text-xs ${
-                        idx === 0 ? "text-white/80" : "text-tinta-3"
-                      }`}
-                    >
-                      ID: <code className="font-mono">{inst.id}</code>
-                      {typeof inst.grupos_count === "number" && conectado
-                        ? ` · ${inst.grupos_count} grupo(s) em cache`
-                        : ""}
-                    </p>
-                    {inst.ultima_queda && (
-                      <p className={`mt-0.5 text-[11px] ${idx === 0 ? "text-white/70" : "text-tinta-3"}`}>
-                        {`Última queda: ${inst.ultima_queda}${inst.estado === "reconectando" ? " · voltando sozinho" : ""}`}
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={ocupado}
-                    onClick={() => acaoBaileys(conectado ? "desconectar" : "conectar", inst.id)}
-                    className={
-                      idx === 0
-                        ? "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] bg-white px-4 text-xs font-bold text-[#181614] hover:bg-white/90 disabled:opacity-60"
-                        : "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
-                    }
-                  >
-                    <QrCode className="h-3.5 w-3.5" />
-                    <span>
-                      {conectado
-                        ? "Desconectar"
-                        : ocupado
-                        ? "Gerando..."
-                        : "Gerar QR Code"}
-                    </span>
-                  </button>
+              <li key={i.id}>
+                <div className={`cx-celular ${ligado ? "is-ligado" : ""}`}>
+                  {ligado ? (
+                    <>
+                      <i>
+                        <Check className="h-9 w-9" strokeWidth={3} />
+                      </i>
+                      <strong className="num">{i.numero || "Ligado"}</strong>
+                      {typeof i.grupos_count === "number" && <span className="num">{i.grupos_count === 1 ? "1 grupo" : `${i.grupos_count} grupos`}</span>}
+                    </>
+                  ) : i.qr ? (
+                    <>
+                      <img src={i.qr} alt={`QR Code de ${i.nome}`} />
+                      <span>No seu celular: Aparelhos conectados, Conectar um aparelho.</span>
+                    </>
+                  ) : (
+                    <>
+                      <strong>{comoEsta(i)}</strong>
+                      {i.ultima_queda && <span className="num">{`Última queda: ${i.ultima_queda}`}</span>}
+                    </>
+                  )}
                 </div>
-
-                {inst.qr && (
-                  <div className="mt-4 flex flex-col items-center gap-4 rounded-[14px] border border-linha bg-white p-4 text-[#181614] sm:flex-row">
-                    <img
-                      src={inst.qr}
-                      alt={`QR Code ${inst.nome}`}
-                      className="h-40 w-40 rounded-lg border border-linha bg-white p-1.5"
-                    />
-                    <div>
-                      <p className="font-display text-sm font-bold">Escaneie no WhatsApp</p>
-                      <p className="mt-1 text-xs text-[#57524b]">
-                        Abra o WhatsApp → Aparelhos conectados → Conectar um aparelho.
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </article>
+                <h2>{i.nome}</h2>
+                <button type="button" disabled={acaoWaId === i.id} onClick={() => acaoBaileys(ligado ? "desconectar" : "conectar", i.id)} className={`fn-bot ${ligado ? "is-perigo" : "is-forte"}`}>
+                  {ligado ? "Desconectar" : acaoWaId === i.id ? "Gerando" : "Ligar por QR Code"}
+                </button>
+              </li>
             );
           })}
-        </div>
-      </section>
+          <li>
+            <button type="button" className="cx-celular is-novo" onClick={() => abrir("novo-whatsapp")}>
+              <Plus className="h-10 w-10" />
+              <strong>Outro WhatsApp</strong>
+            </button>
+          </li>
+        </ul>
 
-      {/* OUTRAS REDES: pagina propria */}
-      <Link
-        href="/redes"
-        className="caixa flex items-center justify-between gap-4 p-5 transition hover:bg-rebaixo"
-      >
-        <span>
-          <span className="display block text-base font-extrabold text-tinta">Instagram, X, Threads e outras redes</span>
-          <span className="text-xs text-tinta-3">Agora têm página própria: Outras Redes, no menu.</span>
-        </span>
-        <span className="shrink-0 text-sm font-semibold text-tinta">Abrir →</span>
-      </Link>
-
-      {/* API & TOKENS PARA IAS, OPENBOT, N8N E MAKE */}
-      <section className="caixa p-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-fogo" />
-              <h2 className="display text-base font-extrabold text-tinta">
-                API do Sistema &amp; Tokens (OpenBot, IAs, n8n, Make)
-              </h2>
-            </div>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-tinta-3">
-              Gere um token Bearer para conectar o OpenBot, agentes de IA, n8n ou Make diretamente ao seu Pega Oferta — para consultar ofertas, criar ofertas/cupons e disparar nos grupos por API.
-            </p>
+        <section>
+          <h2>Por fora do QR Code</h2>
+          <div className="cx-canais">
+            {conexoes.map((c) => (
+              <button key={c.id} type="button" onClick={() => abrir(c.id)} className="fn-bot">
+                <Plug className="h-4 w-4" /> {c.nome}
+                {c.ultimo_status === "erro" && <span className="text-erro">falhou</span>}
+              </button>
+            ))}
+            <button type="button" onClick={() => abrir("novo-canal")} className="fn-bot">
+              <Plus className="h-4 w-4" /> Evolution, Z-API, Wuzapi ou webhook
+            </button>
+            <button type="button" onClick={() => abrir("api")} className="fn-bot">
+              <Terminal className="h-4 w-4" /> Claude, ChatGPT, Grok e API
+            </button>
           </div>
-        </div>
+        </section>
+      </div>
 
-        <form onSubmit={gerarTokenApi} className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-          <input
-            value={nomeNovoToken}
-            onChange={(e) => setNomeNovoToken(e.target.value)}
-            placeholder="Nome do token (ex.: OpenBot, Claude, n8n Produção)"
-            className="campo flex-1 text-sm"
-          />
-          <button
-            type="submit"
-            disabled={criandoToken}
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{criandoToken ? "Gerando..." : "Gerar token de API"}</span>
-          </button>
-        </form>
-
-        {tokenRecemCriado && (
-          <div className="mt-4 rounded-[12px] border border-ok/35 bg-ok-suave p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ok">
-                Token gerado — copie e guarde agora:
-              </span>
-              <button
-                type="button"
-                onClick={() => copiarTexto(tokenRecemCriado)}
-                className="inline-flex items-center gap-1.5 rounded-[8px] bg-ok px-3 py-1 text-xs font-semibold text-white"
-              >
-                {copiado ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiado ? "Copiado!" : "Copiar token"}</span>
+      {canal && (
+        <Folha titulo={canal.nome} fechar={() => abrir("")}>
+          <div className="linhas">
+            <ul>
+              {(
+                [
+                  ["Tipo", LABELS_TIPO[canal.tipo]],
+                  ["Destino", canal.destino],
+                  ["Endereço", canal.endpoint],
+                  ["Último teste", canal.ultimo_status],
+                ] as const
+              ).map(([nomeLinha, valor]) =>
+                valor ? (
+                  <li key={nomeLinha}>
+                    <span>{nomeLinha}</span>
+                    <b className={`min-w-0 [overflow-wrap:anywhere] ${valor === "erro" ? "is-perigo" : ""}`}>{valor}</b>
+                  </li>
+                ) : null
+              )}
+            </ul>
+            <div className="botoes">
+              <button type="button" onClick={() => testar(canal.id)} disabled={testandoId === canal.id} className="fn-bot is-forte">
+                {testandoId === canal.id ? "Testando" : "Testar"}
+              </button>
+              <button type="button" onClick={() => remover(canal.id)} className="fn-bot is-perigo">
+                Tirar
               </button>
             </div>
-            <p className="mt-2 break-all rounded-[8px] bg-white/85 px-3 py-2 font-mono text-xs text-[#181614]">
-              {tokenRecemCriado}
-            </p>
           </div>
-        )}
-
-        {tokensApi.length > 0 && (
-          <div className="mt-4 divide-y divide-linha rounded-[12px] border border-linha bg-fundo/50">
-            {tokensApi.map((t) => (
-              <div
-                key={t.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-              >
-                <div>
-                  <p className="font-semibold text-tinta">{t.nome}</p>
-                  <p className="mt-0.5 font-mono text-[11px] text-tinta-3">
-                    {t.token_preview} · escopos: {t.escopos}
-                    {t.ultimo_uso ? ` · último uso: ${new Date(t.ultimo_uso).toLocaleString("pt-BR")}` : " · nunca usado"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => revogarToken(t.id)}
-                  className="inline-flex items-center gap-1 rounded-[8px] border border-linha-forte bg-superficie px-2.5 py-1 text-xs font-semibold text-tinta-2 hover:border-erro hover:text-erro"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Revogar</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <details className="mt-4 rounded-[12px] border border-linha bg-fundo/60 p-4">
-          <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-bold text-tinta">
-            <span className="inline-flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-fogo" />
-              <span>Endpoints prontos da API v1 (Bearer Token)</span>
-            </span>
-            <span className="text-tinta-3">Ver exemplos</span>
-          </summary>
-          <div className="mt-3 space-y-2.5 text-xs text-tinta-2">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="rounded-[8px] border border-linha bg-superficie p-2.5 font-mono text-[11px]">
-                <strong className="text-ok">GET</strong> /api/v1/status · Saúde e contadores
-              </div>
-              <div className="rounded-[8px] border border-linha bg-superficie p-2.5 font-mono text-[11px]">
-                <strong className="text-ok">GET</strong> /api/v1/grupos · Instâncias e grupos WA
-              </div>
-              <div className="rounded-[8px] border border-linha bg-superficie p-2.5 font-mono text-[11px]">
-                <strong className="text-fogo">POST</strong> /api/v1/ofertas · Criar/parsear oferta
-              </div>
-              <div className="rounded-[8px] border border-linha bg-superficie p-2.5 font-mono text-[11px]">
-                <strong className="text-fogo">POST</strong> /api/v1/disparar · Disparar nos grupos
-              </div>
-              <div className="rounded-[8px] border border-linha bg-superficie p-2.5 font-mono text-[11px]">
-                <strong className="text-ok">GET/POST</strong> /api/v1/cupons · Listar ou salvar cupom
-              </div>
-            </div>
-            <pre className="overflow-x-auto rounded-[10px] bg-rebaixo p-3.5 font-mono text-[11px] leading-relaxed text-tinta">
-{`curl -X POST http://localhost:3000/api/v1/ofertas \\
-  -H "Authorization: Bearer SEU_TOKEN_PO_LIVE" \\
+        </Folha>
+      )}
+      {escolhido === "novo-whatsapp" && (
+        <Folha titulo="Outro WhatsApp" fechar={() => abrir("")}>
+          <form onSubmit={criarNovoWhatsapp} className="formu">
+            <label>
+              Nome deste WhatsApp
+              <input required value={nomeNovoWa} onChange={(e) => setNomeNovoWa(e.target.value)} placeholder="WhatsApp das ofertas" className="campo" />
+            </label>
+            <button type="submit" disabled={acaoWaId === "nova"} className="fn-bot is-forte">
+              {acaoWaId === "nova" ? "Criando" : "Gerar QR Code"}
+            </button>
+          </form>
+        </Folha>
+      )}
+      {escolhido === "novo-canal" && (
+        <Folha titulo="Outra ligação" fechar={() => abrir("")}>
+          <form onSubmit={salvar} className="formu">
+            <label>
+              Tipo
+              <select value={tipo} onChange={(e) => setTipo(e.target.value as Conexao["tipo"])} className="campo">
+                {(["whatsapp_evolution", "whatsapp_wuzapi", "whatsapp_zapi", "webhook"] as const).map((t) => (
+                  <option key={t} value={t}>
+                    {LABELS_TIPO[t]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Nome
+              <input required value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Grupo das ofertas" className="campo" />
+            </label>
+            <label>
+              Grupo ou número
+              <input required value={destino} onChange={(e) => setDestino(e.target.value)} placeholder={tipo === "whatsapp_wuzapi" ? "1203630...@g.us ou 5511900000000" : "1203630...@g.us"} className="campo" />
+            </label>
+            <label>
+              Endereço do servidor
+              <input type="url" required value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder={tipo === "whatsapp_wuzapi" ? "https://wuzapi.exemplo.com" : "https://sua-evolution.com"} className="campo" />
+            </label>
+            {tipo === "whatsapp_evolution" && (
+              <label>
+                Instância
+                <input required value={instancia} onChange={(e) => setInstancia(e.target.value)} placeholder="ofertas-01" className="campo" />
+              </label>
+            )}
+            <label>
+              {tipo === "whatsapp_wuzapi" ? "Token do usuário (Wuzapi)" : "Chave de acesso"}
+              <input type="password" required={tipo === "whatsapp_wuzapi"} value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" className="campo" />
+            </label>
+            <button type="submit" className="fn-bot is-forte">
+              Salvar
+            </button>
+          </form>
+        </Folha>
+      )}
+      {escolhido === "api" && (
+        <Folha titulo="Ligar outros programas" fechar={() => abrir("")}>
+          <Chaves />
+          <div className="linhas">
+            <h3>Endereços</h3>
+            <ul className="enderecos">
+              {(
+                [
+                  ["GET", "/api/v1/status", "Como está o painel"],
+                  ["GET", "/api/v1/grupos", "Números e grupos"],
+                  ["POST", "/api/v1/ofertas", "Criar oferta"],
+                  ["POST", "/api/v1/disparar", "Mandar nos grupos"],
+                  ["GET e POST", "/api/v1/cupons", "Ver ou salvar cupom"],
+                ] as const
+              ).map(([metodo, caminho, faz]) => (
+                <li key={caminho}>
+                  <span>{faz}</span>
+                  <code>{`${metodo} ${caminho}`}</code>
+                </li>
+              ))}
+            </ul>
+            <pre className="codigo">
+              {`curl -X POST http://localhost:3000/api/v1/ofertas \\
+  -H "Authorization: Bearer SUA_CHAVE" \\
   -H "Content-Type: application/json" \\
   -d '{"texto": "SSD 1TB R$ 349 https://www.amazon.com.br/dp/B0BBWH1R8H", "disparar": true}'`}
             </pre>
           </div>
-        </details>
-      </section>
-
-      {/* OUTROS CANAIS CONECTADOS */}
-      <section className="caixa divide-y divide-linha overflow-hidden">
-        <div className="px-6 py-4">
-          <h2 className="display text-base font-extrabold text-tinta">
-            Outros canais conectados ({conexoes.length})
-          </h2>
-        </div>
-
-        {conexoes.map((c) => (
-          <div
-            key={c.id}
-            className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="selo selo-info">
-                  <Plug className="h-3 w-3" />
-                  {LABELS_TIPO[c.tipo]}
-                </span>
-                <span
-                  className={`selo ${
-                    c.ultimo_status === "conectada"
-                      ? "selo-ok"
-                      : c.ultimo_status === "erro"
-                      ? "selo-erro"
-                      : "selo-alerta"
-                  }`}
-                >
-                  {c.ultimo_status}
-                </span>
-              </div>
-              <p className="mt-1.5 font-semibold text-tinta">{c.nome}</p>
-              <p className="truncate font-mono text-xs text-tinta-3">
-                Destino: {c.destino || "—"} {c.endpoint ? `· ${c.endpoint}` : ""}
-              </p>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => testar(c.id)}
-                disabled={testandoId === c.id}
-                className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-linha-forte px-3 text-xs font-semibold text-tinta hover:border-fogo"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5 text-fogo" />
-                <span>{testandoId === c.id ? "Testando..." : "Testar"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => remover(c.id)}
-                aria-label="Remover conexão"
-                className="grid h-9 w-9 place-items-center rounded-[9px] border border-linha-forte text-tinta-3 hover:border-erro hover:text-erro"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        ))}
-      </section>
-
-      {/* GAVETA: CONECTAR NOVO WHATSAPP BAILEYS */}
-      <Gaveta
-        aberta={gavetaNovoWa}
-        aoFechar={() => setGavetaNovoWa(false)}
-        sobrelinha="MULTI-WHATSAPP"
-        titulo="Conectar outro WhatsApp (QR)"
-        subtitulo="Cada WhatsApp tem sua própria sessão e QR Code. Depois você escolhe qual número dispara em cada grupo."
-      >
-        <form onSubmit={criarNovoWhatsapp} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-              Nome deste WhatsApp
-            </label>
-            <input
-              type="text"
-              required
-              value={nomeNovoWa}
-              onChange={(e) => setNomeNovoWa(e.target.value)}
-              placeholder="Ex.: WhatsApp Disparos 02, Chip Tech..."
-              className="campo"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={acaoWaId === "nova"}
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
-          >
-            <QrCode className="h-4 w-4" />
-            <span>{acaoWaId === "nova" ? "Criando..." : "Criar e gerar QR Code"}</span>
-          </button>
-        </form>
-      </Gaveta>
-
-      {/* GAVETA: ADICIONAR OUTRO CANAL */}
-      <Gaveta
-        aberta={gaveta}
-        aoFechar={() => setGaveta(false)}
-        sobrelinha="CONEXÕES"
-        titulo="Adicionar canal de envio"
-        subtitulo="Telegram Bot API, Evolution API, Z-API ou Webhook."
-      >
-        <form onSubmit={salvar} className="space-y-3.5">
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-              Canal
-            </label>
-            <select
-              value={tipo}
-              onChange={(e) => setTipo(e.target.value as Conexao["tipo"])}
-              className="campo"
-            >
-              <option value="telegram">Telegram (Bot API oficial)</option>
-              <option value="whatsapp_evolution">WhatsApp (Evolution API)</option>
-              <option value="whatsapp_zapi">WhatsApp (Z-API)</option>
-              <option value="whatsapp_wuzapi">WhatsApp (Wuzapi)</option>
-              <option value="webhook">Webhook genérico (n8n / Make)</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-              Nome interno
-            </label>
-            <input
-              type="text"
-              required
-              value={nome}
-              onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex.: Canal Principal Telegram"
-              className="campo"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-              {tipo === "telegram" ? "Canal ou Chat ID (@meu_canal)" : "ID do grupo (@g.us) ou número"}
-            </label>
-            <input
-              type="text"
-              required
-              value={destino}
-              onChange={(e) => setDestino(e.target.value)}
-              placeholder={tipo === "telegram" ? "@meu_canal" : "1203630...@g.us"}
-              className="campo font-mono text-sm"
-            />
-          </div>
-          {tipo !== "telegram" && (
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-                {tipo === "whatsapp_wuzapi" ? "URL do wuzapi" : "URL do servidor / Webhook"}
-              </label>
-              <input
-                type="url"
-                required
-                value={endpoint}
-                onChange={(e) => setEndpoint(e.target.value)}
-                placeholder={tipo === "whatsapp_wuzapi" ? "http://localhost:8080" : "https://sua-evolution.com"}
-                className="campo font-mono text-xs"
-              />
-            </div>
-          )}
-          {tipo === "whatsapp_evolution" && (
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-                Instância
-              </label>
-              <input
-                type="text"
-                required
-                value={instancia}
-                onChange={(e) => setInstancia(e.target.value)}
-                placeholder="ofertas-01"
-                className="campo font-mono text-sm"
-              />
-            </div>
-          )}
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-tinta-3">
-              {tipo === "whatsapp_wuzapi" ? "Token do usuário (wuzapi)" : "Token / API Key"}
-            </label>
-            <input
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="Cole o token aqui"
-              required={tipo === "whatsapp_wuzapi"}
-              className="campo font-mono text-sm"
-            />
-            {tipo === "whatsapp_wuzapi" && (
-              <p className="mt-1 text-xs text-tinta-3">
-                Token do usuário criado no wuzapi (header Token). O destino aceita número (5511999999999) ou JID de grupo (…@g.us).
-              </p>
-            )}
-          </div>
-          <button
-            type="submit"
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto hover:bg-acao-forte"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Salvar conexão</span>
-          </button>
-        </form>
-      </Gaveta>
-    </div>
+        </Folha>
+      )}
+    </>
   );
 }

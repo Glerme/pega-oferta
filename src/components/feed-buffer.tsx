@@ -95,7 +95,7 @@ export function FeedBuffer({
   }
 
   return (
-    <div className="mt-5 space-y-4 border-t border-linha pt-4">
+    <div className="mt-3 space-y-2.5 border-t border-linha pt-3">
       <span className={rotulo}>Post no feed pelo Buffer</span>
       {bloqueio && (
         <p role="alert" className="rounded-[10px] bg-erro-suave px-3 py-2 text-xs font-medium text-erro">
@@ -136,7 +136,7 @@ export function FeedBuffer({
             setMexeu(true);
             setLegenda(e.target.value);
           }}
-          rows={7}
+          rows={4}
           maxLength={2200}
           disabled={carregando}
           aria-describedby="feed-legenda-ajuda"

@@ -2,90 +2,46 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { PageHeader } from "@/components/ui/page-header";
-import { Gaveta } from "@/components/ui/gaveta";
+import type { comoEstaoAsFontes } from "@/lib/coleta";
+import { Download, Pause, Play, Plus } from "lucide-react";
+import { Folha } from "@/components/galpao/folha";
+import { Aviso } from "@/components/ui/aviso";
+import { Chave } from "@/components/ui/chave";
+import { ehCanalDoZap } from "@/lib/canais";
 import { FONTES_GERAIS, NICHOS } from "@/lib/nichos";
-import { canalTelegramDaFonte } from "@/lib/telegram-publico";
-
-const COR_NICHO: Record<string, string> = {
-  tech: "#1E293B", celulares: "#0284C7", games: "#4F46E5", casa: "#B45309", beleza: "#DB2777",
-  moda: "#7C3AED", fitness: "#15803D", bebes: "#0EA5E9", pet: "#A16207", mercado: "#DC2626",
-  ferramentas: "#475569", auto: "#334155", livros: "#9333EA", viagem: "#0F766E",
-};
 
 interface FonteCatalogo {
-  sigla: string;
-  cor: string;
   nome: string;
   url: string;
-  categoria: string;
   nicho: string;
-  descricao: string;
 }
 
 // Catalogo gratuito BR: mesma lista de nichos que o sistema usa para classificar e postar
 const FONTES_GRATUITAS_BR: FonteCatalogo[] = [
   {
-    sigla: "PB",
-    cor: "#007AFF",
     nome: "Promobit · Ofertas do Dia",
     url: "https://www.promobit.com.br/",
-    categoria: "Ofertas gerais",
     nicho: "geral",
-    descricao: "Ofertas quentes do dia com foto, preço antigo e desconto. Entra só o que tem link oficial da loja, com a sua tag.",
   },
   {
-    sigla: "%",
-    cor: "#B45309",
     nome: "Promobit · Central de Cupons",
     url: "https://www.promobit.com.br/cupons/",
-    categoria: "Radar de Cupons",
     nicho: "geral",
-    descricao: "Alimenta o Radar de Cupons com códigos ativos do dia prontos pra gerar arte com a logo oficial.",
   },
   ...FONTES_GERAIS.map((f) => ({
-    sigla: "PC",
-    cor: "#E11D48",
     nome: f.nome,
     url: f.url,
-    categoria: "Ofertas gerais",
     nicho: "geral",
-    descricao: "Ofertas de todos os nichos com link direto da loja (Amazon, Shopee, AliExpress), trocado pela sua tag.",
   })),
   ...NICHOS.flatMap((n) =>
     n.fontes.map((f) => ({
-      sigla: n.nome.slice(0, 2).toUpperCase(),
-      cor: COR_NICHO[n.id] || "#334155",
       nome: f.nome,
       url: f.url,
-      categoria: n.nome,
       nicho: n.id,
-      descricao: `Ofertas de ${f.nome.replace("Promobit · ", "")} com link oficial da loja e a sua tag de afiliado.`,
     }))
   ),
 ];
 const URLS_CATALOGO = new Set(FONTES_GRATUITAS_BR.map((f) => f.url.toLowerCase()));
-import {
-  Check,
-  Chrome,
-  Download,
-  ExternalLink,
-  KeyRound,
-  Pause,
-  Play,
-  Plus,
-  Radio,
-  Rss,
-  Search,
-  Send,
-  Shield,
-  SlidersHorizontal,
-  Sparkles,
-  TrendingDown,
-  Users,
-  Tag,
-  Trash2,
-} from "lucide-react";
 
 interface Fonte {
   id: string;
@@ -105,58 +61,34 @@ interface GrupoWa {
   souAdmin?: boolean;
 }
 
-function IlustracaoRato() {
-  return (
-    <svg viewBox="0 0 96 96" className="h-20 w-20 shrink-0" fill="none" aria-hidden="true">
-      <circle cx="28" cy="28" r="14" fill="#F06526" opacity="0.22" />
-      <circle cx="28" cy="28" r="9" fill="#F06526" />
-      <circle cx="68" cy="28" r="14" fill="#F06526" opacity="0.22" />
-      <circle cx="68" cy="28" r="9" fill="#F06526" />
-      <path d="M22 48C22 33 34 24 48 24C62 24 74 33 74 48C74 64 60 76 48 76C36 76 22 64 22 48Z" fill="#181B22" />
-      <circle cx="38" cy="47" r="4.5" fill="#FFFFFF" />
-      <circle cx="58" cy="47" r="4.5" fill="#FFFFFF" />
-      <circle cx="39" cy="47" r="2" fill="#111318" />
-      <circle cx="59" cy="47" r="2" fill="#111318" />
-      <ellipse cx="48" cy="61" rx="6" ry="4.5" fill="#F06526" />
-      <path d="M16 56L32 58M15 63L32 62M80 56L64 58M81 63L64 62" stroke="#9CA3AF" strokeWidth="2.5" strokeLinecap="round" />
-    </svg>
-  );
-}
+type Paradas = ReturnType<typeof comoEstaoAsFontes>;
 
-function IlustracaoGuerreiro() {
-  return (
-    <svg viewBox="0 0 96 96" className="h-20 w-20 shrink-0" fill="none" aria-hidden="true">
-      <path d="M48 12L78 24V48C78 66 64 79 48 85C32 79 18 66 18 48V24L48 12Z" fill="#16A34A" opacity="0.16" stroke="#16A34A" strokeWidth="3.5" />
-      <path d="M36 42C36 33 41 28 48 28C55 28 60 33 60 42V55L48 63L36 55V42Z" fill="#181B22" />
-      <path d="M48 20V34" stroke="#16A34A" strokeWidth="4" strokeLinecap="round" />
-      <path d="M39 45H57" stroke="#FFFFFF" strokeWidth="4" strokeLinecap="round" />
-      <path d="M48 45V56" stroke="#FFFFFF" strokeWidth="3.5" strokeLinecap="round" />
-    </svg>
-  );
+/** "14:30", ou "seg., 14:30" quando nao e hoje. */
+function volta(iso: string) {
+  const d = new Date(iso);
+  if (d.getTime() <= Date.now()) return "agora";
+  const hora = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? hora : `${d.toLocaleDateString("pt-BR", { weekday: "short" })}, ${hora}`;
 }
 
 export default function FontesPage() {
-  const [modoOperacao, setModoOperacao] = useState<"rataria" | "oficial">("rataria");
   const [fontes, setFontes] = useState<Fonte[]>([]);
+  const [paradas, setParadas] = useState<Paradas>({ sites: [], fontes: {} });
+  const [buscaMin, setBuscaMin] = useState(0);
+  const [buscaAtiva, setBuscaAtiva] = useState(true);
   const [waEstado, setWaEstado] = useState<string>("desconectado");
-  const [waNumero, setWaNumero] = useState<string | null>(null);
   const [grupos, setGrupos] = useState<GrupoWa[]>([]);
   const [espelhados, setEspelhados] = useState<string[]>([]);
   const [buscaGrupo, setBuscaGrupo] = useState("");
   const [salvandoEspelho, setSalvandoEspelho] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
 
-  // Gavetas
-  const [gavetaGrupos, setGavetaGrupos] = useState(false);
-  const [gavetaAwin, setGavetaAwin] = useState(false);
-  const [gavetaRss, setGavetaRss] = useState(false);
-  const [gavetaExtensao, setGavetaExtensao] = useState(false);
-  const [abaBiblioteca, setAbaBiblioteca] = useState<"gratuitas" | "apis" | "ferramentas">("gratuitas");
+  const [folha, setFolha] = useState<"" | "nova" | "awin" | "navegando">("");
   const [ativandoLote, setAtivandoLote] = useState(false);
   const [terceirosLiberadas, setTerceirosLiberadas] = useState<boolean | null>(null);
   const [cienteTerceiros, setCienteTerceiros] = useState(false);
   const [salvandoTerceiros, setSalvandoTerceiros] = useState(false);
-  const [fonteOcupada, setFonteOcupada] = useState<string | null>(null);
+  const [mexendo, setMexendo] = useState("");
   const [nichoCatalogo, setNichoCatalogo] = useState<string>("todos");
 
   // Config Awin direto na interface (zero .env!)
@@ -170,76 +102,11 @@ export default function FontesPage() {
   const [rssUrl, setRssUrl] = useState("");
 
   const APIS_OFICIAIS = [
-    {
-      id: "awin",
-      nome: "Awin Promotions API",
-      logo: "/logos/magalu.png",
-      lojas: "Magalu, KaBuM, Nike, Netshoes, Casas Bahia",
-      status: awinConectada ? "Conectada" : "Configura aqui",
-      conectada: awinConectada,
-      endpoint: "https://api.awin.com/publisher/{publisherId}/promotions",
-      docUrl: "https://wiki.awin.com/index.php/API_get_promotions",
-      docLabel: "Documentação Awin API",
-      descricao:
-        "Puxa cupons e promoções oficiais direto da Awin com OAuth2 Bearer Token. Salva direto no painel sem editar .env.",
-      acao: "awin" as const,
-    },
-    {
-      id: "shopee",
-      nome: "Shopee Affiliate Open API",
-      logo: "/logos/shopee.svg",
-      lojas: "Shopee Brasil (Ofertas + Comissões Extra)",
-      status: "Documentação oficial",
-      conectada: false,
-      endpoint: "https://open-api.affiliate.shopee.com.br/graphql",
-      docUrl: "https://affiliate.shopee.com.br/",
-      docLabel: "Portal Shopee Open API",
-      descricao:
-        "GraphQL oficial (productOfferV2 e shopeeOfferV2) com AppID e Secret. Libere em Shopee Afiliados → Open API.",
-      acao: "link" as const,
-    },
-    {
-      id: "amazon",
-      nome: "Amazon PA-API 5.0 (Associados)",
-      logo: "/logos/amazon.svg",
-      lojas: "Amazon Brasil (Preços, Ofertas e ASINs)",
-      status: "Documentação oficial",
-      conectada: false,
-      endpoint: "https://webservices.amazon.com.br/paapi5/searchitems",
-      docUrl: "https://webservices.amazon.com/paapi5/documentation/",
-      docLabel: "Documentação PA-API 5.0",
-      descricao:
-        "API oficial da Amazon para buscar ofertas, preços em tempo real e imagens após completar 3 vendas qualificadas.",
-      acao: "link" as const,
-    },
-    {
-      id: "mercadolivre",
-      nome: "Mercado Livre Afiliados & API",
-      logo: "/logos/mercadolivre-oficial.png",
-      lojas: "Mercado Livre Brasil (Busca & Catálogo)",
-      status: "Documentação oficial",
-      conectada: false,
-      endpoint: "https://api.mercadolibre.com/sites/MLB/search",
-      docUrl: "https://developers.mercadolivre.com.br/pt_br/api-docs-pt-br",
-      docLabel: "Docs Mercado Livre Developers",
-      descricao:
-        "Consulte catálogo e ofertas do MLB combinando com sua tag matt_tool da Central de Afiliados do Mercado Livre.",
-      acao: "link" as const,
-    },
-    {
-      id: "lomadee",
-      nome: "Lomadee / Rakuten Advertising",
-      logo: "/logos/aliexpress.svg",
-      lojas: "Centauro, Nike, Casas Bahia, AliExpress",
-      status: "Documentação oficial",
-      conectada: false,
-      endpoint: "https://api.lomadee.com/v3/{appToken}/offer/_all",
-      docUrl: "https://developer.lomadee.com/",
-      docLabel: "Docs Lomadee API",
-      descricao:
-        "Redes de afiliados consolidadas no Brasil com endpoints oficiais de ofertas e cupons prontos para integração.",
-      acao: "link" as const,
-    },
+    { id: "awin", nome: "Awin", logo: "/logos/magalu.png", lojas: "Magalu, KaBuM, Nike, Casas Bahia", docUrl: "https://wiki.awin.com/index.php/API_get_promotions" },
+    { id: "shopee", nome: "Shopee", logo: "/logos/shopee.svg", lojas: "Ofertas e comissão extra", docUrl: "https://affiliate.shopee.com.br/" },
+    { id: "amazon", nome: "Amazon", logo: "/logos/amazon.svg", lojas: "Libera depois de 3 vendas", docUrl: "https://webservices.amazon.com/paapi5/documentation/" },
+    { id: "mercadolivre", nome: "Mercado Livre", logo: "/logos/mercadolivre-oficial.png", lojas: "Busca e catálogo", docUrl: "https://developers.mercadolivre.com.br/pt_br/api-docs-pt-br" },
+    { id: "lomadee", nome: "Lomadee", logo: "/logos/aliexpress.svg", lojas: "Centauro, Nike, AliExpress", docUrl: "https://developer.lomadee.com/" },
   ];
 
   const carregar = useCallback(async () => {
@@ -253,8 +120,11 @@ export default function FontesPage() {
       const dt = (await resTermos.json()) as { fontes_terceiros?: boolean };
       setTerceirosLiberadas(Boolean(dt.fontes_terceiros));
     }
-    const df = (await resF.json()) as { fontes: Fonte[] };
+    const df = (await resF.json()) as { fontes: Fonte[]; paradas: Paradas; busca_min: number; auto_ativo?: boolean };
     setFontes(df.fontes || []);
+    setParadas(df.paradas);
+    setBuscaMin(df.busca_min);
+    if (typeof df.auto_ativo === "boolean") setBuscaAtiva(df.auto_ativo);
 
     if (resWa && resWa.ok) {
       const dw = (await resWa.json()) as {
@@ -264,8 +134,7 @@ export default function FontesPage() {
         grupos_espelhados?: string[];
       };
       setWaEstado(dw.estado || "desconectado");
-      setWaNumero(dw.numero || null);
-      setGrupos(dw.grupos || []);
+      setGrupos((dw.grupos || []).filter((g: GrupoWa) => !ehCanalDoZap(g.jid)));
       setEspelhados(dw.grupos_espelhados || []);
     }
 
@@ -294,7 +163,7 @@ export default function FontesPage() {
       if (res.ok) {
         setTerceirosLiberadas(Boolean(d.fontes_terceiros));
         setCienteTerceiros(false);
-        setAviso(liberar ? "Fontes de sites de terceiros ligadas." : "Fontes de sites de terceiros desligadas.");
+        setAviso(liberar ? "Sites ligados." : "Sites desligados.");
       } else {
         setAviso(d.erro || "Não foi possível salvar.");
       }
@@ -317,28 +186,68 @@ export default function FontesPage() {
       });
       const d = (await res.json().catch(() => ({}))) as { importadas_historico?: number };
       setAviso(
-        proximo.includes(jid)
-          ? `Grupo espelhado ativado${
-              d.importadas_historico ? ` (${d.importadas_historico} msg(s) recentes importadas)` : ""
-            }!`
-          : "Espelhamento removido do grupo."
+        !proximo.includes(jid)
+          ? "Parei de ler esse grupo."
+          : d.importadas_historico
+            ? `Lendo o grupo. ${d.importadas_historico} mensagens recentes já entraram.`
+            : "Lendo o grupo."
       );
     } finally {
       setSalvandoEspelho(false);
     }
   }
 
-  async function ativarFonteCatalogo(nome: string, url: string) {
-    const jaExiste = fontes.some((f) => f.url.toLowerCase() === url.toLowerCase());
-    if (!jaExiste) {
-      await fetch("/api/fontes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome, tipo: "rss", url, intervalo_min: 5 }),
-      });
+  const daUrl = (url: string) => fontes.find((f) => f.url.toLowerCase() === url.toLowerCase());
+
+  /** So quando ela falhou na ultima leitura. */
+  const erroDe = (url: string) => {
+    const f = daUrl(url);
+    const p = f && paradas.fontes[f.id];
+    return p && <span className="text-erro">{`${p.erro} Tento de novo: ${volta(p.volta_em)}.`}</span>;
+  };
+
+  async function mudarRitmo(busca_min: number) {
+    const r = await fetch("/api/fontes", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ busca_min }) });
+    if (r.ok) setBuscaMin(busca_min);
+    setAviso(r.ok ? "Salvo." : "Não consegui salvar.");
+  }
+
+  /** Liga ou desliga uma fonte. A do catalogo que ainda nao existe e criada na hora. */
+  async function alternarFonte(nome: string, url: string) {
+    const existente = daUrl(url);
+    setMexendo(url);
+    try {
+      const res = existente
+        ? await fetch(`/api/fontes/${encodeURIComponent(existente.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ativa: existente.ativa !== 1 }),
+          })
+        : await fetch("/api/fontes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ nome, tipo: "rss", url, intervalo_min: 5 }),
+          });
+      if (!res.ok) setAviso("Não foi possível mudar essa fonte.");
+      await carregar();
+    } finally {
+      setMexendo("");
     }
-    setAviso(`Fonte "${nome}" ativa! As ofertas dela chegam em Ofertas em até 20s.`);
+  }
+
+  async function removerFonte(id: string) {
+    await fetch(`/api/fontes/${encodeURIComponent(id)}`, { method: "DELETE" });
+    setAviso("Fonte removida.");
     await carregar();
+  }
+
+  function copiarFavorito() {
+    // Abre o painel (ja logado) com titulo e link prontos para revisar. Nao envia nada sozinho.
+    const codigo = `javascript:(function(){window.open('${window.location.origin}/ofertas?colar='+encodeURIComponent(document.title+'\\n'+location.href),'_blank');})();`;
+    navigator.clipboard
+      .writeText(codigo)
+      .then(() => setAviso("Copiado. Crie um favorito e cole no lugar do endereço."))
+      .catch(() => setAviso("O navegador não deixou copiar."));
   }
 
   async function ativarTodasGratuitas() {
@@ -346,8 +255,8 @@ export default function FontesPage() {
     try {
       let adicionadas = 0;
       for (const item of FONTES_GRATUITAS_BR) {
-        const jaExiste = fontes.some((f) => f.url.toLowerCase() === item.url.toLowerCase());
-        if (!jaExiste) {
+        // O servidor religa a que ja existe em vez de criar outra
+        if (daUrl(item.url)?.ativa !== 1) {
           await fetch("/api/fontes", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -358,8 +267,8 @@ export default function FontesPage() {
       }
       setAviso(
         adicionadas > 0
-          ? `${adicionadas} fonte(s) gratuita(s) ativada(s)! As ofertas chegam em Ofertas em até 20s.`
-          : "Todas as fontes gratuitas do catálogo já estão ativas."
+          ? `${adicionadas} ${adicionadas === 1 ? "fonte ligada" : "fontes ligadas"}.`
+          : "Já estavam todas ligadas."
       );
       await carregar();
     } finally {
@@ -384,7 +293,7 @@ export default function FontesPage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            nome: "Awin · Promoções & Cupons Oficiais",
+            nome: "Awin · Promoções e cupons",
             tipo: "rss",
             url,
             intervalo_min: 15,
@@ -392,8 +301,8 @@ export default function FontesPage() {
         });
       }
       setAwinConectada(true);
-      setGavetaAwin(false);
-      setAviso("Awin API conectada direto no painel — clique em Importar agora!");
+      setFolha("");
+      setAviso("Awin ligada.");
       await carregar();
     } finally {
       setSalvandoAwin(false);
@@ -417,809 +326,292 @@ export default function FontesPage() {
     });
     setRssNome("");
     setRssUrl("");
-    setGavetaRss(false);
-    setAviso("Feed adicionado à biblioteca.");
+    setFolha("");
+    setAviso("Fonte ligada.");
     await carregar();
   }
-
-  /** Pausa/ativa ou remove uma fonte; so confirma na tela se a API respondeu ok. */
-  async function mudarFonte(f: Fonte, pedido: RequestInit, sucesso: string) {
-    setFonteOcupada(f.id);
-    try {
-      const res = await fetch(`/api/fontes/${f.id}`, pedido);
-      const d = (await res.json().catch(() => ({}))) as { erro?: string };
-      setAviso(res.ok ? sucesso : d.erro || "Não foi possível salvar.");
-      if (res.ok) await carregar();
-    } catch {
-      setAviso("Sem conexão com o servidor. Tente de novo.");
-    } finally {
-      setFonteOcupada(null);
-    }
-  }
-
-  function alternarFonte(f: Fonte) {
-    return mudarFonte(
-      f,
-      { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ativa: f.ativa !== 1 }) },
-      f.ativa === 1 ? `Fonte "${f.nome}" pausada.` : `Fonte "${f.nome}" ativa de novo.`
-    );
-  }
-
-  function removerFonte(f: Fonte) {
-    if (!confirm(`Remover a fonte "${f.nome}"? As ofertas já coletadas continuam em Ofertas.`)) return;
-    return mudarFonte(f, { method: "DELETE" }, `Fonte "${f.nome}" removida.`);
-  }
-
-  // Fontes que o usuario adicionou na gaveta RSS/Site/Telegram (o catalogo tem cards proprios)
-  const fontesProprias = fontes.filter((f) => f.tipo === "rss" && !URLS_CATALOGO.has(f.url.toLowerCase()));
 
   const gruposFiltrados = grupos.filter((g) =>
     g.nome.toLowerCase().includes(buscaGrupo.trim().toLowerCase())
   );
 
+  const minhas = fontes.filter((f) => f.tipo === "rss" && !URLS_CATALOGO.has(f.url.toLowerCase()));
+  const ligadas = FONTES_GRATUITAS_BR.filter((f) => daUrl(f.url)?.ativa === 1).length;
+  const doNicho = FONTES_GRATUITAS_BR.filter((f) => nichoCatalogo === "todos" || f.nicho === nichoCatalogo);
+  const conectado = waEstado === "conectado";
+
   return (
-    <div className="space-y-6">
-      <PageHeader
-        sobrelinha="PASSO 1 · CAPTAÇÃO AUTOMÁTICA"
-        titulo="Fontes & Espelho."
-        subtitulo="Escolha como quer abastecer seus grupos: espelhando grupos no WhatsApp (Modo Rataria) ou puxando direto de sites e APIs oficiais (Modo Oficial)."
-        acoes={
-          <a
-            href="/ofertas"
-            className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-acao px-4 text-sm font-semibold text-acao-texto transition hover:bg-acao-forte"
+    <>
+      <Aviso texto={aviso} aoFechar={() => setAviso(null)} />
+      <div className="tela ft">
+        <div className="tela-topo">
+          <button type="button" onClick={() => setFolha("nova")} className="fn-bot is-forte">
+            <Plus className="h-4 w-4" /> Site, RSS ou Telegram
+          </button>
+          <button type="button" onClick={() => setFolha("navegando")} className="fn-bot">
+            Pegar navegando
+          </button>
+          {buscaMin > 0 && (
+            <select value={buscaMin} onChange={(e) => mudarRitmo(Number(e.target.value))} aria-label="De quanto em quanto tempo buscar" className="campo">
+              {[...new Set([5, 10, 15, 30, 60, 120, buscaMin])]
+                .sort((a, b) => a - b)
+                .map((m) => (
+                  <option key={m} value={m}>
+                    {m < 60 ? `Buscar a cada ${m} min` : m === 60 ? "Buscar a cada hora" : `Buscar a cada ${m / 60} horas`}
+                  </option>
+                ))}
+            </select>
+          )}
+          <button
+            type="button"
+            className={`fn-bot ${buscaAtiva ? "" : "is-seguro"}`}
+            onClick={async () => {
+              const proximo = !buscaAtiva;
+              setBuscaAtiva(proximo);
+              const res = await fetch("/api/fontes", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ auto_ativo: proximo }),
+              });
+              if (res.ok) {
+                setAviso(
+                  proximo
+                    ? "Busca automática ligada."
+                    : "Busca automática pausada: nenhuma fonte ou termo está sendo consultado. O envio automático dos grupos continua funcionando."
+                );
+              }
+            }}
           >
-            <Tag className="h-4 w-4" />
-            <span>Ver ofertas</span>
-          </a>
-        }
-      />
-
-      {/* Regiao viva sempre montada: o leitor de tela anuncia cada aviso novo */}
-      <p role="status" className="sr-only">{aviso}</p>
-      {aviso && (
-        <div aria-hidden="true" className="flex items-center gap-2 rounded-[12px] border border-ok/30 bg-ok-suave px-4 py-3 text-sm font-medium text-ok">
-          <Check className="h-4 w-4 shrink-0" />
-          <span>{aviso}</span>
+            {buscaAtiva ? <Play className="h-4 w-4 text-ok" /> : <Pause className="h-4 w-4" />}
+            {buscaAtiva ? "Busca automática: Ligada" : "Busca automática: Pausada"}
+          </button>
         </div>
-      )}
-
-      {/* FONTES DE SITES DE TERCEIROS: liga so com a confirmacao de responsabilidade (TERMOS.md, item 3) */}
-      {terceirosLiberadas !== null && (
-        <section className="caixa p-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex min-w-0 max-w-[620px] items-start gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rebaixo text-tinta">
-                <Shield className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="font-display text-lg font-extrabold text-tinta">
-                  Fontes de sites de terceiros {terceirosLiberadas ? "· ligadas" : "· desligadas"}
-                </h2>
-                <p className="mt-1 text-sm text-tinta-2">
-                  As fontes por nicho e as fontes gerais leem ofertas públicas de agregadores, que não têm parceria com o pega-oferta.{" "}
-                  {terceirosLiberadas
-                    ? "Você confirmou que respeita os termos de uso desses sites. Se algum deles não permitir, desligue aqui."
-                    : "Enquanto estiverem desligadas, essas fontes não coletam nada, mesmo marcadas como ativas."}
-                </p>
-                {!terceirosLiberadas && (
-                  <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm text-tinta-2">
-                    <input
-                      type="checkbox"
-                      checked={cienteTerceiros}
-                      onChange={(e) => setCienteTerceiros(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 shrink-0"
-                    />
-                    <span>
-                      Sou responsável por respeitar os termos de uso desses sites e não reproduzir conteúdo protegido deles (
-                      <Link href="/termos" className="font-semibold text-tinta underline">Termos, item 3</Link>
-                      ).
-                    </span>
-                  </label>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => definirTerceiros(!terceirosLiberadas)}
-              disabled={salvandoTerceiros || (!terceirosLiberadas && !cienteTerceiros)}
-              className={`${terceirosLiberadas ? "btn-secundario" : "btn-primario"} shrink-0 disabled:opacity-50`}
-            >
-              {salvandoTerceiros ? "Salvando..." : terceirosLiberadas ? "Desligar" : "Ligar"}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* GUIA VISUAL: COMO AS GRANDES OPERAÇÕES FAZEM (RATARIA vs OFICIAL) */}
-      <section className="caixa p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-fogo">
-              COMO AS GRANDES OPERAÇÕES FAZEM
+        {!buscaAtiva && (
+          <div className="estado-desligado mb-4" role="status">
+            <span className="estado-desligado-selo">
+              <i aria-hidden /> Busca automática pausada
+            </span>
+            <p className="text-[13.5px] text-tinta-2">
+              Nenhuma fonte, busca por termos ou vigia de preços está consultando ofertas agora. Pausar a busca não para o envio automático dos grupos que já têm fila.
             </p>
-            <h2 className="mt-0.5 font-display text-lg font-extrabold text-tinta">
-              Escolha seu estilo de captação (você pode usar os dois juntos)
-            </h2>
-          </div>
-          <span className="selo selo-ok">Tudo entra ao vivo na Esteira</span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {/* MODO RATARIA */}
-          <button
-            type="button"
-            onClick={() => setModoOperacao("rataria")}
-            className={`group flex items-start gap-4 rounded-[18px] p-6 text-left transition ${
-              modoOperacao === "rataria"
-                ? "border-[3px] border-fogo bg-fogo/[0.06] shadow-[var(--sombra-card)]"
-                : "border border-linha bg-fundo/55 hover:border-linha-forte"
-            }`}
-          >
-            <IlustracaoRato />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="font-display text-base font-extrabold text-tinta">
-                  Modo Rataria
-                </span>
-                <span className="rounded-full bg-fogo/15 px-2 py-0.5 text-[10px] font-bold uppercase text-fogo">
-                  Espelho WhatsApp
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-tinta-2">
-                Você espelha grandes grupos de ofertas que já participa. Caiu oferta lá, o robô
-                <strong> arranca o link do concorrente</strong>, coloca a <strong>sua tag de afiliado</strong> e
-                joga na sua Esteira em tempo real.
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-tinta">
-                <span>• {espelhados.length} grupo(s) espelhado(s)</span>
-                <span>• Detecta cupons &amp; &ldquo;esgotou&rdquo;</span>
-              </div>
-            </div>
-          </button>
-
-          {/* MODO OFICIAL */}
-          <button
-            type="button"
-            onClick={() => setModoOperacao("oficial")}
-            className={`group flex items-start gap-4 rounded-[18px] p-6 text-left transition ${
-              modoOperacao === "oficial"
-                ? "border-[3px] border-fogo bg-fogo/[0.06] shadow-[var(--sombra-card)]"
-                : "border border-linha bg-fundo/55 hover:border-linha-forte"
-            }`}
-          >
-            <IlustracaoGuerreiro />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="font-display text-base font-extrabold text-tinta">
-                  Modo Oficial
-                </span>
-                <span className="rounded-full bg-ok-suave px-2 py-0.5 text-[10px] font-bold uppercase text-ok">
-                  APIs &amp; Sites
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-tinta-2">
-                Captação limpa direto de <strong>portais de promoções</strong> e{" "}
-                <strong>APIs oficiais de afiliados</strong> (Promobit, Awin, feeds RSS). Zero
-                dependência de grupos de terceiros e escalável pra dezenas de nichos.
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-tinta">
-                <span>• {fontes.filter((f) => f.ativa === 1 && f.tipo === "rss").length} fonte(s) de site ativa(s)</span>
-                <span>• Zero .env — configura aqui</span>
-              </div>
-            </div>
-          </button>
-        </div>
-      </section>
-
-      {/* PAINEL DE ESPELHAMENTO WHATSAPP (COMPACTO — GRUPOS RECOLHIDOS EM GAVETA) */}
-      <section className="caixa p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="grid h-11 w-11 place-items-center rounded-[12px] bg-[#25D366]/15 text-[#15803d]">
-              <Users className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-display text-base font-bold text-tinta">
-                  Espelhamento de Grupos do WhatsApp
-                </h3>
-                <span className={`selo ${waEstado === "conectado" ? "selo-ok" : "selo-alerta"}`}>
-                  {waEstado === "conectado" ? `Conectado (${waNumero || "ativo"})` : "Desconectado"}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-tinta-3">
-                {espelhados.length > 0
-                  ? `${espelhados.length} grupo(s) sendo monitorados em tempo real de ${grupos.length} disponíveis.`
-                  : "Clique ao lado para escolher quais grupos copiar — os grupos ficam recolhidos pra manter a tela leve."}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {waEstado !== "conectado" ? (
-              <Link
-                href="/conexoes"
-                className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto hover:bg-acao-forte"
-              >
-                <Radio className="h-4 w-4" />
-                <span>Conectar WhatsApp</span>
-              </Link>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setGavetaGrupos(true)}
-                className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto hover:bg-acao-forte"
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-                <span>Selecionar grupos ({espelhados.length}/{grupos.length})</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Chips apenas dos grupos ja espelhados */}
-        {espelhados.length > 0 && (
-          <div className="mt-4 flex flex-wrap gap-2 border-t border-linha pt-3.5">
-            {espelhados.map((jid) => {
-              const g = grupos.find((x) => x.jid === jid);
-              return (
-                <span
-                  key={jid}
-                  className="inline-flex items-center gap-2 rounded-full border border-ok/30 bg-ok-suave px-3 py-1 text-xs font-semibold text-ok"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-ok" />
-                  <span>{g?.nome || jid}</span>
-                  <button
-                    type="button"
-                    onClick={() => alternarGrupoEspelho(jid)}
-                    className="ml-1 text-ok/70 hover:text-erro"
-                    title="Parar de espelhar"
-                  >
-                    ×
-                  </button>
-                </span>
-              );
-            })}
           </div>
         )}
-      </section>
-
-      {/* SUAS FONTES: feeds, sites e canais do Telegram adicionados pela gaveta */}
-      <section className="caixa p-5" aria-labelledby="titulo-suas-fontes">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 id="titulo-suas-fontes" className="font-display text-base font-extrabold text-tinta">
-              Suas fontes
-            </h2>
-            <p className="text-xs text-tinta-3">Feeds RSS, sites e canais do Telegram que você adicionou.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setGavetaRss(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-linha-forte bg-superficie px-3.5 text-xs font-semibold text-tinta hover:bg-rebaixo"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Adicionar fonte</span>
-          </button>
-        </div>
-
-        {fontesProprias.length === 0 ? (
-          <p className="mt-4 rounded-[10px] border border-dashed border-linha-forte bg-fundo/50 p-4 text-sm text-tinta-2">
-            Você ainda não adicionou nenhuma fonte própria. Use <strong>Adicionar fonte</strong> para colar um feed RSS, um site ou um canal público do Telegram (t.me/canal).
-          </p>
-        ) : (
-          <ul className="mt-4 space-y-1.5">
-            {fontesProprias.map((f) => {
-              const canal = canalTelegramDaFonte(f.url);
-              const ativa = f.ativa === 1;
-              return (
-                <li
-                  key={f.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-linha bg-fundo/50 p-3"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-rebaixo text-tinta" aria-hidden="true">
-                      {canal ? <Send className="h-4 w-4" /> : <Rss className="h-4 w-4" />}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-semibold text-tinta">{f.nome}</p>
-                        {canal && <span className="selo selo-info">Canal do Telegram</span>}
-                        <span className={`selo ${ativa ? "selo-ok" : "selo-alerta"}`}>{ativa ? "Ativa" : "Pausada"}</span>
-                      </div>
-                      <p className="truncate text-xs text-tinta-3">{canal ? `@${canal}` : f.url}</p>
-                      <p className="text-[11px] text-tinta-3">
-                        {f.ultima_coleta
-                          ? `Última coleta: ${new Date(f.ultima_coleta).toLocaleString("pt-BR")}`
-                          : "Ainda não coletou"}
-                        {` · ${f.total_coletadas} coletada(s)`}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => alternarFonte(f)}
-                      disabled={fonteOcupada !== null}
-                      aria-label={`${ativa ? "Pausar" : "Ativar"} a fonte ${f.nome}`}
-                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-fogo hover:text-fogo disabled:opacity-50"
-                    >
-                      {ativa ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      <span>{ativa ? "Pausar" : "Ativar"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removerFonte(f)}
-                      disabled={fonteOcupada !== null}
-                      aria-label={`Remover a fonte ${f.nome}`}
-                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-erro hover:text-erro disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Remover</span>
-                    </button>
-                  </div>
+        {paradas.sites.length > 0 && (
+          <section className="ft-paradas" aria-label="Fontes paradas">
+            <h2>{paradas.sites.length === 1 ? "Um site parou de responder" : `${paradas.sites.length} sites pararam de responder`}</h2>
+            <ul>
+              {paradas.sites.map((s) => (
+                <li key={s.site}>
+                  <b>{s.site}</b>
+                  <span>{s.erro}</span>
+                  <small className="num">{`${s.fontes === 1 ? "1 fonte parada" : `${s.fontes} fontes paradas`}. Tento de novo: ${volta(s.volta_em)}.`}</small>
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          </section>
         )}
-      </section>
-
-      {/* BIBLIOTECA DE FONTES (SEM .ENV — GRATUITAS BR + APIS OFICIAIS COM DOCS) */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-base font-extrabold text-tinta">
-              Biblioteca de Fontes &amp; APIs
-            </h2>
-            <p className="text-xs text-tinta-3">
-              {FONTES_GRATUITAS_BR.length} fontes gratuitas testadas do Brasil + {APIS_OFICIAIS.length} APIs oficiais de afiliados com documentação.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {abaBiblioteca === "gratuitas" && (
-              <button
-                type="button"
-                disabled={ativandoLote}
-                onClick={ativarTodasGratuitas}
-                className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-acao px-3.5 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>{ativandoLote ? "Ativando..." : "Ativar todas gratuitas"}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setGavetaRss(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-linha-forte bg-superficie px-3.5 text-xs font-semibold text-tinta hover:bg-rebaixo"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Adicionar RSS / URL</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Abas da biblioteca */}
-        <div className="flex flex-wrap gap-2 border-b border-linha pb-3">
-          <button
-            type="button"
-            onClick={() => setAbaBiblioteca("gratuitas")}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-              abaBiblioteca === "gratuitas"
-                ? "bg-acao text-acao-texto"
-                : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
-            }`}
-          >
-            Gratuitas BR ({FONTES_GRATUITAS_BR.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setAbaBiblioteca("apis")}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-              abaBiblioteca === "apis"
-                ? "bg-acao text-acao-texto"
-                : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
-            }`}
-          >
-            APIs Oficiais com Docs ({APIS_OFICIAIS.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setAbaBiblioteca("ferramentas")}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-              abaBiblioteca === "ferramentas"
-                ? "bg-acao text-acao-texto"
-                : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
-            }`}
-          >
-            Extensão, Monitor &amp; RSS ({fontesProprias.length} custom)
-          </button>
-        </div>
-
-        {/* ABA 1: FONTES GRATUITAS BR */}
-        {abaBiblioteca === "gratuitas" && (
-          <div
-            role="group"
-            aria-label="Filtrar fontes por nicho"
-            className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1"
-          >
-            {[{ id: "todos", nome: "Todos" }, { id: "geral", nome: "Gerais" }, ...NICHOS].map((n) => {
-              const ativo = nichoCatalogo === n.id;
-              const qtd =
-                n.id === "todos"
-                  ? FONTES_GRATUITAS_BR.length
-                  : FONTES_GRATUITAS_BR.filter((f) => f.nicho === n.id).length;
-              return (
-                <button
-                  key={n.id}
-                  type="button"
-                  aria-pressed={ativo}
-                  onClick={() => setNichoCatalogo(n.id)}
-                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
-                    ativo
-                      ? "bg-acao text-acao-texto"
-                      : "border border-linha bg-fundo text-tinta-2 hover:border-linha-forte hover:text-tinta"
-                  }`}
-                >
-                  {n.nome} <span className="num opacity-70">{qtd}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {abaBiblioteca === "gratuitas" && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {FONTES_GRATUITAS_BR.filter((f) => nichoCatalogo === "todos" || f.nicho === nichoCatalogo).map((item) => {
-              const ativa = fontes.some((f) => f.url.toLowerCase() === item.url.toLowerCase());
-              return (
-                <article key={item.url} className="caixa flex flex-col justify-between p-5">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex min-w-0 items-center gap-2 font-display text-sm font-extrabold text-tinta">
-                        <span
-                          className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-xs font-black text-white"
-                          style={{ backgroundColor: item.cor }}
-                        >
-                          {item.sigla}
-                        </span>
-                        <span className="truncate">{item.nome}</span>
-                      </span>
-                      <span className={`selo shrink-0 ${ativa ? "selo-ok" : ""}`}>
-                        {ativa ? "Ativa ✓" : "Grátis"}
-                      </span>
-                    </div>
-                    <p className="mt-3 text-xs leading-relaxed text-tinta-2">{item.descricao}</p>
-                  </div>
-                  <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
-                    <span className="text-[11px] font-medium text-tinta-3">{item.categoria}</span>
-                    <button
-                      type="button"
-                      onClick={() => ativarFonteCatalogo(item.nome, item.url)}
-                      className={`text-xs font-semibold hover:underline ${
-                        ativa ? "text-ok" : "text-fogo"
-                      }`}
-                    >
-                      {ativa ? "Sincronizando" : "Ativar em 1 clique"}
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-
-        {/* ABA 2: APIS OFICIAIS DE AFILIADOS COM DOCUMENTAÇÃO */}
-        {abaBiblioteca === "apis" && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {APIS_OFICIAIS.map((api) => (
-              <article key={api.id} className="caixa flex flex-col justify-between p-5">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex min-w-0 items-center gap-2 font-display text-sm font-extrabold text-tinta">
-                      <img
-                        src={api.logo}
-                        alt={api.nome}
-                        className="h-6 w-auto max-w-[84px] rounded-[5px] object-contain"
-                      />
-                      <span className="truncate">{api.nome}</span>
+        <div className="ft-dupla">
+          <section id="grupos" className="chapa">
+            <h2>Grupos do WhatsApp</h2>
+            {conectado && <p className="num">{espelhados.length ? `Lendo ${espelhados.length} de ${grupos.length}` : "Nenhum escolhido"}</p>}
+            {!conectado ? (
+            <div className="vazio">
+              <p>Conecte o WhatsApp para escolher de quais grupos pegar oferta.</p>
+              <Link href="/conexoes" className="fn-bot is-forte mt-5">
+                Conectar WhatsApp
+              </Link>
+            </div>
+          ) : (
+            <div className="linhas">
+              <input type="search" value={buscaGrupo} onChange={(e) => setBuscaGrupo(e.target.value)} placeholder="Procurar grupo" aria-label="Procurar grupo" className="campo is-inteiro" />
+              <ul className="mt-2">
+                {gruposFiltrados.map((g) => (
+                  <li key={g.jid} className="is-junto">
+                    <span className="min-w-0">
+                      <b className="block truncate">{g.nome}</b>
+                      <small className="num">{`${g.participantes} pessoas${g.souAdmin ? ", você é admin" : ""}`}</small>
                     </span>
-                    <span className={`selo shrink-0 ${api.conectada ? "selo-ok" : "selo-alerta"}`}>
-                      {api.status}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[11px] font-semibold text-tinta-3">{api.lojas}</p>
-                  <p className="mt-2 text-xs leading-relaxed text-tinta-2">{api.descricao}</p>
-                  <div className="mt-3 rounded-[8px] border border-linha bg-fundo px-2.5 py-1.5 font-mono text-[10px] text-tinta-3 break-all">
-                    {api.endpoint}
-                  </div>
-                </div>
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-linha pt-3">
-                  <a
-                    href={api.docUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-medium text-tinta-2 hover:text-tinta"
-                  >
-                    <span>{api.docLabel}</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                  {api.acao === "awin" ? (
-                    <button
-                      type="button"
-                      onClick={() => setGavetaAwin(true)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline"
-                    >
-                      <KeyRound className="h-3 w-3" />
-                      <span>{api.conectada ? "Editar chave" : "Conectar chave"}</span>
-                    </button>
-                  ) : (
-                    <Link
-                      href="/marcas"
-                      className="text-xs font-semibold text-fogo hover:underline"
-                    >
-                      Configurar tag
+                    <Chave ligada={espelhados.includes(g.jid)} rotulo={`Pegar ofertas de ${g.nome}`} disabled={salvandoEspelho} onClick={() => alternarGrupoEspelho(g.jid)} />
+                  </li>
+                ))}
+              </ul>
+              {gruposFiltrados.length === 0 && <p className="vazio">Nenhum grupo com esse nome.</p>}
+            </div>
+          )}
+          </section>
+          <section id="sites" className="chapa">
+            <h2>Sites de oferta</h2>
+            {terceirosLiberadas && <p className="num">{`${ligadas} de ${FONTES_GRATUITAS_BR.length} ligados`}</p>}
+            <div className="linhas">
+            {terceirosLiberadas === false ? (
+              <>
+                <p className="dica">São sites de outras pessoas, sem parceria com o pega-oferta. Só entra oferta com link da loja.</p>
+                <label className="ciente">
+                  <input type="checkbox" checked={cienteTerceiros} onChange={(e) => setCienteTerceiros(e.target.checked)} />
+                  <span>
+                    Sou responsável por respeitar os termos de uso desses sites e não reproduzir conteúdo protegido deles (
+                    <Link href="/termos" className="underline underline-offset-4">
+                      Termos, item 3
                     </Link>
+                    ).
+                  </span>
+                </label>
+                <button type="button" onClick={() => definirTerceiros(true)} disabled={salvandoTerceiros || !cienteTerceiros} className="fn-bot is-forte">
+                  Ligar os sites
+                </button>
+              </>
+            ) : terceirosLiberadas ? (
+              <>
+                <div className="lado">
+                  <select value={nichoCatalogo} onChange={(e) => setNichoCatalogo(e.target.value)} aria-label="Nicho" className="campo is-inteiro">
+                    <option value="todos">Todos os nichos</option>
+                    <option value="geral">Gerais</option>
+                    {NICHOS.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.nome}
+                      </option>
+                    ))}
+                  </select>
+                  {ligadas < FONTES_GRATUITAS_BR.length && (
+                    <button type="button" disabled={ativandoLote} onClick={ativarTodasGratuitas} className="fn-bot">
+                      {ativandoLote ? "Ligando" : "Ligar todos"}
+                    </button>
                   )}
                 </div>
-              </article>
-            ))}
-          </div>
-        )}
-
-        {/* ABA 3: EXTENSÃO CHROME, MONITOR E RSS CUSTOM */}
-        {abaBiblioteca === "ferramentas" && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {/* Extensao Chrome */}
-            <article className="caixa flex flex-col justify-between p-5">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
-                    <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[#181B22] text-white">
-                      <Chrome className="h-4 w-4" />
-                    </span>
-                    <span>Extensão Chrome</span>
-                  </span>
-                  <span className="selo">1 clique</span>
-                </div>
-                <p className="mt-3 text-xs leading-relaxed text-tinta-2">
-                  Achou um achado navegando na Amazon, ML ou Shopee? Clica no ícone da extensão e já cai na Esteira com foto e sua tag.
-                </p>
-              </div>
-              <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
-                <button
-                  type="button"
-                  onClick={() => setGavetaExtensao(true)}
-                  className="text-xs font-medium text-tinta-2 hover:text-tinta"
-                >
-                  Como instalar
-                </button>
-                <a
-                  href="/api/extensao/download"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Baixar .zip</span>
-                </a>
-              </div>
-            </article>
-
-            {/* Monitor de Preco */}
-            <article className="caixa flex flex-col justify-between p-5">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
-                    <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-ok-suave text-ok">
-                      <TrendingDown className="h-4 w-4" />
-                    </span>
-                    <span>Monitor de Preço</span>
-                  </span>
-                  <span className="selo">Automático</span>
-                </div>
-                <p className="mt-3 text-xs leading-relaxed text-tinta-2">
-                  Cadastre produtos campeões + preço-alvo. Quando o preço cair na loja, o robô cria a oferta sozinho e avisa você.
-                </p>
-              </div>
-              <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
-                <span className="text-[11px] text-tinta-3">Vigia 24h</span>
-                <Link href="/monitor" className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline">
-                  <span>Abrir Monitor</span>
-                  <ExternalLink className="h-3 w-3" />
-                </Link>
-              </div>
-            </article>
-
-            {/* Feeds RSS extras cadastrados */}
-            <article className="caixa flex flex-col justify-between p-5">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
-                    <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-rebaixo text-tinta">
-                      <Rss className="h-4 w-4" />
-                    </span>
-                    <span>Feeds RSS Custom</span>
-                  </span>
-                  <span className="selo">{fontesProprias.filter((f) => f.ativa === 1).length} ativos</span>
-                </div>
-                <p className="mt-3 text-xs leading-relaxed text-tinta-2">
-                  Adicione qualquer blog de achados, portal de hardware ou feed XML. O coletor lê automaticamente no ciclo do Piloto.
-                </p>
-              </div>
-              <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
-                <span className="text-[11px] text-tinta-3">XML / Atom / JSON</span>
-                <button
-                  type="button"
-                  onClick={() => setGavetaRss(true)}
-                  className="text-xs font-semibold text-fogo hover:underline"
-                >
-                  + Adicionar feed
-                </button>
-              </div>
-            </article>
-          </div>
-        )}
-      </section>
-
-      {/* GAVETA: SELECIONAR GRUPOS DO WHATSAPP (BUSCA + CONTADOR) */}
-      <Gaveta
-        aberta={gavetaGrupos}
-        onFechar={() => setGavetaGrupos(false)}
-        titulo="Selecionar grupos para espelhar"
-        subtitulo={`WhatsApp conectado (${waNumero || "ativo"}) · Marque os grupos fonte para copiar ofertas e cupons em tempo real.`}
-      >
-        <div className="space-y-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tinta-3" />
-            <input
-              value={buscaGrupo}
-              onChange={(e) => setBuscaGrupo(e.target.value)}
-              placeholder={`Buscar entre ${grupos.length} grupos...`}
-              className="campo !pl-9 text-xs"
-            />
-          </div>
-
-          <div className="space-y-1.5 pb-4">
-            {gruposFiltrados.map((g) => {
-              const ativo = espelhados.includes(g.jid);
-              return (
-                <div
-                  key={g.jid}
-                  className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition ${
-                    ativo ? "border-ok/40 bg-ok-suave/50" : "border-linha bg-fundo/50"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-tinta">{g.nome}</p>
-                    <p className="text-[11px] text-tinta-3">
-                      {g.participantes} membros {g.souAdmin ? "· Você é Admin" : ""}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={salvandoEspelho}
-                    onClick={() => alternarGrupoEspelho(g.jid)}
-                    className={`shrink-0 rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
-                      ativo
-                        ? "bg-ok text-white"
-                        : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
-                    }`}
-                  >
-                    {ativo ? "Espelhando ✓" : "Espelhar"}
+                <ul>
+                  {doNicho.map((item) => (
+                    <li key={item.url} className="is-junto">
+                      <span className="min-w-0">
+                        <b>{item.nome.replace(/^.*? · /, "")}</b>
+                        <small>{erroDe(item.url) ?? item.nome.split(" · ")[0]}</small>
+                      </span>
+                      <Chave ligada={daUrl(item.url)?.ativa === 1} rotulo={item.nome} disabled={mexendo === item.url} onClick={() => alternarFonte(item.nome, item.url)} />
+                    </li>
+                  ))}
+                </ul>
+                <div className="botoes">
+                  <button type="button" onClick={() => definirTerceiros(false)} disabled={salvandoTerceiros} className="fn-bot is-perigo">
+                    Desligar todos os sites
                   </button>
                 </div>
-              );
-            })}
+              </>
+            ) : null}
           </div>
+          </section>
         </div>
-      </Gaveta>
+        {minhas.length > 0 && (
+          <section id="minhas" className="ft-solta">
+            <h2>Minhas fontes</h2>
+              <div className="linhas">
+                <ul>
+                  {minhas.map((f) => (
+                    <li key={f.id} className="is-junto">
+                      <span className="min-w-0">
+                        <b className="block truncate">{f.nome}</b>
+                        <small className="truncate">{erroDe(f.url) ?? f.url.replace(/^https?:\/\//, "")}</small>
+                      </span>
+                      <span className="linhas-fim">
+                        <button type="button" onClick={() => removerFonte(f.id)} className="is-perigo">
+                          Tirar
+                        </button>
+                        <Chave ligada={f.ativa === 1} rotulo={f.nome} disabled={mexendo === f.url} onClick={() => alternarFonte(f.nome, f.url)} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+          </section>
+        )}
+        <section id="lojas" className="ft-solta">
+          <h2>Direto das lojas</h2>
+            <div className="linhas">
+              <ul>
+                {APIS_OFICIAIS.map((api) => (
+                  <li key={api.id} className="is-junto">
+                    <span className="flex min-w-0 items-center gap-3.5">
+                      <span className="balcao-foto">
+                        <img src={api.logo} alt="" />
+                      </span>
+                      <span>
+                        <b>{api.nome}</b>
+                        <small>{api.lojas}</small>
+                      </span>
+                    </span>
+                    <span className="linhas-fim">
+                      {api.id === "awin" && (
+                        <button type="button" onClick={() => setFolha("awin")}>
+                          {awinConectada ? "Trocar chave" : "Ligar"}
+                        </button>
+                      )}
+                      {api.id !== "awin" && <Link href={`/marcas${api.id === "lomadee" ? "" : `#${api.id}`}`}>Sua tag</Link>}
+                      <a href={api.docUrl} target="_blank" rel="noreferrer">
+                        Manual
+                      </a>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+        </section>
+      </div>
 
-      {/* GAVETA: CONECTAR AWIN API DIRETO NO PAINEL */}
-      <Gaveta
-        aberta={gavetaAwin}
-        onFechar={() => setGavetaAwin(false)}
-        titulo="Conectar Awin API Oficial"
-        subtitulo="Salva seu Publisher ID e Token direto no banco local — sem precisar editar .env."
-      >
-        <form onSubmit={salvarAwin} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-tinta-2">
-              Awin Publisher ID
-            </label>
-            <input
-              required
-              value={awinPublisherId}
-              onChange={(e) => setAwinPublisherId(e.target.value)}
-              placeholder="Ex: 1459201"
-              className="campo font-mono"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-tinta-2">
-              Awin OAuth2 API Token
-            </label>
-            <input
-              required
-              type="password"
-              value={awinToken}
-              onChange={(e) => setAwinToken(e.target.value)}
-              placeholder="Cole seu token do painel Awin"
-              className="campo font-mono"
-            />
-            <p className="mt-1 text-[11px] text-tinta-3">
-              Pegue em <strong>ui.awin.com → API Credentials</strong>. Fica salvo só no seu computador.
-            </p>
-          </div>
-          <button
-            type="submit"
-            disabled={salvandoAwin}
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao text-sm font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
-          >
-            <Shield className="h-4 w-4" />
-            <span>{salvandoAwin ? "Salvando..." : "Salvar e ativar Awin"}</span>
-          </button>
-        </form>
-      </Gaveta>
-
-      {/* GAVETA: ADICIONAR FEED RSS */}
-      <Gaveta
-        aberta={gavetaRss}
-        onFechar={() => setGavetaRss(false)}
-        titulo="Adicionar fonte RSS, Site ou Telegram"
-        subtitulo="Cole a URL do feed XML/Atom ou o link de um canal público do Telegram (t.me/nome)."
-      >
-        <form onSubmit={adicionarRss} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-tinta-2">Nome da fonte</label>
-            <input
-              required
-              value={rssNome}
-              onChange={(e) => setRssNome(e.target.value)}
-              placeholder="Ex: Adrenaline Hardware"
-              className="campo"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-tinta-2">URL do feed ou canal do Telegram</label>
-            <input
-              required
-              value={rssUrl}
-              onChange={(e) => setRssUrl(e.target.value)}
-              placeholder="https://... ou https://t.me/nome-do-canal"
-              className="campo font-mono text-xs"
-            />
-            <p className="mt-1.5 text-[11px] leading-relaxed text-tinta-3">
-              Telegram: só canal público, lido pela prévia da web, sem login e sem número. Grupo e canal
-              privado não funcionam. Reaproveitar ofertas de canal de outra pessoa é responsabilidade sua (Termos de uso).
-            </p>
-          </div>
-          <button
-            type="submit"
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao text-sm font-semibold text-acao-texto hover:bg-acao-forte"
-          >
-            <Sparkles className="h-4 w-4" />
-            <span>Salvar fonte</span>
-          </button>
-        </form>
-      </Gaveta>
-
-      {/* GAVETA: COMO INSTALAR EXTENSÃO CHROME */}
-      <Gaveta
-        aberta={gavetaExtensao}
-        onFechar={() => setGavetaExtensao(false)}
-        titulo="Instalar Extensão no Chrome"
-        subtitulo="3 passos rápidos (menos de 30 segundos)."
-      >
-        <ol className="space-y-3 text-xs leading-relaxed text-tinta-2">
-          <li className="rounded-[10px] border border-linha bg-fundo p-3">
-            <strong>1. Baixe e extraia o .zip</strong> clicando no botão <em>Baixar .zip</em>.
-          </li>
-          <li className="rounded-[10px] border border-linha bg-fundo p-3">
-            <strong>2. Abra <code>chrome://extensions</code></strong> e ative o <strong>Modo do desenvolvedor</strong> no canto superior direito.
-          </li>
-          <li className="rounded-[10px] border border-linha bg-fundo p-3">
-            <strong>3. Clique em &ldquo;Carregar sem compactação&rdquo;</strong> e selecione a pasta extraída. Pronto!
-          </li>
-        </ol>
-      </Gaveta>
-    </div>
+      {folha === "nova" && (
+        <Folha titulo="Nova fonte" fechar={() => setFolha("")}>
+          <form onSubmit={adicionarRss} className="formu">
+              <label>
+                Nome
+                <input required value={rssNome} onChange={(e) => setRssNome(e.target.value)} placeholder="Ofertas de informática" className="campo" />
+              </label>
+              <label>
+                Endereço do site, do RSS ou do canal
+                <input required value={rssUrl} onChange={(e) => setRssUrl(e.target.value)} placeholder="https://… ou @canal" className="campo" />
+              </label>
+              <p className="dica">Do Telegram, só canal público. Pegar oferta de canal de outra pessoa é por sua conta e risco.</p>
+              <button type="submit" className="fn-bot is-forte">
+                Adicionar fonte
+              </button>
+            </form>
+        </Folha>
+      )}
+      {folha === "awin" && (
+        <Folha titulo={awinConectada ? "Trocar a chave da Awin" : "Ligar a Awin"} fechar={() => setFolha("")}>
+          <form onSubmit={salvarAwin} className="formu">
+              <label>
+                Publisher ID
+                <input required inputMode="numeric" value={awinPublisherId} onChange={(e) => setAwinPublisherId(e.target.value)} placeholder="1459201" className="num campo" />
+              </label>
+              <label>
+                Chave da API
+                <input required type="password" value={awinToken} onChange={(e) => setAwinToken(e.target.value)} autoComplete="off" className="campo" />
+              </label>
+              <p className="dica">Fica em ui.awin.com, API Credentials.</p>
+              <button type="submit" disabled={salvandoAwin} className="fn-bot is-forte">
+                {salvandoAwin ? "Salvando" : "Salvar"}
+              </button>
+            </form>
+        </Folha>
+      )}
+      {folha === "navegando" && (
+        <Folha titulo="Pegar navegando" fechar={() => setFolha("")}>
+            <p>Está vendo um produto na loja? Um clique e ele cai em Ofertas com foto e a sua tag.</p>
+            <div className="botoes">
+              <a href="/api/extensao/download" className="fn-bot is-forte">
+                <Download className="h-4 w-4" /> Extensão do Chrome
+              </a>
+              <button type="button" onClick={copiarFavorito} className="fn-bot">
+                Copiar botão para os favoritos
+              </button>
+            </div>
+            <h3>Instalar a extensão</h3>
+            <ol className="passos">
+              <li>Baixe e extraia o arquivo.</li>
+              <li>
+                Abra <code>chrome://extensions</code> e ligue o Modo do desenvolvedor.
+              </li>
+              <li>Clique em “Carregar sem compactação” e escolha a pasta extraída.</li>
+            </ol>
+        </Folha>
+      )}
+    </>
   );
 }

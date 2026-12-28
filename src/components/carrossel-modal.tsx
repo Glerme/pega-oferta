@@ -80,15 +80,23 @@ export function CarrosselModal({
   const nomeSlide = slide === 0 ? "Capa" : slide <= n ? `Oferta ${slide}/${n}` : "Slide final";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
-      <div
+    <div className="folha" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="carrossel-titulo"
-        className="caixa hachura grid max-h-[95vh] w-full max-w-4xl grid-cols-1 gap-6 overflow-auto p-6 md:grid-cols-12"
-        onClick={(e) => e.stopPropagation()}
+        className="is-larga max-h-[92dvh]"
       >
-        <div className="flex flex-col items-center justify-center gap-3 md:col-span-6">
+        <header>
+          <h2 id="carrossel-titulo" className="!text-[19px] sm:!text-[25px]">
+            <span className="hidden sm:inline">Estúdio de </span>Carrossel · {n} ofertas
+          </h2>
+          <button type="button" onClick={onClose} aria-label="Fechar">
+            <X className="h-5 w-5" />
+          </button>
+        </header>
+        <div className="corpo grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto !py-4 md:grid-cols-12">
+        <div className="flex flex-col items-center justify-start gap-2.5 md:col-span-5">
           {n <= 9 && tema && !erroArte && (
             <img
               src={`/api/arte?${qs}`}
@@ -98,7 +106,7 @@ export function CarrosselModal({
                 setCarregando(false);
                 setErroArte(true);
               }}
-              className={`max-h-[520px] w-auto rounded-[16px] border border-linha shadow-[var(--sombra-alta)] transition-opacity ${carregando ? "opacity-50" : ""}`}
+              className={`max-h-[380px] w-auto rounded-[16px] border border-linha shadow-[var(--sombra-alta)] transition-opacity ${carregando ? "opacity-50" : ""}`}
             />
           )}
           {erroArte && <p className="text-sm text-tinta-2">Não deu para gerar a arte.</p>}
@@ -130,18 +138,12 @@ export function CarrosselModal({
           )}
         </div>
 
-        <div className="flex flex-col md:col-span-6">
-          <div className="flex items-center justify-between">
-            <p className="sobrelinha">CARROSSEL · {n} OFERTAS</p>
-            <button type="button" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg border border-linha text-tinta-3 hover:text-tinta" aria-label="Fechar">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <h2 id="carrossel-titulo" className="mt-2 font-display text-2xl font-bold text-tinta">
+        <div className="flex flex-col md:col-span-7">
+          <p className="text-xs text-tinta-2">
             Capa, uma oferta por slide e o convite para a bio.
-          </h2>
+          </p>
 
-          <div className="mt-5 space-y-4">
+          <div className="mt-2.5 space-y-2.5">
             <label className="block">
               <span className={rotulo}>Título da capa</span>
               <input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={40} className="campo text-sm" />
@@ -196,7 +198,8 @@ export function CarrosselModal({
 
           <FeedBuffer ids={ids} tema={tema} categoria={usados.categoria} titulo={usados.titulo} />
         </div>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }

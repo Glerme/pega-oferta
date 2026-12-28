@@ -1,6 +1,8 @@
 export interface EstiloLoja {
   nome: string;
   bg: string;
+  /** A mesma cor um pouco mais fechada, para letra pequena em cima. */
+  cartao?: string;
   fg: string;
   acento: string;
   badgeBg: string;
@@ -56,6 +58,7 @@ export const ESTILOS_LOJA: Record<string, EstiloLoja> = {
   shopee: {
     nome: "Shopee",
     bg: "#EE4D2D",
+    cartao: "#CF3A1B",
     fg: "#FFFFFF",
     acento: "#EE4D2D",
     badgeBg: "#EE4D2D",
@@ -78,6 +81,7 @@ export const ESTILOS_LOJA: Record<string, EstiloLoja> = {
   aliexpress: {
     nome: "AliExpress",
     bg: "#E62E04",
+    cartao: "#D62A04",
     fg: "#FFFFFF",
     acento: "#FF6A00",
     badgeBg: "#E62E04",

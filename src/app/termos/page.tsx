@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { usuarioAtual } from "@/lib/auth";
+import { estaInstalado, usuarioAtual } from "@/lib/auth";
 import { TERMOS_VERSAO, lerTermosMarkdown, termosAceitos } from "@/lib/termos";
 import { AceitarTermos } from "./aceitar";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Termos de uso · pega-oferta" };
+export const metadata: Metadata = { title: "Termos e privacidade · pega-oferta" };
 
 /** Negrito e `codigo` dentro de uma linha do TERMOS.md. */
 function inline(texto: string): ReactNode[] {
@@ -62,7 +62,7 @@ export default async function TermosPage() {
               <Link href="/" className="font-semibold text-tinta underline">Voltar ao painel</Link>
             </p>
           )}
-          {!usuario && (
+          {!usuario && estaInstalado() && (
             <p className="text-sm text-tinta-3">
               <Link href="/entrar" className="font-semibold text-tinta underline">Entrar no painel</Link>
             </p>

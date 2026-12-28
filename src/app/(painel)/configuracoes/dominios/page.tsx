@@ -1,10 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Copy, Globe2, Plus } from "lucide-react";
+import { ArrowLeft, Copy, Globe2, Plus } from "lucide-react";
 import { Gaveta } from "@/components/ui/gaveta";
 import { GuiaDominios } from "@/components/guia-dominios";
-import { PageHeader } from "@/components/ui/page-header";
 import type { listarDominios } from "@/lib/dominios";
 
 type Dominio = ReturnType<typeof listarDominios>[number];
@@ -80,18 +80,35 @@ export default function DominiosPage() {
   }
 
   return (
-    <>
-      <PageHeader
-        subtitulo="Use seus domínios nos links curtos enviados aos grupos."
-        acoes={<button type="button" className={botaoPrincipal} disabled={!painel?.origem_padrao} onClick={() => {
-          setErroCadastro("");
-          setAberta(true);
-        }}><Plus className="h-4 w-4" /> Adicionar domínio</button>}
-      />
+    <div className="tela">
+      <div className="mb-3">
+        <Link href="/rastreamento" className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-tinta-2 hover:text-tinta">
+          <ArrowLeft className="h-4 w-4" /> Voltar para Vendas
+        </Link>
+      </div>
+      <div className="tela-topo mb-5 justify-between">
+        <div>
+          <h1 className="display text-[26px] font-extrabold text-tinta">Domínios e links curtos</h1>
+          <p className="mt-0.5 text-[14px] text-tinta-2">
+            Use seus domínios nos links curtos dos grupos. Amazon sai com link direto no WhatsApp e <code>/ir</code> no Buffer e na vitrine.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="fn-bot is-forte"
+          disabled={!painel?.origem_padrao}
+          onClick={() => {
+            setErroCadastro("");
+            setAberta(true);
+          }}
+        >
+          <Plus className="h-4 w-4" /> Adicionar domínio
+        </button>
+      </div>
       {painel && <p className="mb-5 text-sm text-tinta-2">
         Domínio padrão dos links. <strong className="break-all text-tinta">{painel.origem_padrao ? new URL(painel.origem_padrao).hostname : "Configure uma URL HTTPS para o painel"}</strong>
       </p>}
-      {painel?.origem_padrao && <GuiaDominios />}
+      <GuiaDominios />
       <p role="status" className={aviso || ocupado?.acao === "verificar" || ocupado?.acao === "reativar" ? "mb-4 text-sm text-tinta" : "sr-only"}>
         {ocupado?.acao === "verificar" || ocupado?.acao === "reativar" ? `Verificando ${ocupado.host}…` : aviso}
       </p>
@@ -169,7 +186,7 @@ export default function DominiosPage() {
           </button>
         </form>
       </Gaveta>
-    </>
+    </div>
   );
 }
 
