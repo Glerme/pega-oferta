@@ -7,18 +7,18 @@ const jaReportou = new Map<string, number>();
 const UM_DIA = 24 * 3600 * 1000;
 
 /**
- * IP de quem reporta, do jeito que nao da para inventar: o Cloudflare reescreve o
- * cf-connecting-ip e o proxy (Nginx/Caddy) poe o IP real no FIM do x-forwarded-for.
- * O primeiro item do x-forwarded-for vem do proprio visitante, entao nunca e usado.
- * O navegador (user-agent) tambem nao entra: trocar de navegador nao vira outra pessoa.
+ * Identificacao do visitante para limitar repeticoes diarias por cupom.
+ * Segue PEGA_CONFIAR_PROXY (como /l/): so le cabecalhos de IP quando o proxy esta habilitado.
  */
 function quemReporta(req: Request): string {
-  return (
-    (req.headers.get("cf-connecting-ip") || "").trim() ||
-    (req.headers.get("x-forwarded-for") || "").split(",").pop()?.trim() ||
-    (req.headers.get("x-real-ip") || "").trim() ||
-    "sem-ip"
-  );
+  if (process.env.PEGA_CONFIAR_PROXY === "1") {
+    return (
+      (req.headers.get("x-real-ip") || "").trim() ||
+      (req.headers.get("x-forwarded-for") || "").split(",").pop()?.trim() ||
+      "sem-ip"
+    );
+  }
+  return "sem-ip";
 }
 
 export async function POST(

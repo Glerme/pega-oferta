@@ -86,3 +86,9 @@ test("depois de entrar ou criar a conta, a próxima tela carrega a página intei
     for (const [, para] of fonte.matchAll(/router\.(?:push|replace)\((.*?)\);/g)) assert.match(para, /^"\/(entrar|instalar)"$/, arquivo);
   }
 });
+
+test("na primeira configuracao, Pular por agora usa link comum (<a>)", () => {
+  const fonte = fs.readFileSync(path.join(raiz, "..", "instalar", "page.tsx"), "utf8");
+  assert.match(fonte, /<a\s+href="\/"[^>]*>\s*Pular por agora\s*<\/a>/);
+  assert.doesNotMatch(fonte, /<Link\s+href="\/"[^>]*>\s*Pular por agora\s*<\/Link>/);
+});

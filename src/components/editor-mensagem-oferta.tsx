@@ -20,7 +20,7 @@ const VARIAVEIS: Array<{ chave: string; label: string; exemplo: string }> = [
   { chave: "{{preco_antigo}}", label: "Preço antigo", exemplo: "R$ 299,00" },
   { chave: "{{desconto}}", label: "Desconto %", exemplo: "40%" },
   { chave: "{{economia}}", label: "Economia R$", exemplo: "R$ 119,10" },
-  { chave: "{{parcelas}}", label: "Parcelas", exemplo: "10x de R$ 17,99 sem juros" },
+  { chave: "{{parcelas}}", label: "Parcelas", exemplo: "10x de R$ 17,99 sem juros (quando informado)" },
   { chave: "{{bloco_cupom}}", label: "Bloco Cupom", exemplo: "🏷️ Cupom: `JBL15`" },
   { chave: "{{cupom}}", label: "Só o código", exemplo: "JBL15" },
   { chave: "{{link}}", label: "Link afiliado", exemplo: "https://amzn.to/pega-oferta" },
@@ -137,7 +137,7 @@ export function EditorMensagemOferta({
             </h2>
           </div>
           <p className="mt-1 text-xs text-tinta-3">
-            Personalize exatamente como cada oferta cai no WhatsApp e Telegram. Linhas com variáveis vazias (ex.: oferta sem cupom) somem automaticamente.
+            Personalize exatamente como cada oferta cai no WhatsApp e Telegram. Linhas com variáveis vazias (ex.: oferta sem cupom ou sem parcelas) somem automaticamente.
           </p>
         </div>
 

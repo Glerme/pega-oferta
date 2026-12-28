@@ -274,7 +274,7 @@ Nada de tag minha aqui dentro: cada pessoa cola as dela no painel, e tudo fica n
 
 ## Começar em 3 comandos
 
-Precisa do [Node.js 22.5+](https://nodejs.org) (Mac, Windows ou Linux). O banco é SQLite nativo do Node, não precisa instalar nada além disso.
+Precisa do [Node.js 22.19+](https://nodejs.org) (Mac, Windows ou Linux). O banco é SQLite nativo do Node, não precisa instalar nada além disso.
 
 ```bash
 git clone https://github.com/matheusmongarde/pega-oferta.git
@@ -393,12 +393,12 @@ O WhatsApp por QR precisa de uma máquina ligada o tempo todo: seu computador ou
 | `npm run build && npm start` | só o painel, em produção |
 | `npm run resetar-conta` | esqueceu a senha: apaga só o login (tags, ofertas e WhatsApp ficam) |
 | `npm run typecheck` | confere os tipos |
-| `npm test` | roda os testes (leitura de preço). Precisa do Node 22.6+ |
+| `npm test` | roda os testes (leitura de preço). Precisa do Node 22.19+ |
 
 ## Problemas comuns
 
 - **WhatsApp não gera QR (npm 11 bloqueando scripts):** dentro de `servicos/whatsapp`, rode `npm approve-scripts --allow-scripts-pending` e `npm install` de novo.
-- **`node:sqlite` não encontrado:** o Node está velho. Precisa ser 22.5 ou mais novo (`node -v`).
+- **`node:sqlite` não encontrado:** o Node está velho. Precisa ser 22.19 ou mais novo (`node -v`).
 - **Nenhuma oferta chegando:** veja se tem fonte ativa em **Fontes & Espelho** e clique em **Ofertas → Sincronizar agora**.
 - **"O link dessa oferta não tem a SUA tag":** a tag daquela loja está vazia ou incompleta em **Contas de Afiliado** (no Mercado Livre precisa do `matt_word` e do `matt_tool`).
 - **"Endereço não permitido":** você abriu o painel por um domínio ou IP que não está em `NEXT_PUBLIC_APP_URL` no `.env`. Em instalações sem URL pública HTTPS, confira também `PEGA_HOSTS_PERMITIDOS`.

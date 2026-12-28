@@ -10,13 +10,15 @@ echo "========================================================="
 echo ""
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "[ERRO] Node.js não encontrado. Instale o Node.js 22.5+ em https://nodejs.org"
+  echo "[ERRO] Node.js não encontrado. Instale o Node.js 22.19+ em https://nodejs.org"
   exit 1
 fi
 
-NODE_MAJOR=$(node -v | sed 's/^v//' | cut -d. -f1)
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  echo "[ERRO] Node.js v$NODE_MAJOR detectado. É necessário Node.js 22.5 ou superior."
+NODE_VER=$(node -v | sed 's/^v//')
+NODE_MAJOR=$(echo "$NODE_VER" | cut -d. -f1)
+NODE_MINOR=$(echo "$NODE_VER" | cut -d. -f2)
+if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -lt 19 ]; }; then
+  echo "[ERRO] Node.js v$NODE_VER detectado. É necessário Node.js 22.19 ou superior."
   exit 1
 fi
 

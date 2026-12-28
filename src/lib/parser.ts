@@ -263,12 +263,14 @@ export function extrairTitulo(texto: string): string {
 
 export async function parsearTextoOferta(
   textoBruto: string,
-  marca: Marca
+  marca: Marca,
+  /** Mensagem copiada de grupo/canal: so aceita foto da pagina do produto (nunca logo ou banner da loja). */
+  exigirFotoDaLoja = false
 ): Promise<OfertaParseada> {
   const { encontrada: urlEncontrada, expandida: urlDesencurtada } = await urlDaLojaNaMensagem(textoBruto);
   const social = urlDesencurtada ? await resolverProdutoSocial(urlDesencurtada) : { url: "", valido: true, imagemUrl: "", tituloPagina: "" };
   const urlExpandida = social.url;
-  const metadadosProduto = urlExpandida && social.valido ? await extrairMetadadosUrl(urlExpandida) : { imagemUrl: "", tituloPagina: "" };
+  const metadadosProduto = urlExpandida && social.valido ? await extrairMetadadosUrl(urlExpandida, exigirFotoDaLoja) : { imagemUrl: "", tituloPagina: "" };
   let origemSocial = false;
   try { origemSocial = /^\/social\//i.test(new URL(urlDesencurtada).pathname); } catch { /* URL ja sera tratada como invalida pelo resolver */ }
   const meta = {

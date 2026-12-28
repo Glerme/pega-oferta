@@ -15,17 +15,23 @@ where node >nul 2>nul
 if %errorlevel% neq 0 (
   color 0C
   echo  [ERRO] Node.js nao encontrado neste computador.
-  echo  Baixe o Node.js 22+ em: https://nodejs.org
+  echo  Baixe o Node.js 22.19+ em: https://nodejs.org
   echo.
   pause
   exit /b 1
 )
 
-for /f "tokens=1 delims=." %%v in ('node -v') do set NODE_MAJOR=%%v
+for /f "tokens=1,2 delims=." %%a in ('node -v') do (
+  set NODE_MAJOR=%%a
+  set NODE_MINOR=%%b
+)
 set NODE_MAJOR=%NODE_MAJOR:v=%
-if %NODE_MAJOR% LSS 22 (
+set NODE_OK=1
+if %NODE_MAJOR% LSS 22 set NODE_OK=0
+if %NODE_MAJOR% EQU 22 if %NODE_MINOR% LSS 19 set NODE_OK=0
+if %NODE_OK% EQU 0 (
   color 0C
-  echo  [ERRO] Node.js v%NODE_MAJOR% detectado. O Pega Oferta precisa do Node.js 22.5 ou superior.
+  echo  [ERRO] Node.js v%NODE_MAJOR%.%NODE_MINOR% detectado. O Pega Oferta precisa do Node.js 22.19 ou superior.
   echo  Atualize em: https://nodejs.org
   echo.
   pause

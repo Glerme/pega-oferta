@@ -104,6 +104,30 @@ export function garantirAvisoMoedas(texto: string, oferta: Parameters<typeof uso
   return `${texto.trimEnd()}\n${aviso}`;
 }
 
+/** Parcelamento informado no texto da oferta. Nunca inventa parcelas quando a oferta nao informa. */
+export function parcelasDaMensagem(texto: string, preco: number): string {
+  const limpo = (texto || "").replace(/https?:\/\/\S+/gi, " ");
+  // Formato com valor da parcela: "10x de R$ 19,99 sem juros", "12x R$ 100 s/ juros", "6x de R$ 25,00"
+  for (const m of limpo.matchAll(
+    /\b(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)(\s*(?:sem|s\/)\s*juros)?\b/gi
+  )) {
+    const qtd = Number(m[1]);
+    const valor = Number(m[2].replace(/\./g, "").replace(",", "."));
+    if (qtd < 2 || qtd > 36 || !Number.isFinite(valor) || valor <= 0) continue;
+    const total = qtd * valor;
+    if (preco > 0 && total >= preco * 0.97 && total <= preco * 1.35) {
+      return `${qtd}x de ${formatarMoeda(valor)}${m[3] ? " sem juros" : ""}`;
+    }
+  }
+  // Formato sem valor da parcela, mas informando expressamente sem juros: "em ate 10x sem juros", "12x s/ juros"
+  const semValor = limpo.match(/\b(\d{1,2})\s*x\s*(?:sem|s\/)\s*juros\b/i);
+  if (semValor) {
+    const qtd = Number(semValor[1]);
+    if (qtd >= 2 && qtd <= 36) return `${qtd}x sem juros`;
+  }
+  return "";
+}
+
 export function formatarMensagemOferta(
   oferta: {
     id?: string;
@@ -126,7 +150,7 @@ export function formatarMensagemOferta(
   const temAntigo = Boolean(oferta.preco > 0 && oferta.preco_antigo && oferta.preco_antigo > oferta.preco);
   const economiaVal = temAntigo && oferta.preco_antigo ? oferta.preco_antigo - oferta.preco : 0;
   const economiaFmt = economiaVal > 0 ? formatarMoeda(economiaVal) : "";
-  const parcelasFmt = oferta.preco >= 100 ? `10x de ${formatarMoeda(oferta.preco / 10)} sem juros` : "";
+  const parcelasFmt = parcelasDaMensagem(oferta.texto_original || "", oferta.preco);
   let blocoPreco = "";
   if (temAntigo && oferta.preco_antigo) {
     const desc = oferta.desconto_pct ? ` (-${oferta.desconto_pct}%)` : "";

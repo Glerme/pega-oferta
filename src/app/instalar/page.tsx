@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { TelaAcesso } from "@/components/acesso/tela";
@@ -133,9 +132,9 @@ export default function InstalarPage() {
 
         <div className="ac-linha-baixo">
           <span className="ac-dica">Banco local: SQLite (pasta dados/)</span>
-          <Link href="/" className="ac-link">
+          <a href="/" className="ac-link">
             Pular por agora
-          </Link>
+          </a>
         </div>
       </form>
     </TelaAcesso>

@@ -51,17 +51,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ erro: "Marca nao encontrada." }, { status: 404 });
   }
 
-  const parseada = await parsearTextoOferta(body.texto, marca);
+  const origemLabel = (body.origem_label || "").trim() || "API / Extensao";
+  // Mensagem espelhada de grupo/canal: tenta primeiro a foto da pagina do produto; sem ela, mantem a foto do grupo.
+  const espelhada = /^(WhatsApp|Telegram) · /.test(origemLabel) || body.espelho_ao_vivo === true;
+  const parseada = await parsearTextoOferta(body.texto, marca, espelhada);
   if (jaExisteRecente(parseada.hash_dedup)) {
     return NextResponse.json({ duplicada: true, parseada }, { status: 409 });
   }
 
   const id = gerarId("ofr");
-  const origemLabel = (body.origem_label || "").trim() || "API / Extensao";
-  const imagem =
-    (body.imagem_url || "").trim() ||
-    parseada.imagem_url ||
-    (body.imagem_base64 ? salvarFotoBase64(body.imagem_base64) : "");
+  const fotoGrupo = () => (body.imagem_url || "").trim() || (body.imagem_base64 ? salvarFotoBase64(body.imagem_base64) : "");
+  const imagem = espelhada
+    ? parseada.imagem_url || fotoGrupo()
+    : (body.imagem_url || "").trim() || parseada.imagem_url || (body.imagem_base64 ? salvarFotoBase64(body.imagem_base64) : "");
   const podeDisparar = Boolean(body.disparar && parseada.convertido);
   const autoAprovarEspelho = body.espelho_ao_vivo === true && getConfigAutomacao().aprovar_espelho;
   const statusInicial = parseada.convertido && (body.disparar || autoAprovarEspelho) ? "aprovada" : "nova";
