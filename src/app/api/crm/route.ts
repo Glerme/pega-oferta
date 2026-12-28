@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
+import { ofertasDosPedidos } from "@/lib/busca";
+import { lerCorpo } from "@/lib/corpo";
 import { gerarId, type Oferta } from "@/lib/db";
+import { conversasLigadas } from "@/lib/conversas";
 import { getDbV3, type CrmContato } from "@/lib/db-v3";
+import { avisaSozinho, avisoParado, salvarAvisaSozinho } from "@/lib/pedidos";
 
 export async function GET() {
   const db = getDbV3();
@@ -10,29 +14,22 @@ export async function GET() {
 
   const ofertasAtivas = db
     .prepare(
-      "SELECT * FROM ofertas WHERE status IN ('nova', 'aprovada', 'enviada') ORDER BY criado_em DESC LIMIT 100"
+      "SELECT * FROM ofertas WHERE status IN ('nova', 'aprovada', 'enviada') ORDER BY criado_em DESC LIMIT 300"
     )
     .all() as unknown as Oferta[];
 
-  const enriquecidos = contatos.map((c) => {
-    const termo = c.desejo_produto.trim().toLowerCase();
-    const matches = termo
-      ? ofertasAtivas.filter((o) => {
-          const bateNome = o.titulo.toLowerCase().includes(termo);
-          const batePreco =
-            c.desejo_preco_max <= 0 || (o.preco > 0 && o.preco <= c.desejo_preco_max);
-          return bateNome && batePreco;
-        })
-      : [];
-    return { ...c, ofertas_match: matches.slice(0, 3) };
+  const servem = ofertasDosPedidos(contatos, ofertasAtivas);
+  return NextResponse.json({
+    contatos: contatos.map((c) => ({ ...c, ofertas_match: (servem.get(c.id) ?? []).slice(0, 3) })),
+    conversas: Boolean(conversasLigadas()),
+    sozinho: avisaSozinho(),
+    parado: avisoParado(),
   });
-
-  return NextResponse.json({ contatos: enriquecidos });
 }
 
 export async function POST(req: Request) {
   const db = getDbV3();
-  const body = (await req.json()) as Partial<CrmContato>;
+  const body = await lerCorpo<Partial<CrmContato>>(req, "id", "nome", "telefone", "tags", "desejo_produto", "status", "notas");
   if (!body.nome?.trim()) {
     return NextResponse.json({ erro: "Nome obrigatorio." }, { status: 400 });
   }
@@ -59,7 +56,12 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   const db = getDbV3();
-  const body = (await req.json()) as Partial<CrmContato> & { id?: string };
+  const body = await lerCorpo<Partial<CrmContato> & { sozinho?: boolean }>(req, "id", "nome", "telefone", "tags", "desejo_produto", "status", "notas");
+  if (typeof body.sozinho === "boolean") {
+    if (body.sozinho && !conversasLigadas()) return NextResponse.json({ erro: "Ligue as Conversas primeiro." }, { status: 400 });
+    salvarAvisaSozinho(body.sozinho);
+    return NextResponse.json({ ok: true });
+  }
   if (!body.id) return NextResponse.json({ erro: "ID obrigatorio." }, { status: 400 });
 
   if (body.status) {

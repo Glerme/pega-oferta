@@ -8,7 +8,7 @@ import { getConfigOperacao, getDb, type Marca, type Oferta } from "./db";
 import { consultaShopee, credenciaisShopee, gerarLinkCurtoShopee } from "./shopee-api";
 import { encurtarParaGrupo, encurtarSeLigado } from "./link-proprio";
 import { fetchSeguro } from "./rede-segura";
-import { etiquetaDoLinkML, limparSubId, linkComRastreio, subIdDoDestino, tagAmazonValida, type RastreioCanal } from "./rastreio-link";
+import { etiquetaDoLinkML, limparSubId, linkComRastreio, semNomeDoProduto, subIdDoDestino, tagAmazonValida, type RastreioCanal } from "./rastreio-link";
 
 let pronto = false;
 function db() {
@@ -111,30 +111,34 @@ async function produtoShopee(link: string): Promise<string> {
 }
 
 /**
- * Link da oferta para um destino. Qualquer falha devolve o link de sempre, que continua
+ * Link da loja com a identificacao do destino. Qualquer falha devolve o link de sempre, que continua
  * creditando a sua conta (so perde a separacao por canal).
  */
-export async function linkDoDestino(
-  oferta: Pick<Oferta, "id" | "url_afiliado" | "loja">,
-  jid: string,
-  nome: string,
-  rede = "",
-  origemDoGrupo?: string
-): Promise<string> {
-  const url = oferta.url_afiliado;
-  let daLoja = url;
+export async function linkDaLojaNoDestino(url: string, jid: string, nome: string): Promise<string> {
   try {
     const r = rastreioDoDestino(jid, nome);
     if (/(^|\.)shopee\.com\.br$/i.test(new URL(url).hostname) && credenciaisShopee() && r.subid) {
       const produto = await produtoShopee(url);
       const novo = await gerarLinkCurtoShopee(produto, credenciaisShopee(), ["pegaoferta", r.subid]);
-      daLoja = novo.ok ? novo.link : url;
-    } else {
-      daLoja = linkComRastreio(url, r);
+      return novo.ok ? novo.link : url;
     }
+    return linkComRastreio(url, r);
   } catch {
-    daLoja = url;
+    return url;
   }
+}
+
+/**
+ * Link da oferta para um destino, ja curto se o link proprio ou dominio do grupo estiver ligado.
+ */
+export async function linkDoDestino(
+  oferta: Pick<Oferta, "id" | "url_afiliado"> & { loja?: string },
+  jid: string,
+  nome: string,
+  rede = "",
+  origemDoGrupo?: string
+): Promise<string> {
+  const daLoja = semNomeDoProduto(await linkDaLojaNoDestino(oferta.url_afiliado, jid, nome));
   // Story do Instagram nao tem link clicavel: quem clica vem pelo link na bio
   if (rede === "instagram") return daLoja;
   return origemDoGrupo

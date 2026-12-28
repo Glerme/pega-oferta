@@ -389,6 +389,24 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
   return (await expandirLink(urlInicial)).url;
 }
 
+/** Por onde o link passou ate chegar na loja, para a Sala de quebra mostrar. So os ultimos. */
+const lembrado = globalThis as typeof globalThis & { __pegaTrilhas?: Map<string, string[]> };
+const trilhas = (lembrado.__pegaTrilhas ??= new Map<string, string[]>());
+export const trilhaAte = (urlFinal: string) => trilhas.get(urlFinal) || [];
+
+/** A identificacao de afiliado que o link carrega, de quem quer que seja. "" = link limpo. */
+export function tagNoLink(url: string): string {
+  try {
+    const q = new URL(url).searchParams;
+    const shopee = q.get("utm_source") || "";
+    return (
+      q.get("tag") || q.get("matt_word") || (/^an_/.test(shopee) ? shopee.slice(3) : "") || q.get("aff_short_key") || q.get("aff_fcid")?.slice(0, 10) || ""
+    ).slice(0, 60);
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Igual a desencurtarUrl, mas diz se o produto do AliExpress foi tirado do productIds da pagina de
  * moedas/campanha (link "APP") e nao de uma pagina /item/ (link "PC"): quem tem os dois prefere o /item/.

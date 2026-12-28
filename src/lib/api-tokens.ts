@@ -14,29 +14,37 @@ export interface ApiTokenRow {
   ativo: number;
 }
 
-let inicializado = false;
+/** O que a chave pode: so ver, mexer na fila (e ver) ou tambem mandar mensagem. */
+export type Nivel = "ler" | "fila" | "enviar";
+const NIVEIS: Nivel[] = ["ler", "fila", "enviar"];
+export const alcanca = (tem: Nivel, precisa: Nivel) => NIVEIS.indexOf(tem) >= NIVEIS.indexOf(precisa);
+export const nivelValido = (v: unknown): Nivel | undefined => NIVEIS.find((n) => n === v);
+/** Chaves de antes dos niveis guardavam "ofertas,cupons,disparar,grupos" e podiam tudo: continuam podendo. */
+const nivelDe = (escopos: string): Nivel => nivelValido(escopos) ?? (escopos.includes("disparar") ? "enviar" : "ler");
+
+let inicializado: unknown = null;
 
 export function getDbTokens() {
   const db = getDb();
-  if (!inicializado) {
+  if (inicializado !== db) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS api_tokens (
         id TEXT PRIMARY KEY,
         nome TEXT NOT NULL,
         token TEXT NOT NULL UNIQUE,
         prefixo TEXT NOT NULL,
-        escopos TEXT NOT NULL DEFAULT 'ofertas,cupons,disparar,grupos',
+        escopos TEXT NOT NULL DEFAULT 'ler',
         ultimo_uso TEXT,
         criado_em TEXT NOT NULL,
         ativo INTEGER NOT NULL DEFAULT 1
       );
     `);
-    inicializado = true;
+    inicializado = db;
   }
   return db;
 }
 
-export function criarTokenApi(nome: string, escopos = "ofertas,cupons,disparar,grupos"): ApiTokenRow {
+export function criarTokenApi(nome: string, escopos: Nivel | string = "ofertas,cupons,disparar,grupos"): ApiTokenRow {
   const db = getDbTokens();
   const id = gerarId("tok");
   const segredo = crypto.randomBytes(24).toString("hex");
@@ -61,12 +69,12 @@ export function criarTokenApi(nome: string, escopos = "ofertas,cupons,disparar,g
   };
 }
 
-export function listarTokensApi(): Array<Omit<ApiTokenRow, "token"> & { token_preview: string }> {
+export function listarTokensApi(): Array<Omit<ApiTokenRow, "token"> & { token_preview: string; nivel: Nivel }> {
   const db = getDbTokens();
   const rows = db
     .prepare("SELECT id, nome, prefixo, escopos, ultimo_uso, criado_em, ativo FROM api_tokens WHERE ativo = 1 ORDER BY criado_em DESC")
     .all() as unknown as Array<Omit<ApiTokenRow, "token">>;
-  return rows.map((r) => ({ ...r, token_preview: r.prefixo }));
+  return rows.map((r) => ({ ...r, token_preview: r.prefixo, nivel: nivelDe(r.escopos) }));
 }
 
 export function revogarTokenApi(id: string): boolean {
@@ -100,32 +108,38 @@ export function tokenDoPedido(headers: Headers): string {
   return bearer || xKey;
 }
 
-/** O token de API (ou a PEGA_OFERTA_API_KEY) e valido? Retorna o nome de quem usou, ou null. */
-export function validarTokenApi(candidato: string): string | null {
+/** O token de API (ou a PEGA_OFERTA_API_KEY) e valido? Retorna quem usou e o que pode, ou null. */
+export function validarTokenApi(candidato: string): { nome: string; nivel: Nivel } | null {
   if (!candidato) return null;
   const envKey = (process.env.PEGA_OFERTA_API_KEY || "").trim();
-  if (envKey && iguaisSemVazarTempo(candidato, envKey)) return "env";
+  if (envKey && iguaisSemVazarTempo(candidato, envKey)) return { nome: "API", nivel: "enviar" };
 
   const db = getDbTokens();
   const row = db
-    .prepare("SELECT id, nome FROM api_tokens WHERE token = ? AND ativo = 1 LIMIT 1")
-    .get(candidato) as { id: string; nome: string } | undefined;
+    .prepare("SELECT id, nome, escopos FROM api_tokens WHERE token = ? AND ativo = 1 LIMIT 1")
+    .get(candidato) as { id: string; nome: string; escopos: string } | undefined;
   if (!row) return null;
   db.prepare("UPDATE api_tokens SET ultimo_uso = ? WHERE id = ?").run(new Date().toISOString(), row.id);
-  return row.nome;
+  return { nome: row.nome, nivel: nivelDe(row.escopos) };
 }
+
+export type Acesso =
+  | { ok: true; origem: string; nivel: Nivel; /** Programa de fora, com chave: vale o que voce segurou. */ deFora: boolean }
+  | { ok: false };
 
 /**
  * Autentica a /api/v1. Vale: token de API, PEGA_OFERTA_API_KEY, sessao do painel
  * ou o segredo interno (servico do WhatsApp e coletor). Sem nada disso, nega.
  */
-export function autenticarApiV1(req: Request): { ok: boolean; origem?: string } {
-  if (ehChamadaInterna(req.headers)) return { ok: true, origem: "interno" };
+export function autenticarApiV1(req: Request): Acesso {
+  if (ehChamadaInterna(req.headers)) return { ok: true, origem: "interno", nivel: "enviar", deFora: false };
 
-  const nome = validarTokenApi(tokenDoPedido(req.headers));
-  if (nome) return { ok: true, origem: nome };
+  const chave = validarTokenApi(tokenDoPedido(req.headers));
+  if (chave) return { ok: true, origem: chave.nome, nivel: chave.nivel, deFora: true };
 
-  if (usuarioPorCookie(lerCookie(req.headers, COOKIE_NOME))) return { ok: true, origem: "painel" };
+  if (usuarioPorCookie(lerCookie(req.headers, COOKIE_NOME))) {
+    return { ok: true, origem: "painel", nivel: "enviar", deFora: false };
+  }
 
   return { ok: false };
 }

@@ -1,3 +1,7 @@
+import { canalValido, type Canal } from "@/lib/canais";
+import { fotosDosGrupos } from "@/lib/conversas";
+import { anotarEscolha } from "@/lib/curadoria";
+import { responderSeMudou } from "@/lib/versao";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { lerPalavrasNicho, LIMITE_PALAVRAS_NICHO, NICHOS } from "@/lib/nichos";
@@ -34,19 +38,26 @@ const filtrosPersonalizados = z.object({
 export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const jid = params.get("esteira");
-  if (jid) return NextResponse.json(esteiraDoGrupo(jid));
+  if (jid) return responderSeMudou(req, () => esteiraDoGrupo(jid));
   if (params.get("painel")) return NextResponse.json(esteiraUnica(params.get("grupo") || null));
-  const resumo = new Map(resumoDosGrupos().map((r) => [r.jid, r]));
-  return NextResponse.json({
-    grupos: listarGrupos().map((g) => ({
+  const canal = canalValido(params.get("canal"));
+  return responderSeMudou(req, () => listarComResumo(canal));
+}
+
+function listarComResumo(canal?: Canal) {
+  const resumo = new Map(resumoDosGrupos(canal).map((r) => [r.jid, r]));
+  const fotos = fotosDosGrupos();
+  return {
+    grupos: listarGrupos(canal).map((g) => ({
       ...g,
+      foto: fotos.get(g.jid) || "",
       postadas_hoje: resumo.get(g.jid)?.postadas_hoje ?? 0,
       na_fila: resumo.get(g.jid)?.na_fila ?? 0,
       descartadas: resumo.get(g.jid)?.descartadas ?? 0,
     })),
     nichos: NICHOS.map((n) => ({ id: n.id, nome: n.nome })),
     categorias_personalizadas: listarCategoriasGrupo(),
-  });
+  };
 }
 
 export async function POST(req: Request) {

@@ -88,7 +88,29 @@ export async function urlPublica(url: string): Promise<boolean> {
 
 export class EnderecoBloqueado extends Error {
   constructor(url: string) {
-    super(`Endereco local/privado bloqueado: ${url}`);
+    super(`Endereço local ou da rede interna bloqueado: ${url}`);
+  }
+}
+
+/** O nome do site nao abriu: quase sempre e a internet que caiu, e nao um endereco proibido. */
+export class SemInternet extends EnderecoBloqueado {
+  constructor(url: string) {
+    super(url);
+    this.message = `Sem internet, ou o site ${new URL(url).hostname} não existe.`;
+  }
+}
+export const ehSemInternet = (erro: string) => erro.startsWith("Sem internet");
+
+async function motivoDoBloqueio(url: string): Promise<EnderecoBloqueado> {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase();
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password || !host.includes(".") || host.startsWith("[") || isIP(host) || host.endsWith(".localhost")) {
+      return new EnderecoBloqueado(url);
+    }
+    return await lookup(host).then(() => new EnderecoBloqueado(url), () => new SemInternet(url));
+  } catch {
+    return new EnderecoBloqueado(url);
   }
 }
 
@@ -104,7 +126,7 @@ export async function fetchSeguro(
   const seguir = (init.redirect ?? "follow") === "follow";
   let atual = url;
   for (let pulo = 0; ; pulo++) {
-    if (!(await urlPublica(atual))) throw new EnderecoBloqueado(atual);
+    if (!(await urlPublica(atual))) throw await motivoDoBloqueio(atual);
     const res = await fetch(atual, { ...init, redirect: "manual" });
     const local = res.headers.get("location");
     if (!seguir || res.status < 300 || res.status >= 400 || !local) return res;

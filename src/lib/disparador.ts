@@ -14,13 +14,21 @@ import { origemDosLinksDoGrupo } from "./dominios";
 import { grupoPorJid } from "./grupos";
 import { MSG_LINK_AGREGADOR, MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG, MSG_SEM_SUA_TAG } from "./motivos-link";
 export { MSG_LISTA_OUTRO_PERFIL, MSG_LISTA_SEM_TAG } from "./motivos-link";
-import { EnderecoBloqueado, fetchConexao } from "./rede-segura";
+import { canalDoDestino, PREFIXO_CONEXAO, PREFIXO_TELEGRAM } from "./canais";
+import { EnderecoBloqueado, SemInternet, fetchConexao } from "./rede-segura";
 import { lerTagMercadoLivre, linkComTagDoUsuario, linkDeLojaOficial, listaDeOutroPerfil } from "./afiliado";
 import { credenciaisShopee } from "./shopee-api";
 import { credenciaisAliExpress } from "./aliexpress-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
 import { PREFIXO_BUFFER, publicarOfertaNoBuffer } from "./buffer";
+import { lerRegrasTelegram, postarNoTelegram } from "./telegram";
 import type { TemaArte } from "./arte-temas";
+
+/** Mensagem de quem ainda nao escreveu a sua. */
+export const TEMPLATE_PADRAO = "🔥 *{{titulo}}*\n\n💰 {{bloco_preco}}\n{{bloco_cupom}}\n\n🛒 {{link}}";
+
+/** O envio saiu daqui mas ninguem confirmou: pode ter chegado. Nao se tenta de novo sozinho. */
+export const NAO_CONFIRMOU = /não confirmou|nao respondeu ao envio/;
 
 export interface ResultadoDisparo {
   ok: boolean;
@@ -44,7 +52,7 @@ export function motivoListaSocial(url: string | null | undefined, marca: Pick<Ma
 
 /** Motivo para bloquear o envio, ou null se o link e de loja oficial e tem a sua tag. */
 export function motivoBloqueioLink(
-  oferta: Oferta,
+  oferta: Pick<Oferta, "url_afiliado" | "url_original">,
   marca: Marca | undefined,
   // Quem lista varias ofertas le as credenciais uma vez e passa aqui.
   apis = { shopeeApiAtiva: Boolean(credenciaisShopee()), aliexpressApiAtiva: Boolean(credenciaisAliExpress()) }
@@ -70,7 +78,7 @@ export const MOTIVO_SEM_FOTO = "Sem foto";
 
 /** Foto utilizavel: URL http(s). Vazio ou qualquer outra coisa nao vale (a pessoa precisa ver o que e). */
 export function temFoto(url: string | null | undefined): boolean {
-  return /^https?:\/\/\S+$/i.test((url || "").trim());
+  return /^(\/fotos\/|https?:\/\/)\S+$/i.test((url || "").trim());
 }
 
 /** Modo teste ligado? Todo envio pro WhatsApp tem que perguntar isso antes de sair. */
@@ -329,9 +337,17 @@ async function enviarParaConexao(
 
     return { ok: false, detalhe: "Tipo de conexao desconhecido." };
   } catch (err) {
+    if (err instanceof Error && err.name === "TimeoutError") return { ok: false, detalhe: "A conexão demorou e não confirmou o envio." };
     return {
       ok: false,
-      detalhe: err instanceof EnderecoBloqueado ? "Endereço local ou da rede interna bloqueado. Se a sua API roda na sua rede, coloque PEGA_PERMITIR_ENDPOINT_LOCAL=1 no .env e reinicie." : err instanceof Error ? err.message : "Falha na comunicacao externa.",
+      detalhe:
+        err instanceof SemInternet
+          ? err.message
+          : err instanceof EnderecoBloqueado
+          ? "Endereço local ou da rede interna bloqueado. Se a sua API roda na sua rede, coloque PEGA_PERMITIR_ENDPOINT_LOCAL=1 no .env e reinicie."
+          : err instanceof Error
+          ? err.message
+          : "Falha na comunicacao externa.",
     };
   }
 }
@@ -520,6 +536,14 @@ export function bloqueioGlobal(): { motivo: "limite" | "horario" | "intervalo"; 
     : null;
 }
 
+/**
+ * D4: um limite diario unico somando WhatsApp, Telegram e Redes, horario unico e intervalo sorteado
+ * entre minimo e maximo valendo para todos os canais juntos.
+ */
+export function travaDoDestino(_destino: string): string | null {
+  return bloqueioGlobal()?.detalhe ?? null;
+}
+
 export function checarTravas(ofertaId: string, mensagem: string): ResultadoDisparo | null {
   const bloqueio = bloqueioGlobal();
   if (!bloqueio) return null;
@@ -540,6 +564,8 @@ export interface ResultadoDisparoGrupos {
   total: number;
   mensagem: string;
   imagem_url: string;
+  /** O canal esta fora do ar: trocar de oferta nao resolve. */
+  fora?: boolean;
   resultados: { destino: string; ok: boolean; erro?: string; ignorado_duplicado?: boolean }[];
 }
 
@@ -596,6 +622,7 @@ export async function dispararOfertaEmGrupos(
     ? destinos.length
     : Math.max(0, cfg.limite_diario - contarEnviosHoje());
   let usados = 0;
+  let fora = 0;
   const modoTeste = cfg.modo_teste;
   for (const destino of destinos) {
     if (usados >= vagas) {
@@ -610,28 +637,57 @@ export async function dispararOfertaEmGrupos(
         continue;
       }
     }
-    const viaBuffer = destino.startsWith(PREFIXO_BUFFER);
+    const canal = canalDoDestino(destino);
+    const viaBuffer = canal === "redes";
+    const viaTelegram = canal === "telegram";
+    const viaConexao = destino.startsWith(PREFIXO_CONEXAO);
+    const conexao = viaConexao
+      ? (db.prepare("SELECT * FROM conexoes WHERE id = ? AND ativa = 1").get(destino.slice(PREFIXO_CONEXAO.length)) as Conexao | undefined)
+      : undefined;
+    // D5: conexao antiga (ex.: Wuzapi) recebe apenas ofertas da propria marca
+    if (viaConexao && (!conexao || conexao.marca_id !== oferta.marca_id)) {
+      resultados.push({
+        destino,
+        ok: false,
+        erro: conexao ? "Essa conexão pertence a outra marca." : "Essa conexão não está ativa.",
+      });
+      if (!conexao) fora++;
+      continue;
+    }
     // Rastreamento: o link sai com a identificacao deste destino (tag, etiqueta, sub-ID)
     const infoDestino = grupoPorJid(destino);
-    const rede = viaBuffer ? infoDestino?.instancia || "" : "whatsapp";
+    const rede = viaBuffer ? infoDestino?.instancia || "" : viaTelegram ? "telegram" : "whatsapp";
+    const origemDestino = !viaBuffer ? await origemDosLinksDoGrupo(infoDestino?.dominio_links || "") : undefined;
     const urlCanal = viaBuffer
       ? await linkDoDestino(oferta, destino, infoDestino?.nome || "", rede)
-      : await linkDoGrupo(oferta, destino, infoDestino);
+      : await linkDoDestino(oferta, destino, infoDestino?.nome || "", rede, origemDestino);
     const ofertaCanal = urlCanal === oferta.url_afiliado ? oferta : { ...oferta, url_afiliado: urlCanal };
+    const modeloDestino = (viaTelegram && lerRegrasTelegram().texto) || templatePadrao;
     const textoCanal = mensagemCustom
       ? viaBuffer
         ? mensagemCustom.split(oferta.url_afiliado).join(urlCanal)
         : mensagemCustom.split(oferta.url_afiliado).join(urlCanal).split(linkCurtoOferta(oferta)).join(urlCanal)
-      : formatarMensagemOferta(ofertaCanal, templatePadrao, {
+      : formatarMensagemOferta(ofertaCanal, modeloDestino, {
           ...extrasMensagemOferta(marca),
           link: viaBuffer ? undefined : urlCanal,
         });
     const mensagemCanal = textoCanal === textoOriginal ? mensagem : filtrarMensagem(textoCanal);
-    // Modo teste: registra como simulado e nao manda nada (WhatsApp ou outras redes; vale pro clique manual tambem)
+    const nomeCanalBanco = viaBuffer ? "buffer" : viaTelegram ? "telegram" : conexao?.tipo || "whatsapp_baileys";
+    // Modo teste: registra como simulado e nao manda nada (WhatsApp, Telegram, conexoes ou redes)
     if (modoTeste) {
       db.prepare(
-        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, ?, ?, 'simulado', ?, ?, ?)"
-      ).run(gerarId("env"), oferta.id, viaBuffer ? "buffer" : "whatsapp_baileys", destino, MSG_MODO_TESTE, mensagemCanal, new Date().toISOString());
+        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em, msg_id, instancia) VALUES (?, ?, ?, ?, ?, 'simulado', ?, ?, ?, '', ?)"
+      ).run(
+        gerarId("env"),
+        oferta.id,
+        conexao?.id || null,
+        nomeCanalBanco,
+        destino,
+        MSG_MODO_TESTE,
+        mensagemCanal,
+        new Date().toISOString(),
+        viaTelegram ? infoDestino?.instancia || "" : opcoes.instancia || ""
+      );
       agendarProximoEnvio(cfg);
       usados++;
       resultados.push({ destino, ok: true });
@@ -658,6 +714,28 @@ export async function dispararOfertaEmGrupos(
       if (r.ok) agendarProximoEnvio(cfg);
       continue;
     }
+    if (viaTelegram) {
+      const r = await postarNoTelegram(infoDestino?.instancia || "", destino.slice(PREFIXO_TELEGRAM.length), mensagemCanal, oferta.imagem_url);
+      if (r.ok) usados++;
+      else enviosGrupoRecentes.delete(chave);
+      resultados.push({ destino, ok: r.ok, erro: r.ok ? undefined : r.detalhe });
+      db.prepare(
+        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em, msg_id, instancia) VALUES (?, ?, NULL, 'telegram', ?, ?, ?, ?, ?, ?, ?)"
+      ).run(gerarId("env"), oferta.id, destino, r.ok ? "enviado" : "erro", r.detalhe, mensagemCanal, new Date().toISOString(), r.msg_id || "", infoDestino?.instancia || "");
+      if (r.ok) agendarProximoEnvio(cfg);
+      continue;
+    }
+    if (viaConexao && conexao) {
+      const r = await enviarParaConexao(conexao, mensagemCanal, ofertaCanal, urlCanal);
+      if (r.ok) usados++;
+      else enviosGrupoRecentes.delete(chave);
+      resultados.push({ destino, ok: r.ok, erro: r.ok ? undefined : r.detalhe });
+      db.prepare(
+        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run(gerarId("env"), oferta.id, conexao.id, conexao.tipo, destino, r.ok ? "enviado" : "erro", r.detalhe, mensagemCanal, new Date().toISOString());
+      if (r.ok) agendarProximoEnvio(cfg);
+      continue;
+    }
     try {
       const res = await fetch(`${WA_URL}/enviar`, {
         method: "POST",
@@ -671,28 +749,37 @@ export async function dispararOfertaEmGrupos(
           ...midiaOfertaWhatsApp(oferta, urlCanal),
         }),
       });
-      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string };
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string; id?: string; instancia?: string };
       const ok = Boolean(res.ok && d.ok);
       if (ok) usados++;
+      else enviosGrupoRecentes.delete(chave);
+      if (res.status === 503) fora++;
       resultados.push({ destino, ok, erro: d.erro });
-      db.prepare(
-        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, 'whatsapp_baileys', ?, ?, ?, ?, ?)"
-      ).run(
-        gerarId("env"),
-        oferta.id,
-        destino,
-        ok ? "enviado" : "erro",
-        ok ? "Enviado direto para grupo via WhatsApp QR." : d.erro || "Falha no envio.",
-        mensagemCanal,
-        new Date().toISOString()
-      );
+      if (res.status !== 503) {
+        db.prepare(
+          "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em, msg_id, instancia) VALUES (?, ?, NULL, 'whatsapp_baileys', ?, ?, ?, ?, ?, ?, ?)"
+        ).run(
+          gerarId("env"),
+          oferta.id,
+          destino,
+          ok ? "enviado" : "erro",
+          ok ? "Enviado direto para grupo via WhatsApp QR." : d.erro || "Falha no envio.",
+          mensagemCanal,
+          new Date().toISOString(),
+          d.id || "",
+          d.instancia || opcoes.instancia || ""
+        );
+      }
       if (ok) agendarProximoEnvio(cfg);
     } catch (e) {
       enviosGrupoRecentes.delete(chave);
+      fora++;
       resultados.push({
         destino,
         ok: false,
-        erro: "WhatsApp nao respondeu. Ele esta conectado? (rode npm run tudo)",
+        erro: e instanceof Error && e.name === "TimeoutError"
+          ? "O WhatsApp demorou e não confirmou o envio."
+          : "WhatsApp nao respondeu. Ele esta conectado? (rode npm run tudo)",
       });
     }
   }
@@ -716,6 +803,7 @@ export async function dispararOfertaEmGrupos(
           : `Enviada em ${enviados} de ${destinos.length} grupo(s).`
         : primeiroErro || "WhatsApp nao respondeu. Ele esta conectado?",
     enviados,
+    fora: fora > 0 && !enviados,
     resultados,
   };
 }

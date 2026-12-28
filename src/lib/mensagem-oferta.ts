@@ -135,11 +135,11 @@ export function formatarMensagemOferta(
     nome_produto?: string;
     loja: string;
     preco: number;
-    preco_antigo: number | null;
-    desconto_pct: number | null;
+    preco_antigo?: number | null;
+    desconto_pct?: number | null;
     cupom: string;
     url_afiliado: string;
-    imagem_url: string;
+    imagem_url?: string;
     url_original?: string | null;
     texto_original?: string | null;
   },

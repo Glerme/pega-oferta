@@ -32,7 +32,7 @@ const CODIGO_REDE: Record<string, string> = {
 /** Sub-ID a partir do destino: codigo do canal + nome, so letras e numeros (a Shopee recusa simbolo). */
 export function subIdDoDestino(jid: string, nome: string): string {
   if (jid === "bio") return "bio";
-  let prefixo = jid.endsWith("@g.us") ? "wa" : "pg";
+  let prefixo = jid.endsWith("@g.us") ? "wa" : jid.endsWith("@newsletter") ? "wc" : jid.startsWith("telegram:") ? "tg" : "pg";
   let resto = nome || jid;
   // Canal das redes: "Instagram (story) · perfil" vira "ig" + perfil
   const rede = /^([A-Za-z]+)[^·]*·\s*(.+)$/.exec(resto);
@@ -94,6 +94,13 @@ export function linkComRastreio(url: string, r: Partial<RastreioCanal>): string 
     return u.toString();
   }
   return url;
+}
+
+/** Mercado Livre: tira o nome do produto do meio do link. O codigo do produto, os filtros e a tag ficam como estao. */
+export function semNomeDoProduto(url: string): string {
+  return url
+    .replace(/^(https:\/\/www\.mercadolivre\.com\.br)\/[^/?#]+(\/(?:p\/MLB|up\/MLBU)\d+(?=[?#]|$))/, "$1$2")
+    .replace(/^(https:\/\/produto\.mercadolivre\.com\.br\/MLB-\d+-)[^/?#]+(_JM(?=[?#]|$))/, "$1$2");
 }
 
 // ---------- Link proprio (link curto que conta clique) ----------

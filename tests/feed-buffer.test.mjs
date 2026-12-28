@@ -60,10 +60,10 @@ test("legenda do post: modelo do PO, #publi primeiro, nicho e lista fixa sem rep
   const l = legendaPost({ titulo: "🔥 *Fone Bluetooth JBL*", preco: 99.9, desconto_pct: 40, cupom: "PEGA10" }, "#Promo, achados #minha-loja");
   assert.equal(
     l,
-    "🔥 Fone Bluetooth JBL\n💰 R$ 99,90 (−40%) · 🏷️ cupom PEGA10\n👉 Link na bio · Grupo grátis na bio\n\n#publi #achados #ofertas #promocao #tecnologia #eletronicos #promo #minhaloja"
+    "#publi\n🔥 Fone Bluetooth JBL\n💰 R$ 99,90 (−40%) · 🏷️ cupom PEGA10\n👉 Link na bio · Grupo grátis na bio\n\n#achados #ofertas #promocao #tecnologia #eletronicos #promo #minhaloja"
   );
   assert.equal(conferirLegenda(l), "");
-  assert.equal(legendaPost({ titulo: "Coisa", preco: 10, desconto_pct: null, cupom: "" }, "").split("\n")[1], "💰 R$ 10,00");
+  assert.equal(legendaPost({ titulo: "Coisa", preco: 10, desconto_pct: null, cupom: "" }, "").split("\n")[2], "💰 R$ 10,00");
   assert.deepEqual(lerHashtags("#a #a b,c"), ["#a", "#b", "#c"]);
   // Nicho: no maximo 5 depois do #publi
   assert.equal(hashtagsFeed(["fone", "airfryer", "ração pet!"], "").split(" ").length, 6);
@@ -185,7 +185,7 @@ test("legenda do carrossel: titulo, uma linha por oferta com cupom so se houver,
   );
   assert.equal(
     l,
-    "ACHADOS DO DIA\n\n1. Fone Bluetooth · R$ 99,90 · cupom PEGA10\n2. Airfryer 4L · R$ 299,00\n\n👉 Arrasta pro lado · links de todos na bio\n\n#publi #achados #ofertas #promocao #tecnologia #eletronicos"
+    "#publi\n\nACHADOS DO DIA\n\n1. Fone Bluetooth · R$ 99,90 · cupom PEGA10\n2. Airfryer 4L · R$ 299,00\n\n👉 Arrasta pro lado · links de todos na bio\n\n#achados #ofertas #promocao #tecnologia #eletronicos"
   );
   assert.equal(conferirLegenda(l), "");
 });
@@ -238,7 +238,7 @@ test("Esteira: monta 1 rascunho por dia com as melhores ofertas e o dono aprova 
   assert.equal(posts[0].mode, "addToQueue");
   assert.equal(posts[0].channelId, "ig1");
   assert.equal(posts[0].assets.length, 4);
-  assert.match(posts[0].text, /^ACHADOS DO DIA\n/);
+  assert.match(posts[0].text, /^#publi\n\nACHADOS DO DIA\n/);
   assert.equal(rascunhoDoDia().status, "enviado");
   assert.equal((await aprovarRascunho()).ok, false);
   assert.equal(posts.length, 1);

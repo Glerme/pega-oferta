@@ -10,6 +10,7 @@ import sharp from "sharp";
 import { corSobre, RE_ARQUIVO_ARTE, type TemaArte } from "./arte-temas";
 import { fontesInstrument, fotoDoProduto, logoPronto, LOJAS, reais, setaCima, zonaSticker, type DadosArte, type ModeloArte } from "./arte-story";
 import { pastaArtes } from "./fotos";
+import { quebraLigada } from "./quebra";
 
 export type FormatoArte = "story" | "feed";
 
@@ -239,7 +240,7 @@ export async function gerarArteAchado(p: {
           ))}
           <div style={{ display: "flex", alignItems: "center", marginTop: 44 }}>
             {botao(`${p.capa.total} OFERTAS`, 34, 999, "16px 38px")}
-            <div style={{ fontSize: 28, fontWeight: 600, color: c.texto_2, marginLeft: 24 }}>Preços conferidos hoje</div>
+            {quebraLigada() && <div style={{ fontSize: 28, fontWeight: 600, color: c.texto_2, marginLeft: 24 }}>Preços conferidos hoje</div>}
           </div>
         </div>
         <div style={{ flexGrow: 1 }} />

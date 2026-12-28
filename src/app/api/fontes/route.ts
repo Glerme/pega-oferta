@@ -1,24 +1,46 @@
 import { NextResponse } from "next/server";
+import { comoEstaoAsFontes } from "@/lib/coleta";
+import { lerCorpo } from "@/lib/corpo";
 import { getDb, gerarId, normalizarUrlFonte, type Fonte } from "@/lib/db";
+import { getConfigAutomacao, lerBuscaMin, salvarBuscaMin, salvarConfigAutomacao } from "@/lib/db-v4";
 
 export async function GET() {
   const db = getDb();
   const fontes = db
     .prepare("SELECT * FROM fontes ORDER BY criado_em DESC")
     .all() as unknown as Fonte[];
-  return NextResponse.json({ fontes });
+  return NextResponse.json({
+    fontes,
+    paradas: comoEstaoAsFontes(),
+    busca_min: lerBuscaMin(),
+    auto_ativo: getConfigAutomacao().ativo,
+  });
+}
+
+/** De quantos em quantos minutos cada fonte e lida, e se a Busca automatica esta ligada (D6). */
+export async function PATCH(req: Request) {
+  const { busca_min, auto_ativo } = await lerCorpo<{ busca_min?: unknown; auto_ativo?: unknown }>(req);
+  if (auto_ativo !== undefined) {
+    salvarConfigAutomacao({ ativo: Boolean(auto_ativo) });
+  }
+  if (busca_min !== undefined) {
+    const min = Number(busca_min);
+    if (!Number.isFinite(min) || min <= 0) return NextResponse.json({ erro: "Informe os minutos." }, { status: 400 });
+    salvarBuscaMin(min);
+  }
+  return NextResponse.json({ busca_min: lerBuscaMin(), auto_ativo: getConfigAutomacao().ativo });
 }
 
 export async function POST(req: Request) {
   const db = getDb();
-  const body = (await req.json()) as {
+  const body = await lerCorpo<{
     nome?: string;
     tipo?: "rss" | "espelho" | "webhook";
     url?: string;
     loja_padrao?: string;
     marca_id?: string;
     intervalo_min?: number;
-  };
+  }>(req, "nome", "tipo", "url", "loja_padrao", "marca_id");
 
   if (!body.nome?.trim()) {
     return NextResponse.json({ erro: "Nome da fonte obrigatorio." }, { status: 400 });
