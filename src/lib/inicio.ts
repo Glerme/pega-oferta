@@ -3,6 +3,7 @@ import { conversasLigadas, getDbConversas } from "./conversas";
 import { inicioDoDiaISO } from "./disparador";
 import { estadoDoPainel } from "./estado-painel";
 import { condicaoNaFila, destinosDoFunil, lerFunil } from "./funil";
+import { limiteDaFilaISO } from "./grupos";
 import { oQueEstaSeguro } from "./pausas";
 import { getDbQuebra } from "./quebra";
 import { rastreioDoDestino, vendasDesde } from "./rastreio";
@@ -54,6 +55,7 @@ export async function lerInicio() {
 
   const destinos = destinosDoFunil();
   const grupos = destinos.map((d) => d.jid);
+  const corteFila = limiteDaFilaISO();
   const saiu = "o.id IN (SELECT e.oferta_id FROM envios e WHERE e.status = 'enviado' AND e.criado_em >= ?)";
 
   const vendas = vendasDesde(atras(30)).filter((v) => !/cancel/i.test(v.status));
@@ -74,7 +76,7 @@ export async function lerInicio() {
       seguro: seguro.tudo || seguro.canais.has(id),
       destinos: meus.length,
       sozinhos: meus.filter((x) => x.auto).length,
-      na_fila: jids.length ? n(`SELECT COUNT(*) AS n FROM ofertas o WHERE o.exemplo = 0 AND o.status != 'descartada' AND ${condicaoNaFila(jids.length)}`, ...jids) : 0,
+      na_fila: jids.length ? n(`SELECT COUNT(*) AS n FROM ofertas o WHERE o.exemplo = 0 AND o.status != 'descartada' AND ${condicaoNaFila(jids.length)}`, corteFila, ...jids) : 0,
       hoje: n(`SELECT COUNT(DISTINCT e.oferta_id) AS n FROM envios e WHERE e.status = 'enviado' AND e.criado_em >= ? AND ${ENVIOS_DO_CANAL[id]}`, hoje),
       comissao: vendas.filter((v) => v.subid && dono.get(v.subid) === id).reduce((s, v) => s + v.comissao, 0),
     };
@@ -100,7 +102,7 @@ export async function lerInicio() {
     numero: painel.whatsapp.conectado ? painel.whatsapp.numero.slice(-4) : "",
     etapas: {
       chegaram: { lojas: contar("o.criado_em >= ?", semana), hoje: n("SELECT COUNT(*) AS n FROM ofertas WHERE exemplo = 0 AND criado_em >= ?", hoje) },
-      fila: { lojas: contar(`o.status != 'descartada' AND ${condicaoNaFila(grupos.length)}`, ...grupos), hoje: null },
+      fila: { lojas: contar(`o.status != 'descartada' AND ${condicaoNaFila(grupos.length)}`, corteFila, ...grupos), hoje: null },
       sairam: { lojas: contar(saiu, semana), hoje: n("SELECT COUNT(DISTINCT oferta_id) AS n FROM envios WHERE status = 'enviado' AND criado_em >= ?", hoje) },
       venderam: { lojas: vendeu, hoje: vendas.filter((v) => v.comprado_em >= hoje).length },
     },

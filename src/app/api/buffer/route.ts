@@ -14,7 +14,7 @@ import {
 import { lerRegrasRedes } from "@/lib/regras-redes";
 import { aplicarRegrasNoCanal } from "@/lib/regras-redes-canais";
 import { lerModeloArte, salvarModeloArte, validarModelo } from "@/lib/arte-story";
-import { adicionarGrupo, atualizarGrupo, listarGrupos, removerGrupo } from "@/lib/grupos";
+import { adicionarGrupo, atualizarGrupo, limiteDaFilaISO, listarGrupos, removerGrupo } from "@/lib/grupos";
 import { getConfigOperacao, getDb, type Marca, type Oferta } from "@/lib/db";
 import { inicioDoDiaISO } from "@/lib/disparador";
 import { aplicarPalavrasBloqueadas } from "@/lib/filtro-oferta";
@@ -45,8 +45,12 @@ function destinos() {
   const fila = new Map(
     (
       db
-        .prepare("SELECT jid, COUNT(*) AS n FROM grupo_esteira WHERE jid LIKE 'buffer:%' AND status = 'fila' GROUP BY jid")
-        .all() as Array<{ jid: string; n: number }>
+        .prepare(
+          `SELECT x.jid, COUNT(*) AS n FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
+           WHERE x.jid LIKE 'buffer:%' AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?
+           GROUP BY x.jid`
+        )
+        .all(limiteDaFilaISO()) as Array<{ jid: string; n: number }>
     ).map((r) => [r.jid, r.n])
   );
   return grupos

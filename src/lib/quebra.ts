@@ -4,6 +4,7 @@ import { getDbV3, registrarPrecoHistorico } from "./db-v3";
 import { acabou, lerPaginaAmazon, lida, semAcesso, type LeituraLoja } from "./leitura-loja";
 import { chaveDoProduto, ESPERA_VOCE, prepararQuebra } from "./quebra-banco";
 import { fetchSeguro } from "./rede-segura";
+import { credenciaisAliExpress } from "./aliexpress-api";
 import { credenciaisShopee, precoProdutoShopee } from "./shopee-api";
 import { julgar, passaSozinha, resumirHistorico, type Motivo, type Rigor, type Veredito } from "./veredito";
 
@@ -165,7 +166,11 @@ export function montarCaminho(o: Pick<Oferta, "url_original" | "url_afiliado">, 
 
 function problemaDoLink(o: Oferta, marca: Marca | undefined): string {
   if (!linkDeLojaOficial(o.url_afiliado) || !chegouNaLoja(o.url_original)) return "O link não chega em nenhuma loja";
-  const minha = linkComTagDoUsuario(o.url_afiliado, marca, { shopeeApiAtiva: Boolean(credenciaisShopee()), urlOriginal: o.url_original });
+  const minha = linkComTagDoUsuario(o.url_afiliado, marca, {
+    shopeeApiAtiva: Boolean(credenciaisShopee()),
+    aliexpressApiAtiva: Boolean(credenciaisAliExpress()),
+    urlOriginal: o.url_original,
+  });
   return minha ? "" : `Sem a sua tag de afiliado: ${NOMES_LOJAS[detectarLoja(o.url_afiliado)] || "loja"}`;
 }
 

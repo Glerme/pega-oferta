@@ -2,7 +2,7 @@ import { canalDoDestino, resumirCanais, type Canal, type SituacaoNoCanal } from 
 import { abrirNotas, anotarEscolha, type OfertaComNota } from "./curadoria";
 import { inicioDoDiaISO } from "./disparador";
 import { condicaoNaFila, destinosDaOferta, destinosDoFunil, type DestinoFunil } from "./funil";
-import { enviarDoGrupo, getDbGrupos, moverNaEsteira, triarTodos } from "./grupos";
+import { enviarDoGrupo, getDbGrupos, limiteDaFilaISO, moverNaEsteira, triarTodos } from "./grupos";
 import { oQueEstaSeguro } from "./pausas";
 import { decidir, lerLista } from "./quebra";
 import { ESPERA_VOCE } from "./quebra-banco";
@@ -56,14 +56,15 @@ export function lerOfertas(f: { estado: FiltroEstado; dias: number; loja?: strin
   if (f.busca) por("(LOWER(o.titulo) LIKE ? OR LOWER(o.cupom) LIKE ?)", `%${f.busca.toLowerCase()}%`, `%${f.busca.toLowerCase()}%`);
 
   const naFila = condicaoNaFila(jids.length);
+  const corteFila = limiteDaFilaISO();
   const saiu = "EXISTS (SELECT 1 FROM envios e WHERE e.oferta_id = o.id AND e.status IN ('enviado', 'simulado'))";
   // Fila e o que espera voce aparecem inteiros; o resto respeita o periodo
   const estados: Record<FiltroEstado, { sql: string; v: string[] }> = {
     todas: { sql: "o.criado_em >= ?", v: [desde] },
     espera: { sql: `COALESCE(${ESPERA_VOCE}, 0)`, v: [] },
-    fila: { sql: naFila, v: jids },
+    fila: { sql: naFila, v: [corteFila, ...jids] },
     saiu: { sql: `o.criado_em >= ? AND ${saiu}`, v: [desde] },
-    fora: { sql: `o.criado_em >= ? AND q.passa IS NOT 0 AND COALESCE(q.veredito, 'x') != '' AND NOT ${naFila} AND NOT ${saiu}`, v: [desde, ...jids] },
+    fora: { sql: `o.criado_em >= ? AND q.passa IS NOT 0 AND COALESCE(q.veredito, 'x') != '' AND NOT ${naFila} AND NOT ${saiu}`, v: [desde, corteFila, ...jids] },
   };
   const de = (e: FiltroEstado) => `FROM ofertas o LEFT JOIN quebra q ON q.oferta_id = o.id WHERE ${partes.join(" AND ")} AND ${estados[e].sql}`;
   const total = Object.fromEntries(
@@ -103,7 +104,7 @@ export function lerOfertas(f: { estado: FiltroEstado; dias: number; loja?: strin
         nota: n.nota,
         ganho: n.ganho,
         porque: n.porque,
-        canais: resumirCanais(destinosDaOferta(String(l.id), destinos)),
+        canais: resumirCanais(destinosDaOferta(String(l.id), destinos, corteFila)),
       };
     }),
   };

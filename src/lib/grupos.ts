@@ -86,6 +86,12 @@ let pronto: DatabaseSync | null = null;
 /** So entra na fila o que a Sala de quebra liberou. Com a sala desligada ou oferta sem linha nela, segue normalmente. */
 export const PASSOU_NA_QUEBRA = "NOT EXISTS (SELECT 1 FROM quebra q WHERE q.oferta_id = o.id AND q.passa IS NOT 1)";
 
+/** Corte de validade da fila: a mesma regra que o envio automatico usa para ignorar ofertas vencidas. */
+export function limiteDaFilaISO(agora = Date.now()): string {
+  const horas = Number(getConfigOperacao().expirar_ofertas_horas) || 0;
+  return horas > 0 ? new Date(agora - horas * 3600_000).toISOString() : "";
+}
+
 export interface CategoriaGrupo {
   id: string;
   nome: string;
@@ -832,6 +838,7 @@ function enriquecerEOrdenarFila<T extends Record<string, unknown>>(
 export function esteiraDoGrupo(jid: string, limite = 200) {
   const db = getDbGrupos();
   triarGrupo(jid);
+  const corteFila = limiteDaFilaISO();
   const { palavras_bloqueadas, substituto_palavras } = getConfigOperacao();
   const marca = db.prepare("SELECT nome, template_mensagem FROM marcas ORDER BY criado_em ASC LIMIT 1").get() as
     | { nome: string; template_mensagem: string }
@@ -840,6 +847,7 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
     "SELECT mensagem FROM envios WHERE oferta_id = ? AND destino = ? AND status IN ('enviado', 'simulado') ORDER BY criado_em DESC LIMIT 1"
   );
   const listar = (status: StatusNaEsteira, ordem: string) => {
+    const daFila = status === "fila";
     const brutas = db
       .prepare(
         `SELECT x.oferta_id, x.status, x.motivo, x.manual, x.atualizado_em, o.*,
@@ -852,10 +860,10 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
          JOIN ofertas o ON o.id = x.oferta_id
          LEFT JOIN fontes f ON f.id = o.fonte_id
          LEFT JOIN buscas_termos_ofertas bto ON bto.jid = x.jid AND bto.oferta_id = o.id
-         WHERE x.jid = ? AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada'" : ""}
+         WHERE x.jid = ? AND x.status = ? ${daFila ? "AND o.status != 'descartada' AND o.criado_em >= ?" : ""}
          ORDER BY ${ordem} LIMIT ?`
       )
-      .all(jid, status, status === "fila" ? Math.max(limite, 300) : limite) as unknown as Array<Record<string, unknown>>;
+      .all(...(daFila ? [jid, status, corteFila, Math.max(limite, 300)] : [jid, status, limite])) as unknown as Array<Record<string, unknown>>;
 
     const ordenadas = status === "fila" ? enriquecerEOrdenarFila(brutas).slice(0, limite) : brutas;
 
@@ -900,9 +908,9 @@ export function esteiraDoGrupo(jid: string, limite = 200) {
       db
         .prepare(
           `SELECT COUNT(*) as n FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
-           WHERE x.jid = ? AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada'" : ""}`
+           WHERE x.jid = ? AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada' AND o.criado_em >= ?" : ""}`
         )
-        .get(jid, status) as { n: number }
+        .get(...(status === "fila" ? [jid, status, corteFila] : [jid, status])) as { n: number }
     ).n;
   return {
     fila: listar("fila", "o.criado_em DESC"),
@@ -1029,8 +1037,7 @@ export async function enviarDoGrupo(
   triarGrupo(jid);
   // Oferta mais velha que o "expirar ofertas" nao sai da fila sozinha (o preco provavelmente ja mudou).
   // Vale tambem pra oferta que ja foi pra outro grupo (status "enviada"), que a expiracao geral nao pega.
-  const horas = Number(getConfigOperacao().expirar_ofertas_horas) || 0;
-  const desde = horas > 0 ? new Date(Date.now() - horas * 3600_000).toISOString() : "";
+  const desde = limiteDaFilaISO();
   const quantidade = Math.max(1, opcoes.quantidade ?? g.por_ciclo);
   // A última candidata serve para distinguir fila esgotada de teto de tentativas atingido.
   const tetoTentativas = quantidade + TENTATIVAS_EXTRAS_POR_RODADA;
@@ -1144,6 +1151,7 @@ export function resumoDosGrupos(canal?: Canal): ResumoGrupo[] {
   const db = getDbGrupos();
   triarTodos();
   const inicioHoje = inicioDoDiaISO();
+  const corteFila = limiteDaFilaISO();
   return listarGrupos(canal).map((g) => ({
     jid: g.jid,
     postadas_hoje: (
@@ -1154,9 +1162,9 @@ export function resumoDosGrupos(canal?: Canal): ResumoGrupo[] {
     na_fila: (
       db
         .prepare(
-          "SELECT COUNT(*) as n FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada'"
+          "SELECT COUNT(*) as n FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id WHERE x.jid = ? AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?"
         )
-        .get(g.jid) as { n: number }
+        .get(g.jid, corteFila) as { n: number }
     ).n,
     descartadas: (
       db.prepare("SELECT COUNT(*) as n FROM grupo_esteira WHERE jid = ? AND status = 'descartada'").get(g.jid) as {
@@ -1190,6 +1198,7 @@ export interface CartaoEsteira {
 export function esteiraUnica(filtroJid?: string | null, limite = 150) {
   const db = getDbGrupos();
   triarTodos();
+  const corteFila = limiteDaFilaISO();
   const grupos = listarGrupos().filter((g) => !filtroJid || g.jid === filtroJid);
   const nomes = new Map(grupos.map((g) => [g.jid, g.nome || "Grupo"]));
   const jids = grupos.map((g) => g.jid);
@@ -1219,10 +1228,10 @@ export function esteiraUnica(filtroJid?: string | null, limite = 150) {
           `SELECT x.jid, x.oferta_id, x.motivo, x.atualizado_em, o.titulo, o.loja, o.preco, o.desconto_pct, o.cupom,
                   o.imagem_url, o.url_afiliado, o.criado_em
            FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
-           WHERE x.jid IN (${marcadores}) AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada'" : ""}
+           WHERE x.jid IN (${marcadores}) AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada' AND o.criado_em >= ?" : ""}
            ORDER BY ${ordem} LIMIT ?`
         )
-        .all(...jids, status, limite) as Array<Record<string, unknown>>
+        .all(...(status === "fila" ? [...jids, status, corteFila, limite] : [...jids, status, limite])) as Array<Record<string, unknown>>
     ).map(base);
 
   const contar = (status: StatusNaEsteira) =>
@@ -1230,9 +1239,9 @@ export function esteiraUnica(filtroJid?: string | null, limite = 150) {
       db
         .prepare(
           `SELECT COUNT(*) as n FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
-           WHERE x.jid IN (${marcadores}) AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada'" : ""}`
+           WHERE x.jid IN (${marcadores}) AND x.status = ? ${status === "fila" ? "AND o.status != 'descartada' AND o.criado_em >= ?" : ""}`
         )
-        .get(...jids, status) as { n: number }
+        .get(...(status === "fila" ? [...jids, status, corteFila] : [...jids, status])) as { n: number }
     ).n;
 
   // Chegaram: as ofertas mais recentes, com o destino de cada uma em cada grupo
@@ -1246,10 +1255,11 @@ export function esteiraUnica(filtroJid?: string | null, limite = 150) {
       .all(Math.min(limite, 80)) as Array<Record<string, unknown>>
   ).map(base);
   const destinosDe = db.prepare(
-    `SELECT jid, status FROM grupo_esteira WHERE oferta_id = ? AND jid IN (${marcadores})`
+    `SELECT jid, status FROM grupo_esteira WHERE oferta_id = ? AND jid IN (${marcadores})
+       AND (status != 'fila' OR ? >= ?)`
   );
   for (const c of chegaram) {
-    c.destinos = (destinosDe.all(c.oferta_id, ...jids) as Array<{ jid: string; status: StatusNaEsteira }>).map((d) => ({
+    c.destinos = (destinosDe.all(c.oferta_id, ...jids, c.criado_em, corteFila) as Array<{ jid: string; status: StatusNaEsteira }>).map((d) => ({
       jid: d.jid,
       grupo: nomes.get(d.jid) || "Grupo",
       status: d.status,

@@ -2,7 +2,7 @@ import { canalDoDestino, nomeDoCanal } from "../canais";
 import { lerCuradoria, salvarCuradoria } from "../curadoria";
 import { anotar, getDbDiario, type Volta } from "../diario";
 import { emModoTeste } from "../disparador";
-import { atualizarGrupo, listarGrupos } from "../grupos";
+import { atualizarGrupo, limiteDaFilaISO, listarGrupos } from "../grupos";
 import { oQueEstaSeguro, segurar } from "../pausas";
 import { rastreioDoDestino, vendasDesde } from "../rastreio";
 import { numerosDesde } from "../saude";
@@ -40,7 +40,10 @@ function operacao() {
   const cliques = conta("SELECT l.jid AS k, COUNT(*) AS n FROM cliques c JOIN links_curtos l ON l.codigo = c.codigo WHERE c.unico = 1 AND c.criado_em >= ? GROUP BY l.jid");
   const vendas = new Map<string, number>();
   for (const v of vendasDesde(desde)) if (!/cancel/i.test(v.status)) vendas.set(v.subid, (vendas.get(v.subid) || 0) + 1);
-  const fila = new Map((db.prepare("SELECT jid AS k, COUNT(*) AS n FROM grupo_esteira WHERE status = 'fila' GROUP BY jid").all() as Array<{ k: string; n: number }>).map((l) => [l.k, l.n]));
+  const fila = new Map((db.prepare(
+    `SELECT x.jid AS k, COUNT(*) AS n FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id
+     WHERE x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ? GROUP BY x.jid`
+  ).all(limiteDaFilaISO()) as Array<{ k: string; n: number }>).map((l) => [l.k, l.n]));
   const seguro = oQueEstaSeguro();
   const destinos = listarGrupos()
     .filter((g) => g.ativo && g.modo === "auto" && !seguro.grupos.has(g.jid))

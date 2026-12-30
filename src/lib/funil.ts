@@ -1,6 +1,6 @@
 import { ENVIOS_DO_CANAL, type Canal } from "./canais";
 import { inicioDoDiaISO } from "./disparador";
-import { getDbGrupos, listarGrupos, PASSOU_NA_QUEBRA, triarTodos, type StatusNaEsteira } from "./grupos";
+import { getDbGrupos, limiteDaFilaISO, listarGrupos, PASSOU_NA_QUEBRA, triarTodos, type StatusNaEsteira } from "./grupos";
 import { contadorDeCliques } from "./link-proprio";
 import { oQueEstaSeguro } from "./pausas";
 import { rastreioDoDestino, vendasDesde } from "./rastreio";
@@ -116,7 +116,7 @@ export function destinosDoFunil(canal?: Canal): Array<{ jid: string; nome: strin
  */
 export function condicaoNaFila(grupos: number): string {
   const vagas = Array(grupos).fill("?").join(",") || "''";
-  return `EXISTS (SELECT 1 FROM grupo_esteira x WHERE x.oferta_id = o.id AND x.status = 'fila' AND +x.jid IN (${vagas}))`;
+  return `EXISTS (SELECT 1 FROM grupo_esteira x WHERE x.oferta_id = o.id AND x.status = 'fila' AND o.criado_em >= ? AND +x.jid IN (${vagas}))`;
 }
 
 export function lerFunil(f: FiltroFunil) {
@@ -135,16 +135,17 @@ export function lerFunil(f: FiltroFunil) {
     (db.prepare(`SELECT ${campos}, ${CAMPOS} ${consulta} ORDER BY ${ordem} LIMIT ${LIMITE}`).all(...params) as Linha[]).map(cartao);
 
   const naFila = condicaoNaFila(grupos.length);
+  const corteFila = limiteDaFilaISO();
   const doDestino = f.jid ? " AND e.destino = ?" : f.canal ? ` AND ${ENVIOS_DO_CANAL[f.canal]}` : "";
   const soJid = f.jid ? [f.jid] : [];
   const envio = `e.status IN ('enviado', 'simulado')${doDestino}`;
 
   // 1. Chegou: ainda sem fila e sem envio, esperando voce olhar
   const deChegou = `FROM ofertas o WHERE o.exemplo = 0 AND o.status != 'descartada' AND o.criado_em >= ? AND ${PASSOU_NA_QUEBRA}${sql} AND NOT ${naFila} AND NOT EXISTS (SELECT 1 FROM envios e WHERE e.oferta_id = o.id AND ${envio})`;
-  const pChegou = [desde, ...valores, ...grupos, ...soJid];
+  const pChegou = [desde, ...valores, corteFila, ...grupos, ...soJid];
   const chegou = lista("o.id AS oferta_id, o.criado_em AS em", deChegou, "o.criado_em DESC", ...pChegou);
   for (const c of chegou) {
-    const todos = destinosDaOferta(c.oferta_id, destinos).filter((d) => !f.jid || d.jid === f.jid);
+    const todos = destinosDaOferta(c.oferta_id, destinos, corteFila).filter((d) => !f.jid || d.jid === f.jid);
     const fora = todos.filter((d) => d.status === "descartada");
     c.faltam = fora.length;
     if (todos.length === 1) c.jid = todos[0].jid;
@@ -153,10 +154,10 @@ export function lerFunil(f: FiltroFunil) {
 
   // 2. Na fila (sempre a fila de agora, sem recorte de data)
   const deFila = `FROM ofertas o WHERE o.exemplo = 0 AND o.status != 'descartada' AND ${naFila}${sql}`;
-  const pFila = [...grupos, ...valores];
+  const pFila = [corteFila, ...grupos, ...valores];
   const fila = lista("o.id AS oferta_id, o.criado_em AS em", deFila, "o.criado_em DESC", ...pFila);
   for (const c of fila) {
-    const todos = destinosDaOferta(c.oferta_id, destinos).filter((d) => !f.jid || d.jid === f.jid);
+    const todos = destinosDaOferta(c.oferta_id, destinos, corteFila).filter((d) => !f.jid || d.jid === f.jid);
     c.ja_saiu = todos.filter((d) => d.status === "enviada").length;
     const naFilaDe = todos.filter((d) => d.status === "fila");
     c.faltam = naFilaDe.length;
@@ -166,7 +167,7 @@ export function lerFunil(f: FiltroFunil) {
 
   // 3. Saiu: foi para todos os destinos dela (ou simulou, no modo teste). Vale o envio mais novo. O + faz comecar pela data
   const deSaiu = `FROM envios e LEFT JOIN ofertas o ON o.id = e.oferta_id WHERE ${envio} AND e.criado_em >= ?${sql} AND NOT ${naFila}`;
-  const pSaiu = [...soJid, desde, ...valores, ...grupos];
+  const pSaiu = [...soJid, desde, ...valores, corteFila, ...grupos];
   const saiu = lista(
     "e.destino AS jid, e.oferta_id, e.status AS envio, e.mensagem, MAX(e.criado_em) AS em, COUNT(DISTINCT e.destino) AS vezes",
     deSaiu + " GROUP BY +e.oferta_id",
@@ -215,11 +216,14 @@ export function lerFunil(f: FiltroFunil) {
 }
 
 /** Situacao da oferta em cada destino. */
-export function destinosDaOferta(ofertaId: string, destinos = destinosDoFunil()): DestinoFunil[] {
+export function destinosDaOferta(ofertaId: string, destinos = destinosDoFunil(), corteFila = limiteDaFilaISO()): DestinoFunil[] {
   const db = getDbGrupos();
   const linhas = new Map(
     (
-      db.prepare("SELECT jid, status, motivo FROM grupo_esteira WHERE oferta_id = ?").all(ofertaId) as Array<{
+      db.prepare(
+        `SELECT x.jid, x.status, x.motivo FROM grupo_esteira x LEFT JOIN ofertas o ON o.id = x.oferta_id
+         WHERE x.oferta_id = ? AND (x.status != 'fila' OR (o.status != 'descartada' AND o.criado_em >= ?))`
+      ).all(ofertaId, corteFila) as Array<{
         jid: string;
         status: StatusNaEsteira;
         motivo: string;

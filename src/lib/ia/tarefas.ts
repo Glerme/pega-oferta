@@ -1,5 +1,5 @@
 import type { Oferta } from "../db";
-import { triarTodos } from "../grupos";
+import { limiteDaFilaISO, triarTodos } from "../grupos";
 import { decidir, lerLista } from "../quebra";
 import { chaveDoProduto } from "../quebra-banco";
 import { lerBusca } from "../busca";
@@ -136,9 +136,9 @@ async function retrato() {
     grupos: db
       .prepare(
         `SELECT g.nome, g.modo, g.nichos, g.desconto_min, (SELECT COUNT(*) FROM envios e WHERE e.destino = g.jid AND e.status = 'enviado' AND e.criado_em >= ?) AS saiu_7_dias,
-           (SELECT COUNT(*) FROM grupo_esteira x WHERE x.jid = g.jid AND x.status = 'fila') AS na_fila FROM grupos_auto g WHERE g.ativo = 1 LIMIT 30`
+           (SELECT COUNT(*) FROM grupo_esteira x JOIN ofertas o ON o.id = x.oferta_id WHERE x.jid = g.jid AND x.status = 'fila' AND o.status != 'descartada' AND o.criado_em >= ?) AS na_fila FROM grupos_auto g WHERE g.ativo = 1 LIMIT 30`
       )
-      .all(semana),
+      .all(semana, limiteDaFilaISO()),
     mais_clicadas_7_dias: db
       .prepare(
         `SELECT o.titulo, o.loja, o.preco, COUNT(*) AS cliques FROM cliques c JOIN links_curtos l ON l.codigo = c.codigo JOIN ofertas o ON o.id = l.oferta_id

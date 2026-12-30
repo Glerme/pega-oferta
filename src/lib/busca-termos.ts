@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { chegouNaLoja, ehPaginaDeProduto, idProdutoAliExpress } from "./afiliado";
 import { gerarId, type Fonte, type Marca } from "./db";
 import { getConfigAutomacao } from "./db-v4";
 import { getDbGrupos, listarGrupos, triarTodos } from "./grupos";
@@ -495,25 +496,49 @@ const numero = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+/** Titulos do AliExpress quebram Pokemons em "Pok É Mon"; so esse caso vira "Pokémon" para os filtros do grupo. */
+export function normalizarTituloBuscaAliExpress(titulo: string): string {
+  return titulo.replace(/\bPok\s+É\s+Mon\b/gi, "Pokémon");
+}
+
+/** So aceita promotion_link /e/ no host exato da AliExpress; encurtador /s/ ou host parecido caem no gerador proprio. */
+function linkPromocaoAliExpress(valor: string): string {
+  try {
+    const u = new URL(valor.trim());
+    if (u.origin !== "https://s.click.aliexpress.com" || u.username || u.password) return "";
+    return /^\/e\/[^/]+/.test(u.pathname) ? valor.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 export function itemDoAliExpress(p: ProdutoAliExpress): ItemBuscado | null {
   if (!p.product_id) return null;
+  const id = String(p.product_id).trim();
+  if (!/^\d+$/.test(id)) return null;
   const preco = numero(p.target_sale_price);
   const original = numero(p.target_original_price);
   const desconto =
     numero(p.discount) || (original > preco && preco > 0 ? Math.round(((original - preco) / original) * 100) : 0);
   const taxa = p.evaluate_rate ? numero(p.evaluate_rate) : null;
   const varianteId = (p as { sku_id?: string | number }).sku_id;
+  const declarada = (p.product_detail_url || "").trim();
+  const urlProduto =
+    declarada.startsWith("https://") && chegouNaLoja(declarada) && ehPaginaDeProduto(declarada) && idProdutoAliExpress(declarada) === id
+      ? declarada
+      : `https://pt.aliexpress.com/item/${id}.html`;
+  const urlAfiliado = linkPromocaoAliExpress(p.promotion_link || "");
   return {
     loja: "aliexpress",
-    id: String(p.product_id),
+    id,
     varianteId: varianteId !== undefined && varianteId !== null && String(varianteId).trim() ? String(varianteId).trim() : undefined,
-    titulo: p.product_title || "",
+    titulo: normalizarTituloBuscaAliExpress(p.product_title || ""),
     preco,
     precoAntigo: original > preco ? original : null,
     desconto: desconto || null,
     imagem: p.product_main_image_url || "",
-    urlProduto: p.product_detail_url || `https://pt.aliexpress.com/item/${p.product_id}.html`,
-    urlAfiliado: p.promotion_link || "",
+    urlProduto,
+    urlAfiliado,
     vendas: p.lastest_volume !== undefined ? numero(p.lastest_volume) : null,
     // evaluate_rate vem em % de avaliacoes positivas: 100% = 5 estrelas
     avaliacao: taxa !== null ? Math.round((taxa / 20) * 10) / 10 : null,
